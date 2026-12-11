@@ -100,7 +100,7 @@ private struct ServicesButton: View {
     var body: some View {
         Button {
             shell.dismissMenu()
-            shell.panels.panel = .services
+            shell.present(.services)
         } label: { ChromeIcon(symbol: "cloud") }
             .buttonStyle(.plain)
             .accessibilityLabel("Services")

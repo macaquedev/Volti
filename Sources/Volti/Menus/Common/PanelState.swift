@@ -46,6 +46,11 @@ enum ShellPanel: Identifiable {
     case filters
     case tool(ToolPanel)
 
+    var dimsBackdrop: Bool {
+        if case .services = self { return false }
+        return true
+    }
+
     var id: String {
         switch self {
         case .settings(let page): "settings-\(page)"
@@ -86,18 +91,18 @@ extension ShellModel {
     var panels: PanelState { panelState }
 
     func present(_ panel: ShellPanel) {
-        menu = nil
-        withAnimation(.easeOut(duration: 0.2)) { panels.panel = panel }
+        Motion.withoutAnimation { menu = nil }
+        withAnimation(Motion.sheetOpen) { panels.panel = panel }
     }
 
     func dismissPanel() {
-        withAnimation(.easeOut(duration: 0.2)) { panels.panel = nil }
+        withAnimation(Motion.sheetClose) { panels.panel = nil }
     }
 
     func showMetadata(for scores: [Score], tab: MetadataTab = .properties) {
         let ids = scores.compactMap(\.id)
         guard !ids.isEmpty else { return }
-        panels.panel = .metadata(scoreIDs: ids, tab: tab)
+        withAnimation(Motion.sheetOpen) { panels.panel = .metadata(scoreIDs: ids, tab: tab) }
     }
 
     func request(_ request: ReaderRequest) {

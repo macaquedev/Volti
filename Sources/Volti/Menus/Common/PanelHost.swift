@@ -4,9 +4,19 @@ struct PanelHost: View {
     @Environment(ShellModel.self) private var shell
 
     var body: some View {
-        if let panel = shell.panels.panel {
-            content(for: panel)
-                .id(panel.id)
+        ZStack {
+            if let panel = shell.panels.panel, panel.dimsBackdrop {
+                Theme.panel.scrim
+                    .ignoresSafeArea()
+                    .onTapGesture(perform: shell.dismissPanel)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
+            if let panel = shell.panels.panel {
+                content(for: panel)
+                    .id(panel.id)
+                    .transition(.move(edge: .bottom))
+            }
         }
     }
 
@@ -14,36 +24,30 @@ struct PanelHost: View {
     private func content(for panel: ShellPanel) -> some View {
         switch panel {
         case .settings(let page):
-            CenteredCard(width: 470, height: 835, onDismiss: shell.dismissPanel) { SettingsPanel(initialPage: page) }
+            CenteredCard(width: 470, height: 835) { SettingsPanel(initialPage: page) }
         case .backups:
-            CenteredCard(width: 580, height: 650, onDismiss: shell.dismissPanel) { BackupsPanel() }
+            CenteredCard(width: 580, height: 650) { BackupsPanel() }
         case .bookmark(let draft):
-            CenteredCard(width: 580, height: 650, onDismiss: shell.dismissPanel) { BookmarkCard(draft: draft) }
+            CenteredCard(width: 580, height: 650) { BookmarkCard(draft: draft) }
         case .filters:
-            CenteredCard(width: 520, height: 700, onDismiss: shell.dismissPanel) { FiltersCard() }
+            CenteredCard(width: 520, height: 700) { FiltersCard() }
         case .tool(let tool):
-            CenteredCard(width: 580, height: 700, onDismiss: shell.dismissPanel) { ToolPanelView(tool: tool) }
+            CenteredCard(width: 580, height: 700) { ToolPanelView(tool: tool) }
         case .services:
             ServicesScreen()
                 .panelSurface()
-                .transition(.opacity)
         case .metadata(let ids, let tab):
-            BottomSheetFrame(onDismiss: shell.dismissPanel) { MetadataPanel(scoreIDs: ids, initialTab: tab) }
+            BottomSheetFrame { MetadataPanel(scoreIDs: ids, initialTab: tab) }
         }
     }
 }
 
 /// Near-full-screen sheet rising from the bottom, as forScore's metadata panel.
 struct BottomSheetFrame<Content: View>: View {
-    let onDismiss: () -> Void
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            Theme.panel.scrim
-                .ignoresSafeArea()
-                .onTapGesture(perform: onDismiss)
-                .accessibilityHidden(true)
             content()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(
@@ -51,7 +55,6 @@ struct BottomSheetFrame<Content: View>: View {
                         .fill(Theme.panel.card)
                         .ignoresSafeArea(edges: .bottom))
                 .padding(.top, 18)
-                .transition(.move(edge: .bottom))
         }
         .panelSurface()
     }

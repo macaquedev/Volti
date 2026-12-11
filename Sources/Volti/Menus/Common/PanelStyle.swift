@@ -195,16 +195,11 @@ extension View {
 struct CenteredCard<Content: View>: View {
     let width: CGFloat
     let height: CGFloat
-    let onDismiss: () -> Void
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                Theme.panel.scrim
-                    .ignoresSafeArea()
-                    .onTapGesture(perform: onDismiss)
-                    .accessibilityHidden(true)
                 content()
                     .frame(width: min(width, proxy.size.width - 32), height: min(height, proxy.size.height - 40))
                     .background(Theme.panel.card, in: RoundedRectangle(cornerRadius: 36, style: .continuous))
@@ -214,7 +209,6 @@ struct CenteredCard<Content: View>: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
         .panelSurface()
-        .transition(.opacity.combined(with: .scale(scale: 0.96)))
     }
 }
 
