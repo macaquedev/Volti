@@ -62,7 +62,6 @@ struct BookmarkCard: View {
             preview
             Spacer(minLength: 24)
         }
-        .onAppear { titleFocused = draft.title.isEmpty }
     }
 
     private var kindPicker: some View {
