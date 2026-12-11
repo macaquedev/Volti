@@ -1,0 +1,123 @@
+import Foundation
+
+struct SyncSummary: Sendable {
+    var downloaded = 0
+    var updated = 0
+    var uploaded = 0
+    var removedRemotely = 0
+
+    var isEmpty: Bool { downloaded + updated + uploaded + removedRemotely == 0 }
+
+    var text: String {
+        if isEmpty { return "Everything is up to date." }
+        return [
+            (downloaded, "downloaded"), (updated, "updated"), (uploaded, "uploaded"), (removedRemotely, "removed on Dropbox"),
+        ].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)" }.joined(separator: ", ")
+    }
+}
+
+struct DropboxSyncEngine: Sendable {
+    let accountID: String
+    let client: DropboxClient
+    let store: ScoreStore
+    let center: TransferCenter
+
+    private var worker: DropboxTransferWorker {
+        DropboxTransferWorker(accountID: accountID, client: client, store: store, center: center)
+    }
+
+    @concurrent func syncFolder(_ config: DropboxSyncConfig) async throws -> SyncSummary {
+        try await refreshMirror(config)
+        var summary = try await downloadPending()
+        if config.uploadLocalImports { summary.uploaded = try await uploadLocalImports(config) }
+        try await store.markSynced(accountID: accountID)
+        return summary
+    }
+
+    @concurrent func checkForUpdates() async throws -> SyncSummary {
+        let mirrored = Set(try await store.mirroredFiles(accountID: accountID).map(\.fileID))
+        var summary = SyncSummary()
+        for score in try await store.scoresWithOrigin(accountID: accountID) {
+            guard let fileID = score.dropboxFileID, !mirrored.contains(fileID), let scoreID = score.id else { continue }
+            try Task.checkCancellation()
+            do {
+                let remote = try await client.metadata(fileID: fileID)
+                if remote.rev != score.dropboxRev {
+                    try await worker.download(remote, policy: .overwrite)
+                    summary.updated += 1
+                } else if score.dropboxRemoteDeleted {
+                    try await store.linkOrigin(scoreID: scoreID, accountID: accountID, remote: remote)
+                }
+            } catch DropboxError.notFound {
+                if !score.dropboxRemoteDeleted { summary.removedRemotely += 1 }
+                try await store.flagRemoteDeleted(scoreID: scoreID)
+            }
+        }
+        return summary
+    }
+
+    private func refreshMirror(_ config: DropboxSyncConfig) async throws {
+        if let cursor = config.cursor {
+            do {
+                var page = try await client.listFolderContinue(cursor: cursor)
+                while true {
+                    try await store.applyRemoteChanges(
+                        accountID: accountID, changes: page.changes, cursor: page.cursor,
+                        replacingMirror: false, folderPath: config.folderPath)
+                    guard page.hasMore else { return }
+                    try Task.checkCancellation()
+                    page = try await client.listFolderContinue(cursor: page.cursor)
+                }
+            } catch DropboxError.cursorReset {
+                try await store.resetCursor(accountID: accountID)
+            }
+        }
+        let listing = try await client.listFolderEntirely(path: config.folderPath, recursive: config.includeSubfolders)
+        try await store.applyRemoteChanges(
+            accountID: accountID, changes: listing.entries.map { .entry($0) }, cursor: listing.cursor,
+            replacingMirror: true, folderPath: config.folderPath)
+    }
+
+    private func downloadPending() async throws -> SyncSummary {
+        var summary = SyncSummary()
+        for file in try await store.mirroredFiles(accountID: accountID) where file.name.lowercased().hasSuffix(".pdf") {
+            try Task.checkCancellation()
+            let remote = file.entry
+            if let local = try await store.score(accountID: accountID, fileID: file.fileID) {
+                guard local.dropboxRev != file.rev else { continue }
+                try await worker.download(remote, policy: .overwrite)
+                summary.updated += 1
+            } else if try await store.isDismissed(accountID: accountID, fileID: file.fileID) {
+                continue
+            } else if try await adoptMatchingLocalFile(remote) {
+                continue
+            } else {
+                try await worker.download(remote, policy: .duplicate)
+                summary.downloaded += 1
+            }
+        }
+        return summary
+    }
+
+    private func adoptMatchingLocalFile(_ remote: DropboxEntry) async throws -> Bool {
+        guard let remoteHash = remote.contentHash else { return false }
+        for score in try await store.scoresWithoutOrigin() where score.fileSize == remote.size {
+            guard let hash = try? DropboxContentHash.of(store.fileURL(for: score)), hash == remoteHash, let id = score.id else { continue }
+            try await store.linkOrigin(scoreID: id, accountID: accountID, remote: remote)
+            return true
+        }
+        return false
+    }
+
+    private func uploadLocalImports(_ config: DropboxSyncConfig) async throws -> Int {
+        let remoteHashes = Set(try await store.mirroredFiles(accountID: accountID).compactMap(\.contentHash))
+        var uploaded = 0
+        for score in try await store.scoresWithoutOrigin() where score.fileSize <= DropboxClient.maximumUploadSize {
+            try Task.checkCancellation()
+            if let hash = try? DropboxContentHash.of(store.fileURL(for: score)), remoteHashes.contains(hash) { continue }
+            try await worker.upload(score, toFolder: config.folderPath, policy: .duplicate)
+            uploaded += 1
+        }
+        return uploaded
+    }
+}

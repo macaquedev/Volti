@@ -10,6 +10,9 @@ struct SettingsView: View {
                 Section("Page turning") {
                     NavigationLink("Face gestures") { FaceGestureSettingsView() }
                 }
+                Section("Add scores") {
+                    NavigationLink { ServicesView(service: app.dropbox) } label: { Label("Services", systemImage: "cloud") }
+                }
                 Section("Library") {
                     Button("Rescan Documents folder") { Task { await app.rescan() } }
                 }

@@ -5,6 +5,7 @@ import Observation
 @Observable
 final class AppModel {
     let store: ScoreStore
+    let dropbox: DropboxService
     let faceEngine = FaceGestureEngine()
     var scoreToOpen: Score?
     var errorMessage: String?
@@ -13,6 +14,7 @@ final class AppModel {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         do {
             store = ScoreStore(dbQueue: try AppDatabase.makeShared(), documentsURL: documents)
+            dropbox = DropboxService(store: store)
         } catch {
             fatalError("Cannot open database: \(error)")
         }

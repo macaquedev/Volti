@@ -12,7 +12,13 @@ struct VoltiApp: App {
                 .environment(app.faceEngine)
                 .task { await app.rescan() }
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { Task { await app.rescan() } }
+                    switch phase {
+                    case .active:
+                        Task { await app.rescan() }
+                        app.dropbox.appDidBecomeActive()
+                    default:
+                        app.dropbox.appDidResignActive()
+                    }
                 }
                 .onOpenURL { url in
                     Task { await app.open(externalURL: url) }
