@@ -269,20 +269,20 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         case .fade:
             newCanvas.alpha = 0
             host.addSubview(newCanvas)
-            UIView.animate(withDuration: 0.14, delay: 0, options: [.curveEaseOut]) {
+            UIView.animate(withDuration: Motion.pageTurnDuration, delay: 0, options: [Motion.pageTurnCurve]) {
                 newCanvas.alpha = 1
             } completion: { _ in old.removeFromSuperview() }
         case .slide:
             let distance = host.bounds.width
             newCanvas.transform = CGAffineTransform(translationX: sign * distance, y: 0)
             host.addSubview(newCanvas)
-            UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
+            UIView.animate(withDuration: Motion.pageTurnDuration, delay: 0, options: [Motion.pageTurnCurve]) {
                 newCanvas.transform = .identity
                 old.transform = CGAffineTransform(translationX: -sign * distance, y: 0)
             } completion: { _ in old.removeFromSuperview() }
         case .curl:
             let curl: UIView.AnimationOptions = direction == .next ? .transitionCurlUp : .transitionCurlDown
-            UIView.transition(with: host, duration: 0.4, options: curl) {
+            UIView.transition(with: host, duration: Motion.pageTurnDuration, options: [curl, Motion.pageTurnCurve]) {
                 self.host.addSubview(newCanvas)
                 old.removeFromSuperview()
             }
