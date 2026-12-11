@@ -16,6 +16,8 @@ private enum TapZone {
 final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate {
     private static let centreTapDelay: Duration = .milliseconds(280)
     private static let maximumPixelEdge: CGFloat = 4096
+    private static let curlCornerWidth: CGFloat = 140
+    private static let curlCornerFraction: CGFloat = 0.3
 
     private let model: ReaderModel
     private let renderer: PageRenderer
@@ -31,6 +33,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private var readerGestures: [UIGestureRecognizer] = []
     private var reservesTitleBar = false
     private var resizeGhost: PageCanvas?
+    private var curlTurn: (view: PageCurlView, settle: () -> Void)?
+    private var draggedCurl: (direction: TurnDirection, returnTo: ReadingPosition)?
+    private lazy var curlPan = UIPanGestureRecognizer(target: self, action: #selector(handleCurlPan(_:)))
     private var editor: AnnotationEditorView?
     private var annotations: AnnotationModel? { model.annotations }
 
@@ -66,6 +71,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         sepiaOverlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(sepiaOverlay)
         installGestures()
+        PageCurlPipeline.warmUp()
         annotations?.onContentChange = { [weak self] in self?.refreshAnnotations() }
         annotations?.onSessionChange = { [weak self] in self?.syncAnnotationSession() }
         annotations?.onToolChange = { [weak self] in self?.editor?.applyTool() }
@@ -215,7 +221,10 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     // MARK: Paging
 
-    private func show(_ requested: ReadingPosition, direction: TurnDirection?, anchor: ScrollAnchor = .top) {
+    private func show(
+        _ requested: ReadingPosition, direction: TurnDirection?, anchor: ScrollAnchor = .top,
+        draggedFrom origin: PageCurlView.Origin? = nil
+    ) {
         var target = requested
         let current = layout(half: false)
         target.page = max(0, min(renderer.pageCount - 1, target.page))
@@ -229,7 +238,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         renderToken = RenderToken()
         populate(newCanvas, zoom: 1)
         newCanvas.isEditingAnnotations = annotations?.isEditing == true
-        transition(to: newCanvas, direction: direction)
+        transition(to: newCanvas, direction: direction, draggedFrom: origin)
         model.positionDidChange(target)
         prefetchNeighbours()
         if annotations?.isEditing == true { editingPageDidAppear() }
@@ -336,8 +345,10 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         present(alert, animated: true)
     }
 
-    private func transition(to newCanvas: PageCanvas, direction: TurnDirection?) {
+    private func transition(to newCanvas: PageCanvas, direction: TurnDirection?, draggedFrom origin: PageCurlView.Origin?) {
         if resizeGhost != nil { settleResize() }
+        draggedCurl = nil
+        curlTurn?.settle()
         let old = canvas
         canvas = newCanvas
         newCanvas.frame = host.bounds
@@ -363,14 +374,50 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
                 old.transform = CGAffineTransform(translationX: -sign * distance, y: 0)
             } completion: { _ in old.removeFromSuperview() }
         case .curl:
-            let curl: UIView.AnimationOptions = direction == .next ? .transitionCurlUp : .transitionCurlDown
-            UIView.transition(with: host, duration: Motion.pageTurnDuration, options: [curl, Motion.pageTurnCurve]) {
-                self.host.addSubview(newCanvas)
-                old.removeFromSuperview()
-            }
+            curl(from: old, to: newCanvas, direction: direction, draggedFrom: origin)
         case .none:
             break
         }
+    }
+
+    private func curl(from old: PageCanvas, to newCanvas: PageCanvas, direction: TurnDirection, draggedFrom origin: PageCurlView.Origin?) {
+        let flap = direction == .next ? old : newCanvas
+        guard let image = snapshot(flap), let curlView = PageCurlView(
+            frame: host.bounds, page: image, scale: screenScale, origin: origin ?? .bottomRight, lifted: direction == .previous)
+        else {
+            host.addSubview(newCanvas)
+            old.removeFromSuperview()
+            return
+        }
+        newCanvas.isHidden = direction == .previous
+        host.addSubview(newCanvas)
+        if direction == .next { old.removeFromSuperview() } else { host.bringSubviewToFront(old) }
+        host.addSubview(curlView)
+        curlView.render()
+        curlTurn = (curlView, { [weak self] in
+            curlView.stopAnimating()
+            newCanvas.isHidden = false
+            old.removeFromSuperview()
+            curlView.removeFromSuperview()
+            self?.curlTurn = nil
+        })
+        guard origin == nil else { return }
+        curlView.animate(toProgress: direction == .next ? 1 : 0, duration: Motion.pageTurnDuration) { [weak self] in
+            self?.curlTurn?.settle()
+        }
+    }
+
+    private func snapshot(_ target: PageCanvas) -> CGImage? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = screenScale
+        format.opaque = true
+        format.preferredRange = .standard
+        let backdrop = Theme.reader.backdropUIColor
+        return UIGraphicsImageRenderer(bounds: target.bounds, format: format).image { context in
+            backdrop.setFill()
+            context.fill(target.bounds)
+            target.layer.render(in: context.cgContext)
+        }.cgImage
     }
 
     private func prefetchNeighbours() {
@@ -447,6 +494,10 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         view.addGestureRecognizer(hold)
         readerGestures.append(hold)
 
+        curlPan.delegate = self
+        view.addGestureRecognizer(curlPan)
+        readerGestures.append(curlPan)
+
         for (direction, selector) in [
             (UISwipeGestureRecognizer.Direction.left, #selector(handleSwipeLeft)),
             (.right, #selector(handleSwipeRight)),
@@ -454,6 +505,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             let swipe = UISwipeGestureRecognizer(target: self, action: selector)
             swipe.direction = direction
             swipe.delegate = self
+            swipe.require(toFail: curlPan)
             view.addGestureRecognizer(swipe)
             readerGestures.append(swipe)
         }
@@ -463,6 +515,70 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         _ gestureRecognizer: UIGestureRecognizer,
         shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
     ) -> Bool { true }
+
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        gestureRecognizer !== curlPan || curlStart() != nil
+    }
+
+    private func curlStart() -> (direction: TurnDirection, origin: PageCurlView.Origin, target: ReadingPosition)? {
+        guard options.pageTransition == .curl, curlTurn == nil, let canvas, !canvas.isZoomed,
+              !layout(half: false).scrollsLandscape else { return nil }
+        let translation = curlPan.translation(in: view)
+        let location = curlPan.location(in: view)
+        let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+        let bounds = view.bounds
+        let nearTop = start.y < bounds.height * Self.curlCornerFraction
+        guard nearTop || start.y > bounds.height * (1 - Self.curlCornerFraction) else { return nil }
+        if start.x > bounds.width - Self.curlCornerWidth, translation.x < 0, let next = rules.next(after: position) {
+            return (.next, nearTop ? .topRight : .bottomRight, next)
+        }
+        if start.x < Self.curlCornerWidth, translation.x > 0, let previous = rules.previous(before: position) {
+            return (.previous, .bottomRight, previous)
+        }
+        return nil
+    }
+
+    @objc private func handleCurlPan(_ pan: UIPanGestureRecognizer) {
+        switch pan.state {
+        case .began:
+            guard let start = curlStart() else { return }
+            let returnTo = position
+            show(start.target, direction: start.direction, draggedFrom: start.origin)
+            if curlTurn != nil { draggedCurl = (start.direction, returnTo) }
+            trackCurl(pan)
+        case .changed:
+            trackCurl(pan)
+        case .ended, .cancelled, .failed:
+            releaseCurl(pan)
+        default:
+            break
+        }
+    }
+
+    private func trackCurl(_ pan: UIPanGestureRecognizer) {
+        guard let draggedCurl, let curlView = curlTurn?.view else { return }
+        let translation = pan.translation(in: view)
+        switch draggedCurl.direction {
+        case .next: curlView.track(translation: translation)
+        case .previous: curlView.setProgress(1 - translation.x / max(1, view.bounds.width))
+        }
+    }
+
+    private func releaseCurl(_ pan: UIPanGestureRecognizer) {
+        guard let dragged = draggedCurl, let curlView = curlTurn?.view else { return }
+        draggedCurl = nil
+        let forward = dragged.direction == .next
+        let fling = forward ? -pan.velocity(in: view).x : pan.velocity(in: view).x
+        let turned = forward ? curlView.progress : 1 - curlView.progress
+        let commits = pan.state == .ended && (fling > Motion.pageCurlCommitVelocity
+            || (turned > Motion.pageCurlCommitProgress && fling > -Motion.pageCurlCommitVelocity))
+        let target: CGFloat = forward == commits ? 1 : 0
+        let duration = Motion.pageCurlSettle(remaining: abs(target - curlView.progress))
+        curlView.animate(toProgress: target, duration: duration) { [weak self] in
+            self?.curlTurn?.settle()
+            if !commits { self?.show(dragged.returnTo, direction: nil) }
+        }
+    }
 
     private func fraction(of recognizer: UITapGestureRecognizer) -> CGFloat {
         recognizer.location(in: view).x / max(1, view.bounds.width)

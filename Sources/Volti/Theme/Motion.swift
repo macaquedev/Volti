@@ -30,6 +30,13 @@ enum Motion {
     // Page turns
     static let pageTurnDuration: TimeInterval = 0.16
     static let pageTurnCurve: UIView.AnimationOptions = .curveEaseOut
+    static let pageCurlEasing: UnitCurve = .easeOut
+    static let pageCurlCommitProgress: CGFloat = 0.3
+    static let pageCurlCommitVelocity: CGFloat = 600
+
+    static func pageCurlSettle(remaining fraction: CGFloat) -> TimeInterval {
+        max(0.06, pageTurnDuration * Double(min(1, max(0, fraction))))
+    }
 
     // In-panel details
     static let editToggle: Animation = .easeInOut(duration: 0.2)
