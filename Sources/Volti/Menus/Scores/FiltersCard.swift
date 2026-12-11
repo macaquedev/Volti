@@ -22,18 +22,18 @@ struct FiltersCard: View {
                 .accessibilityIdentifier("menu.filters.apply")
             }
             SettingsScroll {
-                SettingsGroup(header: "Metadata", tint: PanelPalette.accent) {
+                SettingsGroup(header: "Metadata", tint: Theme.panel.accent) {
                     ForEach(categories, id: \.self) { category in categoryRow(category) }
                 }
-                SettingsGroup(header: "Rating", tint: PanelPalette.accent) {
+                SettingsGroup(header: "Rating", tint: Theme.panel.accent) {
                     HStack {
-                        Text("At least").font(.system(size: 17)).foregroundStyle(.white)
+                        Text("At least").font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
                         Spacer()
                         ForEach(1...5, id: \.self) { level in
                             Button { filter.minimumRating = filter.minimumRating == level ? 0 : level } label: {
                                 Image(systemName: "star.fill")
                                     .font(.system(size: 20))
-                                    .foregroundStyle(level <= filter.minimumRating ? PanelPalette.accent : Color(white: 0.3))
+                                    .foregroundStyle(level <= filter.minimumRating ? Theme.panel.accent : Theme.panel.inactiveGlyph)
                                     .frame(width: 32, height: 44)
                             }
                             .buttonStyle(.plain)
@@ -43,7 +43,7 @@ struct FiltersCard: View {
                     .padding(.horizontal, 20)
                     .accessibilityIdentifier("menu.filters.rating")
                 }
-                SettingsGroup(header: "Difficulty", tint: PanelPalette.accent) {
+                SettingsGroup(header: "Difficulty", tint: Theme.panel.accent) {
                     ForEach(1...3, id: \.self) { level in
                         checkRow(String(repeating: "\u{25CF}", count: level) + " " + ["Easy", "Medium", "Hard"][level - 1],
                                  isOn: filter.difficulties.contains(level)) {
@@ -51,7 +51,7 @@ struct FiltersCard: View {
                         }
                     }
                 }
-                SettingsGroup(header: "Key", tint: PanelPalette.accent) {
+                SettingsGroup(header: "Key", tint: Theme.panel.accent) {
                     let keys = usedKeys
                     if keys.isEmpty {
                         SettingsTextRow(text: "No scores have a key set.")
@@ -87,14 +87,14 @@ struct FiltersCard: View {
         VStack(spacing: 0) {
             Button { withAnimation(.snappy) { expanded = isOpen ? nil : category } } label: {
                 HStack(spacing: 15) {
-                    Image(systemName: category.symbol).font(.system(size: 20)).foregroundStyle(PanelPalette.accent).frame(width: 28)
-                    Text(category.title).font(.system(size: 17)).foregroundStyle(.white)
+                    Image(systemName: category.symbol).font(.system(size: 20)).foregroundStyle(Theme.panel.accent).frame(width: 28)
+                    Text(category.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
                     Spacer()
                     Text(chosen.wrappedValue.isEmpty ? "Any" : chosen.wrappedValue.sorted().joined(separator: ", "))
-                        .font(.system(size: 17)).foregroundStyle(PanelPalette.secondaryText).lineLimit(1)
+                        .font(.system(size: 17)).foregroundStyle(Theme.panel.secondaryText).lineLimit(1)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color(white: 0.5))
+                        .foregroundStyle(Theme.panel.mutedIcon)
                         .rotationEffect(.degrees(isOpen ? 90 : 0))
                 }
                 .padding(.horizontal, 20)
@@ -107,7 +107,7 @@ struct FiltersCard: View {
                 let values = Array(Set(library.scores.flatMap(category.values(of:)))).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
                 if values.isEmpty {
                     Text("No \(category.title.lowercased()) in your library.")
-                        .font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+                        .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.leading, 63).padding(.vertical, 10)
                 }
@@ -123,10 +123,10 @@ struct FiltersCard: View {
     private func checkRow(_ title: String, isOn: Bool, inset: CGFloat = 20, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack {
-                Text(title).font(.system(size: 17)).foregroundStyle(.white)
+                Text(title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
                 Spacer()
                 if isOn {
-                    Image(systemName: "checkmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(PanelPalette.accent)
+                    Image(systemName: "checkmark").font(.system(size: 16, weight: .semibold)).foregroundStyle(Theme.panel.accent)
                 }
             }
             .padding(.leading, inset)

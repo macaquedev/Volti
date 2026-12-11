@@ -42,12 +42,12 @@ struct DocumentSearchResults: View {
                     if matches.isEmpty {
                         Text("No text matching \u{2018}\(query)\u{2019} was found. Scanned scores without a text layer cannot be searched.")
                             .font(.system(size: 17))
-                            .foregroundStyle(PanelPalette.secondaryText)
+                            .foregroundStyle(Theme.panel.secondaryText)
                             .listRowSeparator(.hidden)
                             .panelListRow()
                     }
                 } else {
-                    ProgressView().tint(.white).frame(maxWidth: .infinity).padding(.vertical, 30)
+                    ProgressView().tint(Theme.panel.primaryText).frame(maxWidth: .infinity).padding(.vertical, 30)
                         .listRowSeparator(.hidden)
                         .panelListRow()
                 }
@@ -55,7 +55,7 @@ struct DocumentSearchResults: View {
                 PanelSectionHeader(title: matches.map { "\($0.count) \($0.count == 1 ? "Match" : "Matches") in \(model.title)" } ?? model.title)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 6)
-                    .background(Color.black)
+                    .background(Theme.panel.sidebar)
                     .listRowInsets(EdgeInsets())
             }
         }
@@ -68,7 +68,7 @@ struct DocumentSearchResults: View {
         HStack(alignment: .firstTextBaseline, spacing: 18) {
             Text("p. \(match.page + 1)")
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(PanelPalette.accent)
+                .foregroundStyle(Theme.panel.accent)
                 .frame(width: 56, alignment: .leading)
             highlighted(match.snippet)
                 .font(.system(size: 17))
@@ -89,10 +89,10 @@ struct DocumentSearchResults: View {
 
     private func highlighted(_ snippet: String) -> Text {
         var attributed = AttributedString(snippet)
-        attributed.foregroundColor = .white
+        attributed.foregroundColor = Theme.panel.primaryText
         var searchStart = attributed.startIndex
         while let range = attributed[searchStart...].range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) {
-            attributed[range].foregroundColor = PanelPalette.accent
+            attributed[range].foregroundColor = Theme.panel.accent
             attributed[range].font = .system(size: 17, weight: .semibold)
             searchStart = range.upperBound
         }

@@ -33,7 +33,7 @@ struct SetlistContentsView: View {
                 if items.isEmpty {
                     Text("Tap + to add scores.")
                         .font(.system(size: 15))
-                        .foregroundStyle(PanelPalette.secondaryText)
+                        .foregroundStyle(Theme.panel.secondaryText)
                         .padding(.vertical, 20)
                         .listRowSeparator(.hidden)
                         .panelListRow(insetLeading: 20)
@@ -49,7 +49,7 @@ struct SetlistContentsView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .onChange(of: isEditing) { if !isEditing { selection = [] } }
-        .sheet(isPresented: $showingEditor) { SetlistEditor(setlist: setlist).environment(\.colorScheme, .dark) }
+        .sheet(isPresented: $showingEditor) { SetlistEditor(setlist: setlist).panelSurface() }
     }
 
     @ViewBuilder
@@ -97,7 +97,7 @@ struct SetlistContentsView: View {
                 Text(score?.title ?? item.placeholderTitle ?? "Missing score")
                     .font(.system(size: 17))
                     .italic(score == nil)
-                    .foregroundStyle(score == nil ? PanelPalette.secondaryText : .white)
+                    .foregroundStyle(score == nil ? Theme.panel.secondaryText : Theme.panel.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
                 if let tempo = score?.tempo {
                     HStack(spacing: 4) {
@@ -105,9 +105,9 @@ struct SetlistContentsView: View {
                         Text("\(tempo)")
                     }
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(PanelPalette.secondaryText)
+                    .foregroundStyle(Theme.panel.secondaryText)
                 } else if score == nil {
-                    Text("Placeholder").font(.system(size: 11)).foregroundStyle(PanelPalette.secondaryText)
+                    Text("Placeholder").font(.system(size: 11)).foregroundStyle(Theme.panel.secondaryText)
                 }
             }
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }

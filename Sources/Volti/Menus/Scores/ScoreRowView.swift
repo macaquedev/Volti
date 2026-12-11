@@ -12,12 +12,12 @@ struct ScoreRowView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(score.title)
                     .font(.system(size: 17))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.panel.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
                 if let composer = score.composer, !composer.isEmpty {
                     Text(composer)
                         .font(.system(size: 13))
-                        .foregroundStyle(PanelPalette.secondaryText)
+                        .foregroundStyle(Theme.panel.secondaryText)
                         .lineLimit(1)
                 }
             }
@@ -43,7 +43,7 @@ struct PageThumbnail: View {
 
     var body: some View {
         ZStack {
-            Rectangle().fill(Color.white.opacity(image == nil ? 0.08 : 1))
+            Rectangle().fill(image == nil ? Theme.panel.thumbnailPlaceholder : Theme.page.paper)
             if let image {
                 Image(uiImage: image).resizable().scaledToFit()
             }
@@ -72,13 +72,13 @@ struct ScoreGridCell: View {
         VStack(spacing: 6) {
             PageThumbnail(score: score, page: score.coverPage, size: CGSize(width: 96, height: 128))
                 .clipShape(RoundedRectangle(cornerRadius: 3))
-                .shadow(color: .black.opacity(0.5), radius: 2)
+                .shadow(color: Theme.shadow.opacity(0.5), radius: 2)
                 .overlay(alignment: .bottomTrailing) {
                     if isEditing { SelectionCircle(isSelected: isSelected).padding(4) }
                 }
             Text(score.title)
                 .font(.system(size: 13))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.panel.primaryText)
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
                 .frame(height: 34, alignment: .top)

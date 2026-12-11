@@ -98,11 +98,11 @@ struct ToolsMenu: View {
         HStack(spacing: 16) {
             Image(systemName: tool.symbol)
                 .font(.system(size: 24))
-                .foregroundStyle(PanelPalette.accent)
+                .foregroundStyle(Theme.panel.accent)
                 .frame(width: 32)
             Text(tool.title)
                 .font(.system(size: 17))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.panel.primaryText)
             Spacer(minLength: 0)
         }
         .padding(.leading, 12)

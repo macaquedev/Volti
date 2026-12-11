@@ -13,7 +13,7 @@ struct DropboxAccountSettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                Text(account.displayName).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                Text(account.displayName).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
                 HStack {
                     CircleIconButton(symbol: "chevron.left", label: "Back", action: onBack)
                         .accessibilityIdentifier("menu.services.back")
@@ -73,14 +73,14 @@ struct DropboxAccountSettingsView: View {
                         }
                         .swipeActions {
                             Button("Remove", systemImage: "trash", role: .destructive) { Task { await service.removeFromLibrary(score) } }
-                            Button("Keep", systemImage: "checkmark") { Task { await service.keepLocally(score) } }.tint(.blue)
+                            Button("Keep", systemImage: "checkmark") { Task { await service.keepLocally(score) } }.tint(Theme.panel.swipeAction)
                         }
                     }
                 }
             }
         }
         .scrollContentBackground(.hidden)
-        .tint(PanelPalette.accent)
+        .tint(Theme.panel.accent)
         .frame(maxWidth: 640)
     }
 

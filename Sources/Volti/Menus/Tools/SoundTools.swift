@@ -43,7 +43,7 @@ struct PianoTool: View {
             HStack(spacing: 18) {
                 CircleIconButton(symbol: "chevron.left", label: "Octave down") { octave = max(1, octave - 1) }
                     .disabled(octave <= 1)
-                Text("C\(octave) – B\(octave + 1)").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).monospacedDigit()
+                Text("C\(octave) – B\(octave + 1)").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.panel.primaryText).monospacedDigit()
                 CircleIconButton(symbol: "chevron.right", label: "Octave up") { octave = min(6, octave + 1) }
                     .disabled(octave >= 6)
             }
@@ -71,7 +71,7 @@ struct PianoTool: View {
             .frame(height: 240)
             .padding(.horizontal, 24)
             Text("Hold a key to sound the note; play several together for chords.")
-                .font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+                .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
         }
         .padding(.top, 20)
         .onAppear { synth.start() }
@@ -86,7 +86,7 @@ struct PianoTool: View {
     private func key(_ note: Int, label: String?, isBlack: Bool) -> some View {
         let isDown = held.contains(note)
         return RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(isBlack ? (isDown ? Color(white: 0.35) : Color(white: 0.08)) : (isDown ? PanelPalette.accent.opacity(0.5) : Color.white))
+            .fill(isBlack ? (isDown ? Color(white: 0.35) : Color(white: 0.08)) : (isDown ? Theme.panel.accent.opacity(0.5) : Color.white))
             .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.black.opacity(0.5), lineWidth: 1))
             .overlay(alignment: .bottom) {
                 if let label { Text(label).font(.system(size: 12)).foregroundStyle(.gray).padding(.bottom, 8) }
@@ -198,11 +198,11 @@ struct RecordTool: View {
         VStack(spacing: 18) {
             Button { Task { await recorder.toggle() } } label: {
                 ZStack {
-                    Circle().strokeBorder(.white, lineWidth: 4).frame(width: 84, height: 84)
+                    Circle().strokeBorder(Theme.panel.primaryText, lineWidth: 4).frame(width: 84, height: 84)
                     if recorder.isRecording {
-                        RoundedRectangle(cornerRadius: 6).fill(.red).frame(width: 32, height: 32)
+                        RoundedRectangle(cornerRadius: 6).fill(Theme.status.recording).frame(width: 32, height: 32)
                     } else {
-                        Circle().fill(.red).frame(width: 66, height: 66)
+                        Circle().fill(Theme.status.recording).frame(width: 66, height: 66)
                     }
                 }
             }
@@ -211,16 +211,16 @@ struct RecordTool: View {
             .accessibilityIdentifier("menu.tool.record.toggle")
             .padding(.top, 20)
             Text(Duration.seconds(recorder.elapsed).formatted(.time(pattern: .minuteSecond)))
-                .font(.system(size: 28, weight: .light)).monospacedDigit().foregroundStyle(.white)
+                .font(.system(size: 28, weight: .light)).monospacedDigit().foregroundStyle(Theme.panel.primaryText)
             if recorder.permissionDenied {
                 Text("Allow microphone access in Settings ▸ Privacy ▸ Microphone.")
-                    .font(.system(size: 15)).foregroundStyle(.red)
+                    .font(.system(size: 15)).foregroundStyle(Theme.status.destructive)
             }
             List {
                 Section {
                     ForEach(recorder.recordings, id: \.self) { url in row(url) }
                     if recorder.recordings.isEmpty {
-                        Text("Recordings appear here.").foregroundStyle(PanelPalette.secondaryText).panelListRow()
+                        Text("Recordings appear here.").foregroundStyle(Theme.panel.secondaryText).panelListRow()
                     }
                 } header: {
                     PanelSectionHeader(title: "Recordings", size: 17)
@@ -242,11 +242,11 @@ struct RecordTool: View {
                 if playing == url { player.stop(); playing = nil } else { player.stop(); player.toggle(url); playing = url }
             } label: {
                 Image(systemName: playing == url && player.isPlaying ? "stop.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 30)).foregroundStyle(PanelPalette.accent)
+                    .font(.system(size: 30)).foregroundStyle(Theme.panel.accent)
             }
             .buttonStyle(.borderless)
             Text(AudioLibrary.displayName(for: name).replacingOccurrences(of: ".m4a", with: ""))
-                .font(.system(size: 17)).foregroundStyle(.white)
+                .font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
             Spacer()
             if let score = tabs.active?.score {
                 Button(linked == url || score.audioFilename == name ? "Linked" : "Link to Score") {
@@ -256,7 +256,7 @@ struct RecordTool: View {
                     Task { await app.save([updated]) }
                 }
                 .buttonStyle(.borderless)
-                .foregroundStyle(PanelPalette.accent)
+                .foregroundStyle(Theme.panel.accent)
             }
         }
         .frame(minHeight: 52)
@@ -295,10 +295,10 @@ struct DashboardTool: View {
                 PanelSectionHeader(title: "Recently Played", size: 17)
                 ForEach(played.sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) }.prefix(8)) { score in
                     HStack {
-                        Text(score.title).font(.system(size: 17)).foregroundStyle(.white).lineLimit(1)
+                        Text(score.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText).lineLimit(1)
                         Spacer()
                         Text(score.lastOpenedAt?.formatted(.relative(presentation: .named)) ?? "")
-                            .font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+                            .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
                     }
                     .frame(minHeight: 40)
                     .contentShape(Rectangle())
@@ -313,14 +313,14 @@ struct DashboardTool: View {
 
     private func tile(_ title: String, _ value: String, symbol: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 20)).foregroundStyle(PanelPalette.accent)
-            Text(value).font(.system(size: 28, weight: .semibold)).foregroundStyle(.white).monospacedDigit()
+            Image(systemName: symbol).font(.system(size: 20)).foregroundStyle(Theme.panel.accent)
+            Text(value).font(.system(size: 28, weight: .semibold)).foregroundStyle(Theme.panel.primaryText).monospacedDigit()
                 .minimumScaleFactor(0.6).lineLimit(1)
-            Text(title).font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+            Text(title).font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
-        .background(PanelPalette.group, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background(Theme.panel.group, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
         .accessibilityElement(children: .combine)
     }
 }

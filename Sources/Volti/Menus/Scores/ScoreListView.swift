@@ -96,7 +96,7 @@ struct ScoreListView: View {
                                 .padding(.leading, 20)
                                 .padding(.top, 14)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(PanelPalette.sidebar)
+                                .background(Theme.panel.sidebar)
                                 .listRowInsets(EdgeInsets())
                         }
                         .id(section.letter)
@@ -121,7 +121,7 @@ struct ScoreListView: View {
     private var emptyRow: some View {
         Text(query.isEmpty ? (filter.isActive ? "No scores match the filters." : "No scores") : "No results for \u{201C}\(query)\u{201D}")
             .font(.system(size: 17))
-            .foregroundStyle(PanelPalette.secondaryText)
+            .foregroundStyle(Theme.panel.secondaryText)
             .frame(maxWidth: .infinity, alignment: .center)
             .padding(.vertical, 30)
             .listRowSeparator(.hidden)
@@ -142,7 +142,7 @@ struct ScoreListView: View {
             Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [score] }
                 .disabled(Restrictions.preventsDeleting)
             ShareLink(item: app.store.fileURL(for: score)) { Label("Share", systemImage: "square.and.arrow.up") }
-                .tint(.blue)
+                .tint(Theme.panel.swipeAction)
         }
         .contextMenu { contextMenu(for: score) }
     }
@@ -286,7 +286,7 @@ struct ScoresBottomBar: View {
                 } label: {
                     Image(systemName: "books.vertical")
                         .font(.system(size: 21))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.panel.primaryText)
                         .frame(width: 46, height: 46)
                 }
                 .accessibilityLabel("Libraries")

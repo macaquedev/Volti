@@ -42,7 +42,7 @@ struct SettingsPanel: View {
                     SettingsSubpage(route: route) { path.removeLast() }
                 }
         }
-        .tint(PanelPalette.accent)
+        .tint(Theme.panel.accent)
         .onAppear { if initialPage == .faceGestures { path = [.faceGestures] } }
     }
 }
@@ -123,17 +123,17 @@ private struct SettingsRootPage: View {
                     headerIcon("questionmark.circle", label: "Help", route: .help)
                 }
                 .padding(.horizontal, 4)
-                .background(PanelPalette.control, in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.08)))
+                .background(Theme.panel.control, in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.panel.controlOutline))
             }
             SettingsScroll {
-                SettingsGroup(header: "General", tint: SettingsTint.general) {
+                SettingsGroup(header: "General", tint: Theme.settingsTint.general) {
                     SettingsToggleRow(title: "Auto-lock", symbol: "lock", isOn: Binding(get: { !settings.keepAwake }, set: { settings.keepAwake = !$0 }))
                     SettingsLinkRow(title: "Search", symbol: "magnifyingglass", route: SettingsRoute.search)
                     SettingsLinkRow(title: "MIDI", symbol: "circle.dotted", route: SettingsRoute.midi)
                     SettingsLinkRow(title: "Volti", symbol: "checkmark.seal", route: SettingsRoute.about)
                 }
-                SettingsGroup(header: "Navigation", tint: SettingsTint.navigation) {
+                SettingsGroup(header: "Navigation", tint: Theme.settingsTint.navigation) {
                     SettingsToggleRow(title: "Up next", symbol: "binoculars", isOn: $settings.upNext)
                     SettingsLinkRow(title: "Gestures", symbol: "hand.point.up.left", route: SettingsRoute.gestures)
                     SettingsLinkRow(title: "Page turners & shortcuts", symbol: "command", route: SettingsRoute.shortcuts)
@@ -148,19 +148,19 @@ private struct SettingsRootPage: View {
                         title: "Page advance", symbol: "rectangle.split.2x1",
                         options: PageAdvance.allCases.map { ($0, $0.title) }, selection: $pageAdvance)
                 }
-                SettingsGroup(header: "Appearance", tint: SettingsTint.appearance) {
+                SettingsGroup(header: "Appearance", tint: Theme.settingsTint.appearance) {
                     SettingsToggleRow(title: "Show status bar", symbol: "macwindow", isOn: $settings.showStatusBar)
                     SettingsToggleRow(title: "Split view", symbol: "sidebar.left", isOn: $splitView)
                     SettingsLinkRow(title: "Controls", symbol: "slider.horizontal.below.rectangle", route: SettingsRoute.controls)
                     SettingsLinkRow(title: "Menus", symbol: "list.bullet.rectangle", route: SettingsRoute.menus)
                     SettingsLinkRow(title: "Theme", symbol: "paintpalette", route: SettingsRoute.theme)
                 }
-                SettingsGroup(header: "Metadata", tint: SettingsTint.metadata) {
+                SettingsGroup(header: "Metadata", tint: Theme.settingsTint.metadata) {
                     SettingsToggleRow(title: "Use external audio", symbol: "hifispeaker", isOn: $externalAudio)
                     SettingsLinkRow(title: "Sorting", symbol: "list.number", route: SettingsRoute.sorting)
                     SettingsLinkRow(title: "PDF annotations", symbol: "doc.richtext", value: pdfAnnotations ? "On" : "Off", route: SettingsRoute.pdfAnnotations)
                 }
-                SettingsGroup(header: "Annotation", tint: SettingsTint.annotation) {
+                SettingsGroup(header: "Annotation", tint: Theme.settingsTint.annotation) {
                     SettingsToggleRow(title: "Exit two-up mode", symbol: "1.magnifyingglass", isOn: $exitTwoUp)
                     SettingsLinkRow(title: "Apple Pencil", symbol: "applepencil", route: SettingsRoute.pencil)
                     SettingsLinkRow(title: "Annotation tools", symbol: "pencil.and.ruler", route: SettingsRoute.annotationTools)
@@ -168,7 +168,7 @@ private struct SettingsRootPage: View {
                         title: "Variable width", symbol: "scribble.variable",
                         options: VariableWidth.allCases.map { ($0, $0.title) }, selection: $variableWidth)
                 }
-                SettingsGroup(header: "More", tint: SettingsTint.more) {
+                SettingsGroup(header: "More", tint: Theme.settingsTint.more) {
                     SettingsLinkRow(title: "Accessibility", symbol: "person", route: SettingsRoute.accessibility)
                     SettingsLinkRow(title: "App icon", symbol: "app", route: SettingsRoute.appIcon)
                     SettingsLinkRow(title: "Advanced options", symbol: "slowmo", route: SettingsRoute.advanced)
@@ -189,7 +189,7 @@ private struct SettingsRootPage: View {
         Button { path.append(route) } label: {
             Image(systemName: symbol)
                 .font(.system(size: 21))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.panel.primaryText)
                 .frame(width: 44, height: 44)
         }
         .buttonStyle(.plain)

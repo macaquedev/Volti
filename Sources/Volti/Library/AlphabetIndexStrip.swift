@@ -28,7 +28,7 @@ struct AlphabetIndexStrip: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 22)
-        .foregroundStyle(PanelPalette.accent)
+        .foregroundStyle(Theme.panel.accent)
         .accessibilityIdentifier("menu.indexStrip")
     }
 }

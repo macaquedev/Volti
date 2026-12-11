@@ -45,7 +45,7 @@ struct ServicesScreen: View {
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(Theme.panel.sidebar.ignoresSafeArea())
         .sheet(isPresented: $showingCodeEntry) { DropboxCodeEntryView(service: service) }
         .fileImporter(isPresented: $importingFiles, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }
@@ -79,11 +79,11 @@ struct ServicesScreen: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Text("Services").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                Text("Services").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
                 Spacer()
                 Button(isEditingAccounts ? "Done" : "Edit") { withAnimation { isEditingAccounts.toggle() } }
                     .font(.system(size: 17))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.panel.primaryText)
                     .disabled(service.accounts.isEmpty && !isEditingAccounts)
                     .accessibilityIdentifier("menu.services.editAccounts")
             }
@@ -96,7 +96,7 @@ struct ServicesScreen: View {
                     Button("Dropbox", systemImage: "shippingbox") { Task { await service.signInWithBrowser() } }
                     Button("Dropbox with Code\u{2026}", systemImage: "number") { showingCodeEntry = true }
                 } label: {
-                    Image(systemName: "plus.circle").font(.system(size: 24)).foregroundStyle(PanelPalette.accent)
+                    Image(systemName: "plus.circle").font(.system(size: 24)).foregroundStyle(Theme.panel.accent)
                         .frame(width: 44, height: 44)
                 }
                 .disabled(!service.isConfigured)
@@ -112,15 +112,15 @@ struct ServicesScreen: View {
             }
             if !service.isConfigured {
                 Text("Set DropboxAppKey in Info.plist to enable Dropbox.")
-                    .font(.system(size: 13)).foregroundStyle(PanelPalette.secondaryText)
+                    .font(.system(size: 13)).foregroundStyle(Theme.panel.secondaryText)
                     .padding(.horizontal, 26).padding(.top, 12)
             }
             Spacer()
         }
         .padding(.horizontal, 10)
         .frame(maxHeight: .infinity)
-        .background(PanelPalette.splitSidebar, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(.white.opacity(0.07)))
+        .background(Theme.panel.splitSidebar, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(Theme.panel.ink.opacity(0.07)))
     }
 
     private func accountRow(_ account: DropboxAccount) -> some View {
@@ -128,7 +128,7 @@ struct ServicesScreen: View {
         return HStack(spacing: 0) {
             if isEditingAccounts {
                 Button { pendingRemoval = account } label: {
-                    Image(systemName: "minus.circle.fill").font(.system(size: 22)).foregroundStyle(.red)
+                    Image(systemName: "minus.circle.fill").font(.system(size: 22)).foregroundStyle(Theme.status.destructive)
                         .frame(width: 40, height: 44)
                 }
                 .buttonStyle(.plain)
@@ -154,15 +154,15 @@ struct ServicesScreen: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.system(size: 17))
                     if let subtitle {
-                        Text(subtitle).font(.system(size: 12)).foregroundStyle(PanelPalette.secondaryText)
+                        Text(subtitle).font(.system(size: 12)).foregroundStyle(Theme.panel.secondaryText)
                     }
                 }
                 Spacer()
             }
-            .foregroundStyle(isSelected ? PanelPalette.accent : .white)
+            .foregroundStyle(isSelected ? Theme.panel.accent : Theme.panel.primaryText)
             .padding(.horizontal, 16)
             .frame(height: 48)
-            .background(isSelected ? PanelPalette.selectedRow : Color.clear, in: Capsule())
+            .background(isSelected ? Theme.panel.selectedRow : Color.clear, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -207,9 +207,9 @@ struct ServicesScreen: View {
                 .frame(height: 60)
                 Spacer()
                 VStack(spacing: 14) {
-                    Image(systemName: "cloud").font(.system(size: 54, weight: .light)).foregroundStyle(PanelPalette.secondaryText)
+                    Image(systemName: "cloud").font(.system(size: 54, weight: .light)).foregroundStyle(Theme.panel.secondaryText)
                     Text(selectedAccount == nil ? "Add a cloud storage account with \u{2295}." : "Sign in to Dropbox to browse your files.")
-                        .font(.system(size: 17)).foregroundStyle(PanelPalette.secondaryText)
+                        .font(.system(size: 17)).foregroundStyle(Theme.panel.secondaryText)
                     if selectedAccount != nil {
                         PillTextButton(title: "Sign In", isProminent: true) { Task { await service.signInWithBrowser() } }
                     }

@@ -19,8 +19,8 @@ struct SearchPanel: View {
                 SearchResultsList(query: query) { documentQuery = query }
             }
         }
-        .background(Color.black.ignoresSafeArea())
-        .environment(\.colorScheme, .dark)
+        .background(Theme.panel.sidebar.ignoresSafeArea())
+        .panelSurface()
         .onAppear { isFocused = true }
     }
 
@@ -28,7 +28,7 @@ struct SearchPanel: View {
         ZStack {
             Text(documentQuery.map { "\u{2018}\($0)\u{2019}" } ?? "Search")
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.panel.primaryText)
             HStack(spacing: 12) {
                 if documentQuery != nil {
                     CircleIconButton(symbol: "chevron.left", label: "Back") { documentQuery = nil }
@@ -87,10 +87,10 @@ private struct SearchScopeMenu: View {
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
                 .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.panel.primaryText)
                 .frame(width: 44, height: 44)
-                .background(PanelPalette.control, in: Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.08)))
+                .background(Theme.panel.control, in: Circle())
+                .overlay(Circle().strokeBorder(Theme.panel.controlOutline))
         }
         .menuActionDismissBehavior(.disabled)
         .accessibilityLabel("Search options")
@@ -153,7 +153,7 @@ private struct SearchResultsList: View {
                     if hits.isEmpty {
                         Text("No results")
                             .font(.system(size: 17))
-                            .foregroundStyle(PanelPalette.secondaryText)
+                            .foregroundStyle(Theme.panel.secondaryText)
                             .listRowSeparator(.hidden)
                             .panelListRow()
                     }
@@ -172,7 +172,7 @@ private struct SearchResultsList: View {
             PanelSectionHeader(title: title)
                 .padding(.top, 10)
                 .padding(.bottom, 4)
-                .panelSectionHeader(leading: Self.contentInset, background: .black)
+                .panelSectionHeader(leading: Self.contentInset, background: Theme.panel.sidebar)
         }
         .listSectionSeparator(.hidden)
     }
@@ -180,7 +180,7 @@ private struct SearchResultsList: View {
     private func plainRow(_ score: Score, queue: [Score]) -> some View {
         Text(score.title)
             .font(.system(size: 17))
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.panel.primaryText)
             .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { app.open(score, queue: queue) }
@@ -193,12 +193,12 @@ private struct SearchResultsList: View {
         HStack(spacing: 18) {
             Image(systemName: hit.symbol)
                 .font(.system(size: 26, weight: .light))
-                .foregroundStyle(PanelPalette.accent)
+                .foregroundStyle(Theme.panel.accent)
                 .frame(width: 30)
             VStack(alignment: .leading, spacing: 2) {
-                Text(hit.title).font(.system(size: 17)).foregroundStyle(.white)
+                Text(hit.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
                 if let subtitle = hit.subtitle {
-                    Text(subtitle).font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+                    Text(subtitle).font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
                 }
             }
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }

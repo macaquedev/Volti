@@ -15,7 +15,7 @@ struct DropboxFolderPicker: View {
                 }
                 .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: onCancel) } }
         }
-        .environment(\.colorScheme, .dark)
+        .panelSurface()
     }
 }
 
@@ -29,7 +29,7 @@ private struct DropboxFolderPickerPage: View {
 
     var body: some View {
         List {
-            if let loadError { Text(loadError).foregroundStyle(.red) }
+            if let loadError { Text(loadError).foregroundStyle(Theme.status.destructive) }
             ForEach(folders) { entry in
                 NavigationLink(value: DropboxFolder(account: folder.account, path: entry.pathLower, title: entry.name)) {
                     Label(entry.name, systemImage: "folder")

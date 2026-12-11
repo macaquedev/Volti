@@ -18,7 +18,7 @@ struct BackupsPanel: View {
                     }
                 }
         }
-        .tint(PanelPalette.accent)
+        .tint(Theme.panel.accent)
     }
 }
 
@@ -77,7 +77,7 @@ private struct BackupsRoot: View {
                     ForEach(backups) { backupRow($0) }
                     if backups.isEmpty {
                         Text("No backups yet. Tap + to create one.")
-                            .font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+                            .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
                             .listRowSeparator(.hidden)
                             .panelListRow()
                     }
@@ -130,7 +130,7 @@ private struct BackupsRoot: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 14)
             .padding(.bottom, 2)
-            .panelSectionHeader(leading: Self.contentInset, background: PanelPalette.card)
+            .panelSectionHeader(leading: Self.contentInset, background: Theme.panel.card)
     }
 
     private var csvMenu: some View {
@@ -140,10 +140,10 @@ private struct BackupsRoot: View {
         } label: {
             Image(systemName: "scroll")
                 .font(.system(size: 19))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.panel.primaryText)
                 .frame(width: 44, height: 44)
-                .background(PanelPalette.control, in: Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.08)))
+                .background(Theme.panel.control, in: Circle())
+                .overlay(Circle().strokeBorder(Theme.panel.controlOutline))
         }
         .accessibilityLabel("CSV")
         .accessibilityIdentifier("menu.backups.csv")
@@ -155,14 +155,14 @@ private struct BackupsRoot: View {
     private func itemRow(_ title: String, symbol: String, count: Int, route: BackupsRoute) -> some View {
         Button { path.append(route) } label: {
             HStack(spacing: 16) {
-                Image(systemName: symbol).font(.system(size: 24)).foregroundStyle(PanelPalette.accent).frame(width: 30)
+                Image(systemName: symbol).font(.system(size: 24)).foregroundStyle(Theme.panel.accent).frame(width: 30)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title).font(.system(size: 17)).foregroundStyle(.white)
-                    Text(count == 1 ? "1 Item" : "\(count) Items").font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+                    Text(title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
+                    Text(count == 1 ? "1 Item" : "\(count) Items").font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
                 }
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 Spacer()
-                Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color(white: 0.45))
+                Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.panel.tertiaryText)
             }
             .frame(minHeight: 64)
             .contentShape(Rectangle())
@@ -177,8 +177,8 @@ private struct BackupsRoot: View {
         return HStack(spacing: 14) {
             if isEditing { SelectionCircle(isSelected: isSelected) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(backup.name).font(.system(size: 17)).foregroundStyle(.white)
-                Text(backup.sizeText).font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+                Text(backup.name).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
+                Text(backup.sizeText).font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
             }
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer()
@@ -210,12 +210,12 @@ private struct BackupsRoot: View {
         } else {
             Button(action: create) {
                 Group {
-                    if working { ProgressView().tint(.white) } else { Image(systemName: "plus").font(.system(size: 22)) }
+                    if working { ProgressView().tint(Theme.panel.primaryText) } else { Image(systemName: "plus").font(.system(size: 22)) }
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.panel.primaryText)
                 .frame(width: 44, height: 44)
-                .background(PanelPalette.control, in: Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.1)))
+                .background(Theme.panel.control, in: Circle())
+                .overlay(Circle().strokeBorder(Theme.panel.ink.opacity(0.1)))
             }
             .buttonStyle(.plain)
             .disabled(working)
@@ -314,8 +314,8 @@ private struct RecentlyDeletedView: View {
                     Button("Restore All", systemImage: "arrow.uturn.backward") { restore(library.trashedScores) }
                     Button("Delete All", systemImage: "trash", role: .destructive) { pendingPurge = library.trashedScores }
                 } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 19, weight: .bold)).foregroundStyle(.white)
-                        .frame(width: 44, height: 44).background(PanelPalette.control, in: Circle())
+                    Image(systemName: "ellipsis").font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.panel.primaryText)
+                        .frame(width: 44, height: 44).background(Theme.panel.control, in: Circle())
                 }
                 .disabled(library.trashedScores.isEmpty)
                 CircleIconButton(symbol: "xmark", label: "Close", action: shell.dismissPanel)
@@ -324,12 +324,12 @@ private struct RecentlyDeletedView: View {
                 ForEach(library.trashedScores) { score in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(score.title).font(.system(size: 17)).foregroundStyle(.white)
-                            Text(daysLeft(score)).font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+                            Text(score.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
+                            Text(daysLeft(score)).font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
                         }
                         Spacer()
                         Button("Restore") { restore([score]) }
-                            .foregroundStyle(PanelPalette.accent)
+                            .foregroundStyle(Theme.panel.accent)
                             .buttonStyle(.borderless)
                             .accessibilityIdentifier("menu.backups.restore.\(score.title)")
                     }
@@ -341,7 +341,7 @@ private struct RecentlyDeletedView: View {
                 }
                 if library.trashedScores.isEmpty {
                     Text("Deleted scores stay here for 7 days.")
-                        .font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+                        .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
                         .listRowSeparator(.hidden)
                         .panelListRow()
                 }
@@ -394,9 +394,9 @@ private struct RecentlyUpdatedView: View {
             List {
                 ForEach(library.recentlyUpdatedScores) { score in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(score.title).font(.system(size: 17)).foregroundStyle(.white)
+                        Text(score.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
                         Text("Updated \(score.modifiedAt.formatted(date: .abbreviated, time: .shortened))")
-                            .font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+                            .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
                     }
                     .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
                     .contentShape(Rectangle())
@@ -408,7 +408,7 @@ private struct RecentlyUpdatedView: View {
                 }
                 if library.recentlyUpdatedScores.isEmpty {
                     Text("Scores whose PDF changed in the last 7 days appear here.")
-                        .font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+                        .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
                         .listRowSeparator(.hidden)
                         .panelListRow()
                 }

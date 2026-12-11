@@ -41,7 +41,7 @@ struct BookmarksMenu: View {
                 VStack(alignment: .leading, spacing: 16) {
                     SidebarTitle(title: state.segment.title)
                     FindField(text: $query, identifier: "menu.bookmarks.find")
-                    IconSegmentBar(items: BookmarksSegment.items, selection: $state.segment, selectedFill: Color(white: 0.3))
+                    IconSegmentBar(items: BookmarksSegment.items, selection: $state.segment, selectedFill: Theme.panel.segmentSelection)
                 }
                 .padding(.top, 4)
                 .padding(.bottom, 10)
@@ -74,8 +74,8 @@ struct BookmarksMenu: View {
         return HStack(spacing: 14) {
             if isEditing { SelectionCircle(isSelected: isSelected) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(bookmark.title).font(.system(size: 17)).foregroundStyle(.white)
-                Text(bookmark.pageDescription).font(.system(size: 13)).foregroundStyle(PanelPalette.secondaryText)
+                Text(bookmark.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
+                Text(bookmark.pageDescription).font(.system(size: 13)).foregroundStyle(Theme.panel.secondaryText)
             }
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer(minLength: 4)
@@ -101,9 +101,9 @@ struct BookmarksMenu: View {
         let isSelected = flag.id.map(selection.contains) ?? false
         return HStack(spacing: 14) {
             if isEditing { SelectionCircle(isSelected: isSelected) }
-            Image(systemName: "flag.fill").foregroundStyle(PanelPalette.accent).frame(width: 24)
+            Image(systemName: "flag.fill").foregroundStyle(Theme.panel.accent).frame(width: 24)
             Text("Page \(flag.page + 1)")
-                .font(.system(size: 17)).foregroundStyle(.white)
+                .font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer()
         }
@@ -124,11 +124,11 @@ struct BookmarksMenu: View {
     private func indexRow(_ entry: TocEntry) -> some View {
         HStack {
             Text(entry.label)
-                .font(.system(size: 17)).foregroundStyle(.white)
+                .font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
                 .padding(.leading, CGFloat(entry.depth) * 16)
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer()
-            Text("\(entry.page + 1)").foregroundStyle(PanelPalette.secondaryText).monospacedDigit()
+            Text("\(entry.page + 1)").foregroundStyle(Theme.panel.secondaryText).monospacedDigit()
         }
         .frame(minHeight: 52)
         .contentShape(Rectangle())
@@ -190,7 +190,7 @@ struct BookmarksMenu: View {
                 } label: {
                     Image(systemName: "tablecells.badge.ellipsis")
                         .font(.system(size: 21))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.panel.primaryText)
                         .frame(width: 46, height: 46)
                 }
                 .accessibilityLabel("Indexes")

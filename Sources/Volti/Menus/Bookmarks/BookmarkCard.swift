@@ -47,7 +47,7 @@ struct BookmarkCard: View {
                     .accessibilityIdentifier("menu.bookmark.cancel")
             } trailing: {
                 if draft.existing == nil {
-                    CircleIconButton(symbol: "plus", label: "Save and Add Another", tint: isValid ? .white : .white.opacity(0.3)) {
+                    CircleIconButton(symbol: "plus", label: "Save and Add Another", tint: isValid ? Theme.panel.primaryText : Theme.panel.disabledLabel) {
                         saveAndContinue()
                     }
                     .disabled(!isValid)
@@ -70,7 +70,7 @@ struct BookmarkCard: View {
             kindButton("Page", selected: !isItem) { draft.endPage = nil }
         }
         .padding(3)
-        .background(Color.black.opacity(0.35), in: Capsule())
+        .background(Theme.panel.recessed, in: Capsule())
         .accessibilityIdentifier("menu.bookmark.kind")
     }
 
@@ -78,10 +78,10 @@ struct BookmarkCard: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.panel.primaryText)
                 .padding(.horizontal, 12)
                 .frame(height: 36)
-                .background(selected ? PanelPalette.accent : Color.clear, in: Capsule())
+                .background(selected ? Theme.panel.accent : Color.clear, in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -94,13 +94,13 @@ struct BookmarkCard: View {
                     TextField("", text: $draft.title)
                         .focused($titleFocused)
                         .font(.system(size: 17))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.panel.primaryText)
                         .padding(.horizontal, 10)
                         .frame(height: 44)
-                        .background(Color.black)
+                        .background(Theme.panel.inset)
                         .overlay(alignment: .topTrailing) {
                             if trimmedTitle.isEmpty {
-                                Circle().fill(Color(red: 0.93, green: 0.33, blue: 0.33))
+                                Circle().fill(Theme.status.invalid)
                                     .frame(width: 16, height: 16)
                                     .offset(x: 6, y: -6)
                                     .accessibilityLabel("Invalid")
@@ -118,16 +118,16 @@ struct BookmarkCard: View {
                 }
             }
             if trimmedTitle.isEmpty {
-                Text("A title is required.").font(.system(size: 17)).foregroundStyle(.white)
+                Text("A title is required.").font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
             } else if let end = draft.endPage, end < draft.startPage {
-                Text("The last page must come after the first.").font(.system(size: 17)).foregroundStyle(.white)
+                Text("The last page must come after the first.").font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
             }
         }
     }
 
     private func labelled<Field: View>(_ label: String, @ViewBuilder field: () -> Field) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+            Text(label).font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
             field()
         }
     }
@@ -136,10 +136,10 @@ struct BookmarkCard: View {
         TextField("", value: Binding(get: { page.wrappedValue + 1 }, set: { page.wrappedValue = $0 - 1 }), format: .number)
             .keyboardType(.numberPad)
             .font(.system(size: 17))
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.panel.primaryText)
             .padding(.horizontal, 10)
             .frame(height: 44)
-            .background(Color.black)
+            .background(Theme.panel.inset)
             .accessibilityIdentifier("menu.bookmark.\(identifier)")
     }
 
@@ -147,17 +147,17 @@ struct BookmarkCard: View {
         HStack(spacing: 40) {
             Button { setStart(draft.startPage - 1) } label: {
                 Image(systemName: "chevron.left").font(.system(size: 26, weight: .medium))
-                    .foregroundStyle(draft.startPage > 0 ? PanelPalette.accent : Color(white: 0.4))
+                    .foregroundStyle(draft.startPage > 0 ? Theme.panel.accent : Theme.panel.disabledText)
                     .frame(width: 44, height: 60)
             }
             .buttonStyle(.plain)
             .disabled(draft.startPage == 0)
             .accessibilityLabel("Previous page")
             PageThumbnail(score: draft.score, page: draft.startPage, size: CGSize(width: 230, height: 300))
-                .shadow(color: .black.opacity(0.4), radius: 4)
+                .shadow(color: Theme.shadow.opacity(0.4), radius: 4)
             Button { setStart(draft.startPage + 1) } label: {
                 Image(systemName: "chevron.right").font(.system(size: 26, weight: .medium))
-                    .foregroundStyle(draft.startPage < draft.pageCount - 1 ? PanelPalette.accent : Color(white: 0.4))
+                    .foregroundStyle(draft.startPage < draft.pageCount - 1 ? Theme.panel.accent : Theme.panel.disabledText)
                     .frame(width: 44, height: 60)
             }
             .buttonStyle(.plain)

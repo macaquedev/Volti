@@ -14,18 +14,18 @@ struct LayersPanel: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Color.black.opacity(0.4)
+            Theme.panel.lightScrim
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture { close() }
                 .accessibilityIdentifier("annotation.layers.dismiss")
             panel
                 .frame(width: LayersMetrics.width)
-                .background(Color.black.ignoresSafeArea())
+                .background(Theme.panel.sidebar.ignoresSafeArea())
                 .transition(.move(edge: .trailing))
         }
         .ignoresSafeArea(edges: .horizontal)
-        .environment(\.colorScheme, .dark)
+        .panelSurface()
     }
 
     private func close() {
@@ -35,24 +35,24 @@ struct LayersPanel: View {
     private var panel: some View {
         VStack(spacing: 0) {
             ZStack {
-                Text("Layers").font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                Text("Layers").font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
                 HStack {
                     Spacer()
                     Button(editMode.isEditing ? "Done" : "Edit") {
                         withAnimation { editMode = editMode.isEditing ? .inactive : .active }
                     }
                     .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.panel.primaryText)
                     .padding(.horizontal, 14)
                     .frame(height: 40)
-                    .background(Color(white: 0.11), in: Capsule())
+                    .background(Theme.panel.toolsSidebar, in: Capsule())
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("annotation.layers.edit")
                 }
                 .padding(.trailing, 8)
             }
             .frame(height: 56)
-            Rectangle().fill(Color(white: 0.2)).frame(height: 0.5)
+            Rectangle().fill(Theme.panel.hairline).frame(height: 0.5)
             List {
                 pdfRow
                 Section {
@@ -83,7 +83,7 @@ struct LayersPanel: View {
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
             .font(.system(size: 18, weight: .regular))
-            .foregroundStyle(Color(white: 0.55))
+            .foregroundStyle(Theme.panel.sectionCaption)
             .textCase(nil)
             .padding(.top, 18)
             .padding(.bottom, 4)
@@ -94,12 +94,12 @@ struct LayersPanel: View {
     private var pdfRow: some View {
         HStack(spacing: 20) {
             LayerPageThumbnail(reader: reader, page: annotations.editingPage)
-            Text("PDF").font(.system(size: 18, weight: .medium)).foregroundStyle(.white)
+            Text("PDF").font(.system(size: 18, weight: .medium)).foregroundStyle(Theme.panel.primaryText)
             Spacer()
             Button { annotations.hidesPDF.toggle() } label: {
                 Image(systemName: annotations.hidesPDF ? "eye.slash" : "eye")
                     .font(.system(size: 19))
-                    .foregroundStyle(Color.annotationBlue)
+                    .foregroundStyle(Theme.panel.annotationAccent)
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
@@ -108,8 +108,8 @@ struct LayersPanel: View {
         }
         .padding(.vertical, LayersMetrics.rowPadding)
         .listRowInsets(EdgeInsets(top: 0, leading: LayersMetrics.leading, bottom: 0, trailing: 14))
-        .listRowBackground(Color.black)
-        .listRowSeparatorTint(Color(white: 0.2))
+        .listRowBackground(Theme.panel.sidebar)
+        .listRowSeparatorTint(Theme.panel.hairline)
         .moveDisabled(true)
         .deleteDisabled(true)
     }
@@ -118,23 +118,23 @@ struct LayersPanel: View {
         let isActive = layer.id == annotations.activeLayerID
         return LayerRow(layer: layer, annotations: annotations, isActive: isActive)
             .listRowInsets(EdgeInsets(top: 0, leading: LayersMetrics.leading, bottom: 0, trailing: 14))
-            .listRowBackground(isActive ? Color(white: 0.17) : Color.black)
-            .listRowSeparatorTint(Color(white: 0.2))
+            .listRowBackground(isActive ? Theme.panel.control : Theme.panel.sidebar)
+            .listRowSeparatorTint(Theme.panel.hairline)
     }
 
     private func addRow(scoreWide: Bool) -> some View {
         Button { annotations.addLayer(scoreWide: scoreWide) } label: {
             Image(systemName: "plus")
                 .font(.system(size: 26, weight: .regular))
-                .foregroundStyle(Color.annotationBlue)
+                .foregroundStyle(Theme.panel.annotationAccent)
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .listRowInsets(EdgeInsets())
-        .listRowBackground(Color.black)
-        .listRowSeparatorTint(Color(white: 0.2))
+        .listRowBackground(Theme.panel.sidebar)
+        .listRowSeparatorTint(Theme.panel.hairline)
         .moveDisabled(true)
         .deleteDisabled(true)
         .accessibilityLabel(scoreWide ? "Add score layer" : "Add page layer")
@@ -154,25 +154,25 @@ private struct LayerRow: View {
             LayerThumbnail(layer: layer, annotations: annotations, isActive: isActive)
             TextField("Layer", text: $name)
                 .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.panel.primaryText)
                 .padding(.horizontal, 10)
                 .frame(height: 30)
-                .background(Color.black, in: RoundedRectangle(cornerRadius: 5))
+                .background(Theme.panel.inset, in: RoundedRectangle(cornerRadius: 5))
                 .focused($isNaming)
                 .submitLabel(.done)
                 .onSubmit { annotations.rename(layer, to: name) }
                 .onChange(of: isNaming) { _, focused in if !focused { annotations.rename(layer, to: name) } }
                 .accessibilityIdentifier("annotation.layers.name.\(layer.name)")
             VStack(spacing: 12) {
-                iconButton(layer.isVisible ? "eye" : "eye.slash", tint: .annotationBlue, label: layer.isVisible ? "Hide" : "Show") {
+                iconButton(layer.isVisible ? "eye" : "eye.slash", tint: Theme.panel.annotationAccent, label: layer.isVisible ? "Hide" : "Show") {
                     annotations.toggleVisibility(layer)
                 }
                 .accessibilityIdentifier("annotation.layers.visibility.\(layer.name)")
-                iconButton("square.on.square", tint: Color(white: 0.5), label: layer.isScoreLayer ? "Move to page layers" : "Move to score layers") {
+                iconButton("square.on.square", tint: Theme.panel.mutedIcon, label: layer.isScoreLayer ? "Move to page layers" : "Move to score layers") {
                     annotations.toggleScope(layer)
                 }
                 .accessibilityIdentifier("annotation.layers.move.\(layer.name)")
-                iconButton("plus.square.on.square", tint: .annotationBlue, label: "Duplicate") {
+                iconButton("plus.square.on.square", tint: Theme.panel.annotationAccent, label: "Duplicate") {
                     annotations.duplicate(layer)
                 }
                 .accessibilityIdentifier("annotation.layers.duplicate.\(layer.name)")
@@ -203,11 +203,11 @@ private struct Checkerboard: View {
     var body: some View {
         Canvas { context, size in
             let square: CGFloat = 7
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.white))
+            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Theme.page.paper))
             for row in 0..<Int(ceil(size.height / square)) {
                 for column in 0..<Int(ceil(size.width / square)) where (row + column).isMultiple(of: 2) {
                     let rect = CGRect(x: CGFloat(column) * square, y: CGFloat(row) * square, width: square, height: square)
-                    context.fill(Path(rect), with: .color(Color(white: 0.93)))
+                    context.fill(Path(rect), with: .color(Theme.page.transparencyChecker))
                 }
             }
         }
@@ -230,7 +230,7 @@ private struct LayerThumbnail: View {
             if let image { Image(uiImage: image).resizable() }
         }
         .frame(width: size.width, height: size.height)
-        .overlay(Rectangle().strokeBorder(isActive ? Color.annotationBlue : Color(white: 0.3), lineWidth: isActive ? 2.5 : 0.5))
+        .overlay(Rectangle().strokeBorder(isActive ? Theme.panel.annotationAccent : Theme.panel.thumbnailOutline, lineWidth: isActive ? 2.5 : 0.5))
     }
 }
 
@@ -241,11 +241,11 @@ private struct LayerPageThumbnail: View {
 
     var body: some View {
         ZStack {
-            Color.white
+            Theme.page.paper
             if let image { Image(uiImage: image).resizable().scaledToFit() }
         }
         .frame(width: LayersMetrics.thumbnail.width, height: LayersMetrics.thumbnail.height)
-        .overlay(Rectangle().strokeBorder(Color(white: 0.3), lineWidth: 0.5))
+        .overlay(Rectangle().strokeBorder(Theme.panel.thumbnailOutline, lineWidth: 0.5))
         .task(id: page) {
             guard let renderer = reader.renderer else { return }
             let pixels = CGSize(width: LayersMetrics.thumbnail.width * 3, height: LayersMetrics.thumbnail.height * 3)

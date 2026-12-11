@@ -6,7 +6,7 @@ struct PropertiesSheet: View {
 
     var body: some View {
         MetadataPanel(scoreIDs: score.id.map { [$0] } ?? [], initialTab: .properties)
-            .background(PanelPalette.card)
-            .environment(\.colorScheme, .dark)
+            .background(Theme.panel.card)
+            .panelSurface()
     }
 }

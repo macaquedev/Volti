@@ -28,17 +28,17 @@ struct ScanTool: View {
         VStack(spacing: 20) {
             Image(systemName: "doc.viewfinder")
                 .font(.system(size: 64, weight: .light))
-                .foregroundStyle(PanelPalette.accent)
+                .foregroundStyle(Theme.panel.accent)
                 .padding(.top, 70)
             Text("Photograph paper music with the camera. Pages are straightened and saved as a new score.")
-                .font(.system(size: 17)).foregroundStyle(.white).multilineTextAlignment(.center)
+                .font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText).multilineTextAlignment(.center)
                 .padding(.horizontal, 60)
             if VNDocumentCameraViewController.isSupported {
                 PillTextButton(title: saving ? "Saving\u{2026}" : "Start Scanning", isEnabled: !saving, isProminent: true) { scanning = true }
                     .accessibilityIdentifier("menu.tool.scan.start")
             } else {
                 Text("This iPad's camera can't scan documents.")
-                    .font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+                    .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
             }
         }
         .fullScreenCover(isPresented: $scanning) {
@@ -201,7 +201,7 @@ struct TemplatesTool: View {
         HStack(alignment: .top, spacing: 26) {
             Canvas { context, canvasSize in
                 let rect = CGRect(origin: .zero, size: canvasSize)
-                context.fill(Path(rect), with: .color(.white))
+                context.fill(Path(rect), with: .color(Theme.page.paper))
                 context.withCGContext { template.draw(in: rect, context: $0) }
             }
             .aspectRatio(size.bounds.width / size.bounds.height, contentMode: .fit)
@@ -213,9 +213,9 @@ struct TemplatesTool: View {
                     ForEach(PaperTemplate.allCases) { option in
                         Button { template = option } label: {
                             HStack {
-                                Text(option.title).font(.system(size: 17)).foregroundStyle(.white)
+                                Text(option.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
                                 Spacer()
-                                if option == template { Image(systemName: "checkmark").foregroundStyle(PanelPalette.accent) }
+                                if option == template { Image(systemName: "checkmark").foregroundStyle(Theme.panel.accent) }
                             }
                             .padding(.horizontal, 16)
                             .frame(height: 46)
@@ -225,13 +225,13 @@ struct TemplatesTool: View {
                         .accessibilityIdentifier("menu.tool.templates.\(option.rawValue)")
                     }
                 }
-                .background(PanelPalette.group, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background(Theme.panel.group, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 Picker("Paper size", selection: $size) {
                     ForEach(PaperSize.allCases) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 Stepper("\(pages) \(pages == 1 ? "page" : "pages")", value: $pages, in: 1...40)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.panel.primaryText)
                 PillTextButton(title: "Create Score", isProminent: true, action: create)
                     .accessibilityIdentifier("menu.tool.templates.create")
             }
@@ -271,7 +271,7 @@ struct RearrangeTool: View {
         if let score = tabs.active?.score {
             VStack(spacing: 14) {
                 Text("Drag pages to reorder. Tap a page to rotate it, or remove it from its menu. The result is saved as a new score.")
-                    .font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+                    .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 30)
                 ScrollView {
@@ -305,8 +305,8 @@ struct RearrangeTool: View {
             PageThumbnail(score: score, page: page.source, size: CGSize(width: 110, height: 142))
                 .rotationEffect(.degrees(Double(page.rotation)))
                 .frame(width: 110, height: 142)
-                .shadow(color: .black.opacity(0.4), radius: 3)
-            Text("\(page.source + 1)").font(.system(size: 13)).foregroundStyle(PanelPalette.secondaryText)
+                .shadow(color: Theme.shadow.opacity(0.4), radius: 3)
+            Text("\(page.source + 1)").font(.system(size: 13)).foregroundStyle(Theme.panel.secondaryText)
         }
         .opacity(dragging == page ? 0.4 : 1)
         .onTapGesture { rotate(page) }

@@ -1,16 +1,7 @@
 import SwiftUI
 
-enum SettingsTint {
-    static let general = Color(red: 0.66, green: 0.66, blue: 0.86)
-    static let navigation = Color(red: 0.90, green: 0.68, blue: 0.74)
-    static let appearance = Color(red: 0.92, green: 0.66, blue: 0.56)
-    static let metadata = Color(red: 0.88, green: 0.80, blue: 0.56)
-    static let annotation = Color(red: 0.74, green: 0.84, blue: 0.62)
-    static let more = Color(white: 0.88)
-}
-
 private struct SettingsTintKey: EnvironmentKey {
-    static let defaultValue = SettingsTint.general
+    static let defaultValue = Theme.settingsTint.general
 }
 
 extension EnvironmentValues {
@@ -24,7 +15,7 @@ extension EnvironmentValues {
 struct SettingsGroup<Content: View>: View {
     var header: String?
     var footer: String?
-    var tint: Color = SettingsTint.general
+    var tint: Color = Theme.settingsTint.general
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -32,16 +23,16 @@ struct SettingsGroup<Content: View>: View {
             if let header {
                 Text(header)
                     .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(PanelPalette.secondaryText)
+                    .foregroundStyle(Theme.panel.secondaryText)
                     .padding(.leading, 20)
                     .accessibilityAddTraits(.isHeader)
             }
             _VariadicView.Tree(SeparatedRows()) { content() }
-                .background(PanelPalette.group, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+                .background(Theme.panel.group, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
             if let footer {
                 Text(footer)
                     .font(.system(size: 13))
-                    .foregroundStyle(PanelPalette.secondaryText)
+                    .foregroundStyle(Theme.panel.secondaryText)
                     .padding(.horizontal, 20)
             }
         }
@@ -55,7 +46,7 @@ private struct SeparatedRows: _VariadicView_MultiViewRoot {
             ForEach(children) { child in
                 child
                 if child.id != children.last?.id {
-                    Rectangle().fill(PanelPalette.separator).frame(height: 0.5).padding(.leading, child[SeparatorInsetKey.self])
+                    Rectangle().fill(Theme.panel.separator).frame(height: 0.5).padding(.leading, child[SeparatorInsetKey.self])
                 }
             }
         }
@@ -91,7 +82,7 @@ struct SettingsLabel: View {
                     .foregroundStyle(tint)
                     .frame(width: 28)
             }
-            Text(title).font(.system(size: 17)).foregroundStyle(.white)
+            Text(title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
         }
     }
 }
@@ -122,10 +113,10 @@ struct SettingsLinkRow<Route: Hashable>: View {
             HStack {
                 SettingsLabel(title: title, symbol: symbol)
                 Spacer()
-                if let value { Text(value).font(.system(size: 17)).foregroundStyle(PanelPalette.secondaryText) }
+                if let value { Text(value).font(.system(size: 17)).foregroundStyle(Theme.panel.secondaryText) }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color(white: 0.5))
+                    .foregroundStyle(Theme.panel.mutedIcon)
             }
             .modifier(SettingsRowFrame(hasIcon: symbol != nil))
         }
@@ -152,10 +143,10 @@ struct SettingsPickerRow<Value: Hashable>: View {
                 Spacer()
                 Text(options.first { $0.value == selection }?.label ?? "")
                     .font(.system(size: 17))
-                    .foregroundStyle(PanelPalette.secondaryText)
+                    .foregroundStyle(Theme.panel.secondaryText)
                 Image(systemName: "chevron.up.chevron.down")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Color(white: 0.6))
+                    .foregroundStyle(Theme.panel.menuIndicator)
             }
             .modifier(SettingsRowFrame(hasIcon: symbol != nil))
         }
@@ -176,7 +167,7 @@ struct SettingsButtonRow: View {
             HStack {
                 SettingsLabel(title: title, symbol: symbol)
                 Spacer()
-                if let value { Text(value).font(.system(size: 17)).foregroundStyle(PanelPalette.secondaryText) }
+                if let value { Text(value).font(.system(size: 17)).foregroundStyle(Theme.panel.secondaryText) }
             }
             .modifier(SettingsRowFrame(hasIcon: symbol != nil))
         }
@@ -191,7 +182,7 @@ struct SettingsTextRow: View {
     var body: some View {
         Text(text)
             .font(.system(size: 17))
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.panel.primaryText)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, 14)
             .modifier(SettingsRowFrame(hasIcon: false))
@@ -205,7 +196,7 @@ struct SettingsSliderRow: View {
 
     var body: some View {
         HStack {
-            Text(title).font(.system(size: 17)).foregroundStyle(.white)
+            Text(title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
             Spacer(minLength: 16)
             Slider(value: $value, in: 0...1)
                 .tint(tint)

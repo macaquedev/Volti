@@ -46,15 +46,15 @@ struct MetadataPanel: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 18) {
                 Button { shell.dismissPanel() } label: {
-                    Image(systemName: "xmark").font(.system(size: 22, weight: .regular)).foregroundStyle(.white)
+                    Image(systemName: "xmark").font(.system(size: 22, weight: .regular)).foregroundStyle(Theme.panel.primaryText)
                         .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close")
                 .accessibilityIdentifier("menu.metadata.close")
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("Metadata").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-                    Text(subtitle).font(.system(size: 13)).foregroundStyle(PanelPalette.secondaryText).lineLimit(1)
+                    Text("Metadata").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
+                    Text(subtitle).font(.system(size: 13)).foregroundStyle(Theme.panel.secondaryText).lineLimit(1)
                 }
             }
             .padding(.leading, 6)
@@ -67,10 +67,10 @@ struct MetadataPanel: View {
                         Text(item.title).font(.system(size: 17))
                         Spacer()
                     }
-                    .foregroundStyle(selected ? PanelPalette.accent : .white)
+                    .foregroundStyle(selected ? Theme.panel.accent : Theme.panel.primaryText)
                     .padding(.horizontal, 16)
                     .frame(height: 44)
-                    .background(selected ? PanelPalette.selectedRow : Color.clear, in: Capsule())
+                    .background(selected ? Theme.panel.selectedRow : Color.clear, in: Capsule())
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -82,13 +82,13 @@ struct MetadataPanel: View {
         }
         .padding(14)
         .frame(maxHeight: .infinity)
-        .background(PanelPalette.splitSidebar.opacity(0.6), in: RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(.white.opacity(0.06)))
+        .background(Theme.panel.splitSidebar.opacity(0.6), in: RoundedRectangle(cornerRadius: 30, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(Theme.panel.ink.opacity(0.06)))
     }
 
     private func paneHeader(_ editor: MetadataEditor) -> some View {
         HStack(spacing: 12) {
-            Text(tab.title).font(.system(size: 20, weight: .semibold)).foregroundStyle(.white)
+            Text(tab.title).font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
             Spacer()
             if tab == .properties {
                 Menu {
@@ -98,9 +98,9 @@ struct MetadataPanel: View {
                     Divider()
                     Button("Clear All Fields", systemImage: "xmark.circle", role: .destructive) { editor.clearAll() }
                 } label: {
-                    Image(systemName: "ellipsis").font(.system(size: 19, weight: .bold)).foregroundStyle(.white)
+                    Image(systemName: "ellipsis").font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.panel.primaryText)
                         .frame(width: 44, height: 44)
-                        .background(PanelPalette.control, in: Circle())
+                        .background(Theme.panel.control, in: Circle())
                 }
                 .accessibilityLabel("More")
                 .accessibilityIdentifier("menu.metadata.more")
@@ -167,9 +167,9 @@ private struct SetlistSortToggle: View {
         } label: {
             Image(systemName: "arrow.up.arrow.down.circle")
                 .font(.system(size: 24, weight: .regular))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.panel.primaryText)
                 .frame(width: 44, height: 44)
-                .background(PanelPalette.control, in: Circle())
+                .background(Theme.panel.control, in: Circle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Sort setlists")
@@ -202,13 +202,13 @@ private struct PropertiesPane: View {
                 .clipShape(RoundedRectangle(cornerRadius: 4))
             VStack(alignment: .leading, spacing: 4) {
                 if editor.isSingle {
-                    Text(score.filename).font(.system(size: 17)).foregroundStyle(.white).lineLimit(2)
-                    Text(score.fileSizeText).font(.system(size: 13)).foregroundStyle(PanelPalette.secondaryText)
+                    Text(score.filename).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText).lineLimit(2)
+                    Text(score.fileSizeText).font(.system(size: 13)).foregroundStyle(Theme.panel.secondaryText)
                 } else {
-                    Text("\(editor.scores.count) Items").font(.system(size: 17)).foregroundStyle(.white)
+                    Text("\(editor.scores.count) Items").font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
                 }
                 Text("Page \(editor.previewPage + 1) of \(pageCount)")
-                    .font(.system(size: 13)).foregroundStyle(.white).padding(.top, 8)
+                    .font(.system(size: 13)).foregroundStyle(Theme.panel.primaryText).padding(.top, 8)
                 Spacer(minLength: 20)
                 if editor.isSingle {
                     HStack(spacing: 34) {
@@ -217,7 +217,7 @@ private struct PropertiesPane: View {
                         Button { editor.coverPage = editor.previewPage } label: {
                             Image(systemName: editor.coverPage == editor.previewPage ? "book.closed.fill" : "book.closed")
                                 .font(.system(size: 26))
-                                .foregroundStyle(PanelPalette.accent)
+                                .foregroundStyle(Theme.panel.accent)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Use this page as the thumbnail")
@@ -226,7 +226,7 @@ private struct PropertiesPane: View {
                     Slider(
                         value: Binding(get: { Double(editor.previewPage) }, set: { editor.previewPage = Int($0.rounded()) }),
                         in: 0...Double(max(pageCount - 1, 1)))
-                        .tint(Color(white: 0.25))
+                        .tint(Theme.panel.scrubberTrack)
                         .frame(width: 220)
                         .disabled(pageCount < 2)
                         .accessibilityIdentifier("menu.metadata.scrubber")
@@ -243,7 +243,7 @@ private struct PropertiesPane: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 26, weight: .medium))
-                .foregroundStyle(enabled ? PanelPalette.accent : Color(white: 0.45))
+                .foregroundStyle(enabled ? Theme.panel.accent : Theme.panel.tertiaryText)
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -259,21 +259,21 @@ private struct FieldRow: View {
             HStack(spacing: 8) {
                 Image(systemName: field.symbol)
                     .font(.system(size: 17))
-                    .foregroundStyle(PanelPalette.secondaryText)
+                    .foregroundStyle(Theme.panel.secondaryText)
                     .frame(width: 24)
-                Text(field.label).font(.system(size: 17)).foregroundStyle(.white)
+                Text(field.label).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
             }
             .frame(width: 186, alignment: .leading)
             HStack(spacing: 18) {
                 Button { editor.toggle(field) } label: {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(PanelPalette.accent, lineWidth: 2)
+                        .strokeBorder(Theme.panel.accent, lineWidth: 2)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(editor.applied.contains(field) ? PanelPalette.accent : Color.clear))
+                                .fill(editor.applied.contains(field) ? Theme.panel.accent : Color.clear))
                         .overlay {
                             if editor.applied.contains(field) {
-                                Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
+                                Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.panel.primaryText)
                             }
                         }
                         .frame(width: 22, height: 22)
@@ -288,7 +288,7 @@ private struct FieldRow: View {
                 Spacer(minLength: 0)
             }
             .frame(minHeight: 44)
-            .overlay(alignment: .bottom) { Rectangle().fill(PanelPalette.separator).frame(height: 0.5) }
+            .overlay(alignment: .bottom) { Rectangle().fill(Theme.panel.separator).frame(height: 0.5) }
         }
         .padding(.leading, 8)
         .padding(.vertical, 0)
@@ -317,7 +317,7 @@ private struct FieldRow: View {
             } label: {
                 Text(editor.values.key.isEmpty ? "-" : editor.values.key)
                     .font(.system(size: 17))
-                    .foregroundStyle(PanelPalette.secondaryText)
+                    .foregroundStyle(Theme.panel.secondaryText)
                     .frame(minWidth: 40, minHeight: 44, alignment: .leading)
             }
             .accessibilityIdentifier("menu.metadata.key")
@@ -326,9 +326,9 @@ private struct FieldRow: View {
 
     private func textField(_ keyPath: WritableKeyPath<MetadataValues, String>, prompt: String, keyboard: UIKeyboardType = .default) -> some View {
         TextField("", text: Binding(get: { editor.values[keyPath: keyPath] }, set: { editor.values[keyPath: keyPath] = $0 }),
-                  prompt: Text(prompt).foregroundStyle(Color(white: 0.35)))
+                  prompt: Text(prompt).foregroundStyle(Theme.panel.placeholderText))
             .font(.system(size: 17))
-            .foregroundStyle(PanelPalette.secondaryText)
+            .foregroundStyle(Theme.panel.secondaryText)
             .keyboardType(keyboard)
             .autocorrectionDisabled()
             .frame(minHeight: 44)
@@ -345,7 +345,7 @@ private struct ScaleSelector: View {
     var body: some View {
         HStack(spacing: 4) {
             Button { value = 0 } label: {
-                Image(systemName: "xmark").font(.system(size: 13, weight: .medium)).foregroundStyle(Color(white: 0.45))
+                Image(systemName: "xmark").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.panel.tertiaryText)
                     .frame(width: 24, height: 44)
             }
             .buttonStyle(.plain)
@@ -354,7 +354,7 @@ private struct ScaleSelector: View {
                 Button { value = level } label: {
                     Image(systemName: symbol)
                         .font(.system(size: 18))
-                        .foregroundStyle(level <= value ? PanelPalette.accent : Color(white: 0.3))
+                        .foregroundStyle(level <= value ? Theme.panel.accent : Theme.panel.inactiveGlyph)
                         .frame(width: 22, height: 44)
                 }
                 .buttonStyle(.plain)
@@ -389,10 +389,10 @@ private struct SetlistMembershipPane: View {
                     let id = setlist.id ?? 0
                     let isMember = editor.setlistMembership[id] ?? false
                     HStack {
-                        Text(setlist.title).font(.system(size: 17)).foregroundStyle(.white)
+                        Text(setlist.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
                         Spacer()
                         if isMember {
-                            Image(systemName: "checkmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(PanelPalette.accent)
+                            Image(systemName: "checkmark").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.panel.accent)
                         }
                     }
                     .frame(minHeight: 52)
@@ -424,11 +424,11 @@ private struct AudioPane: View {
                     Button { player.toggle(AudioLibrary.url(for: name)) } label: {
                         Image(systemName: player.isPlaying ? "stop.circle.fill" : "play.circle.fill")
                             .font(.system(size: 40))
-                            .foregroundStyle(PanelPalette.accent)
+                            .foregroundStyle(Theme.panel.accent)
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("menu.metadata.audioPlay")
-                    Text(AudioLibrary.displayName(for: name)).font(.system(size: 17)).foregroundStyle(.white)
+                    Text(AudioLibrary.displayName(for: name)).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
                     Spacer()
                     Button("Remove", role: .destructive) {
                         player.stop()
@@ -436,20 +436,20 @@ private struct AudioPane: View {
                     }
                 }
                 .padding(16)
-                .background(PanelPalette.group, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background(Theme.panel.group, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
             Button {
                 importing = true
             } label: {
                 Label(editor.audioFilename == nil ? "Link Audio File\u{2026}" : "Replace Audio File\u{2026}", systemImage: "waveform.badge.plus")
                     .font(.system(size: 17))
-                    .foregroundStyle(PanelPalette.accent)
+                    .foregroundStyle(Theme.panel.accent)
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("menu.metadata.audioLink")
             Text("Link a recording to practise along with this score. The file is copied into Volti.")
                 .font(.system(size: 15))
-                .foregroundStyle(PanelPalette.secondaryText)
+                .foregroundStyle(Theme.panel.secondaryText)
             Spacer()
         }
         .padding(.horizontal, 30)
@@ -469,13 +469,13 @@ private struct MIDIPane: View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(spacing: 0) {
                 stepperRow("Program change", value: $editor.midiProgram, range: 0...127)
-                Rectangle().fill(PanelPalette.separator).frame(height: 0.5).padding(.leading, 16)
+                Rectangle().fill(Theme.panel.separator).frame(height: 0.5).padding(.leading, 16)
                 stepperRow("Channel", value: $editor.midiChannel, range: 1...16)
             }
-            .background(PanelPalette.group, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .background(Theme.panel.group, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             Text("Stored with the score and included in backups and CSV exports.")
                 .font(.system(size: 15))
-                .foregroundStyle(PanelPalette.secondaryText)
+                .foregroundStyle(Theme.panel.secondaryText)
             Spacer()
         }
         .padding(.horizontal, 30)
@@ -484,9 +484,9 @@ private struct MIDIPane: View {
 
     private func stepperRow(_ title: String, value: Binding<Int?>, range: ClosedRange<Int>) -> some View {
         HStack {
-            Text(title).font(.system(size: 17)).foregroundStyle(.white)
+            Text(title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
             Spacer()
-            Text(value.wrappedValue.map(String.init) ?? "Off").foregroundStyle(PanelPalette.secondaryText).monospacedDigit()
+            Text(value.wrappedValue.map(String.init) ?? "Off").foregroundStyle(Theme.panel.secondaryText).monospacedDigit()
             Stepper(title, value: Binding(
                 get: { value.wrappedValue ?? range.lowerBound - 1 },
                 set: { value.wrappedValue = $0 < range.lowerBound ? nil : min($0, range.upperBound) }),

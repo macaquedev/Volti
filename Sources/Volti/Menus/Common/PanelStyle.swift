@@ -1,26 +1,11 @@
 import SwiftUI
 
-enum PanelPalette {
-    static let sidebar = Color.black
-    static let toolsSidebar = Color(white: 0.11)
-    static let card = Color(red: 0.11, green: 0.11, blue: 0.118)
-    static let group = Color(red: 0.17, green: 0.17, blue: 0.18)
-    static let field = Color(white: 0.16)
-    static let control = Color(white: 0.17)
-    static let selectedRow = Color(white: 0.22)
-    static let splitSidebar = Color(white: 0.07)
-    static let separator = Color.white.opacity(0.16)
-    static let secondaryText = Color(white: 0.56)
-    static let accent = Color(red: 0.31, green: 0.67, blue: 0.87)
-    static let dim = Color.black.opacity(0.5)
-}
-
 struct CircleIconButton: View {
     let symbol: String
     let label: String
     var size: CGFloat = 44
-    var tint: Color = .white
-    var fill: Color = PanelPalette.control
+    var tint: Color = Theme.panel.primaryText
+    var fill: Color = Theme.panel.control
     let action: () -> Void
 
     var body: some View {
@@ -30,7 +15,7 @@ struct CircleIconButton: View {
                 .foregroundStyle(tint)
                 .frame(width: size, height: size)
                 .background(fill, in: Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.08)))
+                .overlay(Circle().strokeBorder(Theme.panel.controlOutline))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -47,9 +32,9 @@ struct FilledCheckButton: View {
         Button(action: action) {
             Image(systemName: "checkmark")
                 .font(.system(size: 22, weight: .medium))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.panel.primaryText)
                 .frame(width: 44, height: 44)
-                .background(isEnabled ? PanelPalette.accent : PanelPalette.control, in: Circle())
+                .background(isEnabled ? Theme.panel.accent : Theme.panel.control, in: Circle())
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
@@ -67,11 +52,11 @@ struct PillTextButton: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 17, weight: .regular))
-                .foregroundStyle(isEnabled ? Color.white : Color.white.opacity(0.3))
+                .foregroundStyle(isEnabled ? Theme.panel.primaryText : Theme.panel.disabledLabel)
                 .padding(.horizontal, 16)
                 .frame(height: 44)
-                .background(isProminent && isEnabled ? PanelPalette.accent : PanelPalette.control, in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.08)))
+                .background(isProminent && isEnabled ? Theme.panel.accent : Theme.panel.control, in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.panel.controlOutline))
         }
         .buttonStyle(.plain)
         .disabled(!isEnabled)
@@ -88,17 +73,17 @@ struct FindField: View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(PanelPalette.secondaryText)
+                .foregroundStyle(Theme.panel.secondaryText)
             field
                 .font(.system(size: 17))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.panel.primaryText)
                 .textInputAutocapitalization(.never)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .accessibilityIdentifier(identifier)
             if !text.isEmpty {
                 Button { text = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(PanelPalette.secondaryText)
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.panel.secondaryText)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear")
@@ -106,12 +91,12 @@ struct FindField: View {
         }
         .padding(.horizontal, 14)
         .frame(height: 44)
-        .background(PanelPalette.field, in: Capsule())
+        .background(Theme.panel.field, in: Capsule())
     }
 
     @ViewBuilder
     private var field: some View {
-        let base = TextField("", text: $text, prompt: Text(prompt).foregroundStyle(PanelPalette.secondaryText))
+        let base = TextField("", text: $text, prompt: Text(prompt).foregroundStyle(Theme.panel.secondaryText))
         if let focus { base.focused(focus) } else { base }
     }
 }
@@ -124,7 +109,7 @@ struct InfoButton: View {
         Button(action: action) {
             Image(systemName: "info.circle")
                 .font(.system(size: 22, weight: .light))
-                .foregroundStyle(PanelPalette.accent)
+                .foregroundStyle(Theme.panel.accent)
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -142,9 +127,9 @@ struct SelectionCircle: View {
             if isSelected {
                 Image(systemName: "checkmark.circle.fill")
                     .symbolRenderingMode(.palette)
-                    .foregroundStyle(.white, PanelPalette.accent)
+                    .foregroundStyle(Theme.panel.primaryText, Theme.panel.accent)
             } else {
-                Image(systemName: "circle").foregroundStyle(Color(white: 0.4))
+                Image(systemName: "circle").foregroundStyle(Theme.panel.disabledText)
             }
         }
         .font(.system(size: 24, weight: .light))
@@ -159,7 +144,7 @@ struct PanelSectionHeader: View {
     var body: some View {
         Text(title)
             .font(.system(size: size, weight: .semibold))
-            .foregroundStyle(PanelPalette.secondaryText)
+            .foregroundStyle(Theme.panel.secondaryText)
             .textCase(nil)
     }
 }
@@ -170,8 +155,8 @@ extension View {
         if #available(iOS 26, *) {
             glassEffect(.regular, in: Capsule())
         } else {
-            background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
+            background(Theme.panel.glass, in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.panel.glassOutline))
         }
     }
 
@@ -180,14 +165,14 @@ extension View {
         if #available(iOS 26, *) {
             glassEffect(.regular, in: Circle())
         } else {
-            background(.ultraThinMaterial, in: Circle())
-                .overlay(Circle().strokeBorder(.white.opacity(0.12)))
+            background(Theme.panel.glass, in: Circle())
+                .overlay(Circle().strokeBorder(Theme.panel.glassOutline))
         }
     }
 
     func panelListRow(insetLeading: CGFloat = 0) -> some View {
         listRowBackground(Color.clear)
-            .listRowSeparatorTint(PanelPalette.separator)
+            .listRowSeparatorTint(Theme.panel.separator)
             .listRowInsets(EdgeInsets(top: 0, leading: insetLeading, bottom: 0, trailing: 0))
     }
 
@@ -216,19 +201,19 @@ struct CenteredCard<Content: View>: View {
     var body: some View {
         GeometryReader { proxy in
             ZStack {
-                PanelPalette.dim
+                Theme.panel.scrim
                     .ignoresSafeArea()
                     .onTapGesture(perform: onDismiss)
                     .accessibilityHidden(true)
                 content()
                     .frame(width: min(width, proxy.size.width - 32), height: min(height, proxy.size.height - 40))
-                    .background(PanelPalette.card, in: RoundedRectangle(cornerRadius: 36, style: .continuous))
+                    .background(Theme.panel.card, in: RoundedRectangle(cornerRadius: 36, style: .continuous))
                     .clipShape(RoundedRectangle(cornerRadius: 36, style: .continuous))
-                    .shadow(color: .black.opacity(0.4), radius: 30, y: 10)
+                    .shadow(color: Theme.shadow.opacity(0.4), radius: 30, y: 10)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .environment(\.colorScheme, .dark)
+        .panelSurface()
         .transition(.opacity.combined(with: .scale(scale: 0.96)))
     }
 }
@@ -242,7 +227,7 @@ struct CardHeader<Leading: View, Trailing: View>: View {
         ZStack {
             Text(title)
                 .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.panel.primaryText)
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: 12) {
@@ -261,7 +246,7 @@ extension View {
     /// A page pushed inside a card's NavigationStack: card-coloured, with the system bar hidden.
     func cardPage() -> some View {
         frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(PanelPalette.card)
+            .background(Theme.panel.card)
             .toolbar(.hidden, for: .navigationBar)
     }
 }

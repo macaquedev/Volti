@@ -25,7 +25,7 @@ struct PanelHost: View {
             CenteredCard(width: 580, height: 700, onDismiss: shell.dismissPanel) { ToolPanelView(tool: tool) }
         case .services:
             ServicesScreen()
-                .environment(\.colorScheme, .dark)
+                .panelSurface()
                 .transition(.opacity)
         case .metadata(let ids, let tab):
             BottomSheetFrame(onDismiss: shell.dismissPanel) { MetadataPanel(scoreIDs: ids, initialTab: tab) }
@@ -40,7 +40,7 @@ struct BottomSheetFrame<Content: View>: View {
 
     var body: some View {
         ZStack(alignment: .bottom) {
-            PanelPalette.dim
+            Theme.panel.scrim
                 .ignoresSafeArea()
                 .onTapGesture(perform: onDismiss)
                 .accessibilityHidden(true)
@@ -48,11 +48,11 @@ struct BottomSheetFrame<Content: View>: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(
                     UnevenRoundedRectangle(topLeadingRadius: 36, topTrailingRadius: 36, style: .continuous)
-                        .fill(PanelPalette.card)
+                        .fill(Theme.panel.card)
                         .ignoresSafeArea(edges: .bottom))
                 .padding(.top, 18)
                 .transition(.move(edge: .bottom))
         }
-        .environment(\.colorScheme, .dark)
+        .panelSurface()
     }
 }

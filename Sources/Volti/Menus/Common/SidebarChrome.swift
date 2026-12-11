@@ -10,7 +10,7 @@ struct SidebarTopBar<MoreMenu: View>: View {
     var body: some View {
         HStack {
             if let onBack {
-                CircleIconButton(symbol: "chevron.left", label: "Back", fill: Color(white: 0.12), action: onBack)
+                CircleIconButton(symbol: "chevron.left", label: "Back", fill: Theme.panel.floatingControl, action: onBack)
                     .accessibilityIdentifier("menu.\(identifier).back")
             }
             Spacer()
@@ -20,7 +20,7 @@ struct SidebarTopBar<MoreMenu: View>: View {
                 } label: {
                     Image(systemName: isEditing?.wrappedValue == true ? "checkmark.circle" : "ellipsis.circle")
                         .font(.system(size: 22, weight: .regular))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.panel.primaryText)
                         .frame(width: 52, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -33,7 +33,7 @@ struct SidebarTopBar<MoreMenu: View>: View {
                     } label: {
                         Image(systemName: "list.bullet")
                             .font(.system(size: 21, weight: .medium))
-                            .foregroundStyle(isEditing.wrappedValue ? Color.red : Color.white)
+                            .foregroundStyle(isEditing.wrappedValue ? Theme.status.destructive : Theme.panel.primaryText)
                             .frame(width: 52, height: 44)
                             .contentShape(Rectangle())
                     }
@@ -43,7 +43,7 @@ struct SidebarTopBar<MoreMenu: View>: View {
                 }
             }
             .padding(.horizontal, 6)
-            .background(Color(white: 0.12), in: Capsule())
+            .background(Theme.panel.floatingControl, in: Capsule())
         }
         .padding(.horizontal, 12)
         .frame(height: 52)
@@ -56,7 +56,7 @@ struct SidebarTitle: View {
     var body: some View {
         Text(title)
             .font(.system(size: 34, weight: .bold))
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.panel.primaryText)
             .lineLimit(2)
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityAddTraits(.isHeader)
@@ -101,7 +101,7 @@ extension Image {
 struct IconSegmentBar<ID: Hashable>: View {
     let items: [SegmentItem<ID>]
     @Binding var selection: ID
-    var selectedFill: Color = PanelPalette.accent
+    var selectedFill: Color = Theme.panel.accent
 
     var body: some View {
         HStack(spacing: 0) {
@@ -110,7 +110,7 @@ struct IconSegmentBar<ID: Hashable>: View {
                 Button { selection = item.id } label: {
                     item.image
                         .font(.system(size: 18, weight: .regular))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.panel.primaryText)
                         .frame(width: 44, height: 32)
                         .background(isSelected ? selectedFill : Color.clear, in: Capsule())
                         .contentShape(Capsule())
@@ -122,8 +122,8 @@ struct IconSegmentBar<ID: Hashable>: View {
             }
         }
         .padding(3)
-        .background(Color(white: 0.12), in: Capsule())
-        .overlay(Capsule().strokeBorder(.white.opacity(0.08)))
+        .background(Theme.panel.floatingControl, in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.panel.controlOutline))
         .frame(maxWidth: .infinity)
     }
 }
@@ -143,7 +143,7 @@ struct SidebarBottomBar<Leading: View>: View {
             } label: {
                 Image(systemName: "sidebar.left")
                     .font(.system(size: 21))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.panel.primaryText)
                     .frame(width: 50, height: 50)
                     .glassCircle()
             }
@@ -154,7 +154,7 @@ struct SidebarBottomBar<Leading: View>: View {
         }
         .padding(.leading, 12)
         .padding(.bottom, 6)
-        .environment(\.colorScheme, .dark)
+        .panelSurface()
     }
 }
 
@@ -180,7 +180,7 @@ struct GlassIcon: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 21))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.panel.primaryText)
                 .frame(width: 46, height: 46)
                 .contentShape(Rectangle())
         }
@@ -200,7 +200,7 @@ struct GlassCircleButton: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 21))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.panel.primaryText)
                 .frame(width: 50, height: 50)
                 .glassCircle()
         }
@@ -216,7 +216,7 @@ private struct ResizeGrip: View {
     var body: some View {
         HStack(spacing: 3) {
             ForEach(0..<3, id: \.self) { _ in
-                Capsule().fill(Color(white: 0.42)).frame(width: 2, height: 30)
+                Capsule().fill(Theme.panel.grip).frame(width: 2, height: 30)
             }
         }
         .frame(width: 30, height: 50)

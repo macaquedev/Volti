@@ -66,7 +66,7 @@ struct DropboxFolderPane: View {
             ScrollViewReader { proxy in
                 List {
                     if let loadError {
-                        Text(loadError).foregroundStyle(.red).panelListRow()
+                        Text(loadError).foregroundStyle(Theme.status.destructive).panelListRow()
                     }
                     ForEach(sections, id: \.letter) { section in
                         Section {
@@ -75,7 +75,7 @@ struct DropboxFolderPane: View {
                             if !section.letter.isEmpty {
                                 PanelSectionHeader(title: section.letter, size: 20)
                                     .padding(.vertical, 4)
-                                    .panelSectionHeader(leading: Self.contentInset, background: .black)
+                                    .panelSectionHeader(leading: Self.contentInset, background: Theme.panel.sidebar)
                                     .id(section.letter)
                             }
                         }
@@ -97,10 +97,10 @@ struct DropboxFolderPane: View {
                 }
                 .overlay {
                     if loading && entries.isEmpty {
-                        ProgressView().tint(.white)
+                        ProgressView().tint(Theme.panel.primaryText)
                     } else if !loading && visible.isEmpty && loadError == nil {
                         Text(query.isEmpty ? "Empty Folder" : "No Results")
-                            .font(.system(size: 17)).foregroundStyle(PanelPalette.secondaryText)
+                            .font(.system(size: 17)).foregroundStyle(Theme.panel.secondaryText)
                     }
                 }
             }
@@ -133,7 +133,7 @@ struct DropboxFolderPane: View {
                 CircleIconButton(symbol: "chevron.left", label: "Back") { state.pages.removeLast() }
                     .accessibilityIdentifier("menu.services.back")
             }
-            Text(folder.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+            Text(folder.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.panel.primaryText).lineLimit(1)
                 .padding(.leading, state.pages.isEmpty ? Self.contentInset - 16 : 0)
             Spacer()
             PillTextButton(title: isEditing ? "Done" : "Edit") {
@@ -155,15 +155,15 @@ struct DropboxFolderPane: View {
             if isEditing && entry.isPDF { SelectionCircle(isSelected: isSelected) }
             switch entry.kind {
             case .folder:
-                Image(systemName: "folder.fill").font(.system(size: 26)).foregroundStyle(PanelPalette.accent).frame(width: 34)
-                Text(entry.name).font(.system(size: 17)).foregroundStyle(.white).lineLimit(1)
+                Image(systemName: "folder.fill").font(.system(size: 26)).foregroundStyle(Theme.panel.accent).frame(width: 34)
+                Text(entry.name).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText).lineLimit(1)
                 Spacer()
-                Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color(white: 0.45))
+                Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.panel.tertiaryText)
             case .file:
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.name).font(.system(size: 17)).foregroundStyle(entry.isPDF ? .white : Color(white: 0.4)).lineLimit(2)
+                    Text(entry.name).font(.system(size: 17)).foregroundStyle(entry.isPDF ? Theme.panel.primaryText : Theme.panel.disabledText).lineLimit(2)
                     Text(entry.size.map { $0.formatted(.byteCount(style: .file)) } ?? "")
-                        .font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+                        .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
                 }
                 Spacer()
                 syncBadge(entry)
@@ -182,7 +182,7 @@ struct DropboxFolderPane: View {
         .panelListRow()
         .swipeActions(edge: .trailing) {
             if entry.isPDF {
-                Button("Download", systemImage: "arrow.down.circle") { requestDownload([entry]) }.tint(.blue)
+                Button("Download", systemImage: "arrow.down.circle") { requestDownload([entry]) }.tint(Theme.panel.swipeAction)
             }
         }
     }
@@ -193,7 +193,7 @@ struct DropboxFolderPane: View {
     private func syncBadge(_ entry: DropboxEntry) -> some View {
         if let local = localScore(entry) {
             Image(systemName: local.dropboxRev == entry.rev ? "checkmark.circle.fill" : "arrow.triangle.2.circlepath.circle.fill")
-                .foregroundStyle(local.dropboxRev == entry.rev ? Color.green : Color.orange)
+                .foregroundStyle(local.dropboxRev == entry.rev ? Theme.status.synced : Theme.status.outOfSync)
                 .accessibilityLabel(local.dropboxRev == entry.rev ? "In library" : "Update available")
         }
     }
@@ -241,7 +241,7 @@ struct DropboxFolderPane: View {
         }
         .padding(.horizontal, 16)
         .padding(.bottom, 12)
-        .environment(\.colorScheme, .dark)
+        .panelSurface()
     }
 
     private var sortMenu: some View {
@@ -254,7 +254,7 @@ struct DropboxFolderPane: View {
             Button("Check for Updates", systemImage: "arrow.triangle.2.circlepath") { service.checkForUpdates(account: account) }
         } label: {
             Image(systemName: "line.3.horizontal")
-                .font(.system(size: 21)).foregroundStyle(.white).frame(width: 46, height: 46)
+                .font(.system(size: 21)).foregroundStyle(Theme.panel.primaryText).frame(width: 46, height: 46)
         }
         .accessibilityLabel("Sort")
         .accessibilityIdentifier("menu.services.sort")
@@ -355,7 +355,7 @@ struct TransfersList: View {
                                 case .running: ProgressView(value: item.progress)
                                 case .finished: Text("Done").font(.caption).foregroundStyle(.secondary)
                                 case .cancelled: Text("Cancelled").font(.caption).foregroundStyle(.secondary)
-                                case .failed(let message): Text(message).font(.caption).foregroundStyle(.red)
+                                case .failed(let message): Text(message).font(.caption).foregroundStyle(Theme.status.destructive)
                                 }
                             }
                         }
@@ -409,6 +409,6 @@ struct DropboxCodeEntryView: View {
             }
             .onAppear { authorizationURL = service.manualAuthorizationURL() }
         }
-        .environment(\.colorScheme, .dark)
+        .panelSurface()
     }
 }

@@ -18,7 +18,7 @@ struct SetlistsMenu: View {
                     }
                 }
         }
-        .tint(PanelPalette.accent)
+        .tint(Theme.panel.accent)
     }
 }
 
@@ -87,7 +87,7 @@ private struct SetlistsListView: View {
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 21))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.panel.primaryText)
                         .frame(width: 50, height: 50)
                         .glassCircle()
                 } primaryAction: {
@@ -158,13 +158,13 @@ private struct SetlistsListView: View {
             if isEditing { SelectionCircle(isSelected: isSelected) }
             Image(systemName: setlist.isFolder ? "folder" : "music.note.list")
                 .font(.system(size: 24))
-                .foregroundStyle(PanelPalette.accent)
+                .foregroundStyle(Theme.panel.accent)
                 .frame(width: 30)
             VStack(alignment: .leading, spacing: 1) {
-                Text(setlist.title).font(.system(size: 17)).foregroundStyle(.white)
+                Text(setlist.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
                 Text(count == 1 ? "1 Item" : "\(count) Items")
                     .font(.system(size: 15))
-                    .foregroundStyle(PanelPalette.secondaryText)
+                    .foregroundStyle(Theme.panel.secondaryText)
             }
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer(minLength: 4)
@@ -172,7 +172,7 @@ private struct SetlistsListView: View {
                 InfoButton(identifier: "menu.setlists.info") { infoSetlist = setlist }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color(white: 0.45))
+                    .foregroundStyle(Theme.panel.tertiaryText)
             }
         }
         .padding(.vertical, 6)
@@ -255,7 +255,7 @@ struct SetlistInfoSheet: View {
                     ForEach(library.setlists.filter { $0.isFolder && $0.id != setlist.id }) { folderRow($0.title, id: $0.id) }
                 }
                 Section("Library") {
-                    HStack { Text("No Library"); Spacer(); Image(systemName: "checkmark").foregroundStyle(Color.openScoreAccent) }
+                    HStack { Text("No Library"); Spacer(); Image(systemName: "checkmark").foregroundStyle(Theme.chrome.accent) }
                 }
             }
             .navigationTitle(setlist.title)
@@ -276,7 +276,7 @@ struct SetlistInfoSheet: View {
         HStack {
             Text(title)
             Spacer()
-            if parentID == id { Image(systemName: "checkmark").foregroundStyle(Color.openScoreAccent) }
+            if parentID == id { Image(systemName: "checkmark").foregroundStyle(Theme.chrome.accent) }
         }
         .contentShape(Rectangle())
         .onTapGesture { parentID = id }

@@ -15,7 +15,7 @@ struct ScoresMenu: View {
                         onBack: { state.path.removeLast() })
                 }
         }
-        .tint(PanelPalette.accent)
+        .tint(Theme.panel.accent)
     }
 }
 
@@ -80,15 +80,15 @@ private struct CategoryListView: View {
                     Button { state.path.append(CategoryRoute(segment: segment, name: row.name)) } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(row.name).font(.system(size: 17)).foregroundStyle(.white)
+                                Text(row.name).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
                                 Text(row.count == 1 ? "1 Item" : "\(row.count) Items")
-                                    .font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+                                    .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
                             }
                             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                             Spacer()
                             Image(systemName: "chevron.right")
                                 .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Color(white: 0.45))
+                                .foregroundStyle(Theme.panel.tertiaryText)
                         }
                         .padding(.vertical, 8)
                         .contentShape(Rectangle())
@@ -101,7 +101,7 @@ private struct CategoryListView: View {
                 if rows.isEmpty {
                     Text(emptyText)
                         .font(.system(size: 15))
-                        .foregroundStyle(PanelPalette.secondaryText)
+                        .foregroundStyle(Theme.panel.secondaryText)
                         .padding(.vertical, 24)
                         .listRowSeparator(.hidden)
                         .panelListRow(insetLeading: 20)

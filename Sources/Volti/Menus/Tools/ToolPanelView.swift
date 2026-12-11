@@ -100,15 +100,15 @@ struct ToolInfo: View {
         VStack(spacing: 18) {
             Image(systemName: symbol)
                 .font(.system(size: 56, weight: .light))
-                .foregroundStyle(PanelPalette.accent)
+                .foregroundStyle(Theme.panel.accent)
                 .padding(.top, 60)
             Text(message)
                 .font(.system(size: 17))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.panel.primaryText)
                 .multilineTextAlignment(.center)
             Text(status)
                 .font(.system(size: 15))
-                .foregroundStyle(PanelPalette.secondaryText)
+                .foregroundStyle(Theme.panel.secondaryText)
                 .multilineTextAlignment(.center)
         }
         .padding(.horizontal, 60)

@@ -261,7 +261,7 @@ struct AppIconPage: View {
                 HStack {
                     SettingsLabel(title: "Default", symbol: "app")
                     Spacer()
-                    Image(systemName: "checkmark").foregroundStyle(PanelPalette.accent)
+                    Image(systemName: "checkmark").foregroundStyle(Theme.panel.accent)
                 }
                 .padding(.horizontal, 20)
                 .frame(minHeight: 52)

@@ -27,7 +27,7 @@ struct MenuOverlay: View {
         case .scores, .bookmarks, .setlists:
             ZStack(alignment: .leading) {
                 if !panels.sidebarDocked {
-                    PanelPalette.dim
+                    Theme.panel.scrim
                         .ignoresSafeArea()
                         .onTapGesture { shell.dismissMenu() }
                         .accessibilityLabel("Close menu")
@@ -40,7 +40,7 @@ struct MenuOverlay: View {
             .zIndex(1)
         case .tools:
             ZStack(alignment: .trailing) {
-                PanelPalette.dim
+                Theme.panel.scrim
                     .ignoresSafeArea()
                     .onTapGesture { shell.dismissMenu() }
                     .accessibilityLabel("Close menu")
@@ -49,8 +49,8 @@ struct MenuOverlay: View {
                 ToolsMenu()
                     .frame(width: 260)
                     .frame(maxHeight: .infinity)
-                    .background(PanelPalette.toolsSidebar.ignoresSafeArea())
-                    .environment(\.colorScheme, .dark)
+                    .background(Theme.panel.toolsSidebar.ignoresSafeArea())
+                    .panelSurface()
                     .transition(.move(edge: .trailing))
             }
             .zIndex(1)
@@ -77,8 +77,8 @@ private struct LeftSidebar<Content: View>: View {
         content()
             .frame(width: width)
             .frame(maxHeight: .infinity)
-            .background(PanelPalette.sidebar.ignoresSafeArea())
-            .environment(\.colorScheme, .dark)
+            .background(Theme.panel.sidebar.ignoresSafeArea())
+            .panelSurface()
     }
 }
 

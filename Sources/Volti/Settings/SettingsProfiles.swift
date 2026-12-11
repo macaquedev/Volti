@@ -86,7 +86,7 @@ struct ProfilesPage: View {
                                 SettingsProfiles.delete(named: name)
                                 names = SettingsProfiles.names
                             } label: {
-                                Image(systemName: "minus.circle.fill").foregroundStyle(.red)
+                                Image(systemName: "minus.circle.fill").foregroundStyle(Theme.status.destructive)
                             }
                             .buttonStyle(.plain)
                             .padding(.trailing, 18)

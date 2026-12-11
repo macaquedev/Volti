@@ -34,14 +34,14 @@ struct FaceGestureSettingsView: View {
                 HStack(spacing: 10) {
                     Text("Tap these icons in the main view to toggle face gestures:")
                         .font(.system(size: 17))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.panel.primaryText)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
                     Image(systemName: "circle.grid.3x3.circle").font(.system(size: 19))
                     Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
                     Image(systemName: "face.smiling").font(.system(size: 19))
                 }
-                .foregroundStyle(Color(white: 0.75))
+                .foregroundStyle(Theme.panel.quietIcon)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 14)
             }
@@ -91,8 +91,8 @@ private struct DetectionIndicator: View {
                     endCircle(lit: trigger == .right)
                 }
                 HStack(spacing: -6) {
-                    Circle().fill(Color(white: 0.3)).frame(width: 22, height: 22)
-                    Circle().fill(Color(white: 0.3)).frame(width: 22, height: 22)
+                    Circle().fill(Theme.panel.inactiveGlyph).frame(width: 22, height: 22)
+                    Circle().fill(Theme.panel.inactiveGlyph).frame(width: 22, height: 22)
                 }
                 .offset(x: offset)
                 .animation(.linear(duration: 0.08), value: offset)
@@ -108,8 +108,8 @@ private struct DetectionIndicator: View {
 
     private func endCircle(lit: Bool) -> some View {
         Circle()
-            .strokeBorder(Color(white: 0.35), lineWidth: 1.5)
-            .background(Circle().fill(lit ? SettingsTint.general : Color.clear))
+            .strokeBorder(Theme.panel.indicatorOutline, lineWidth: 1.5)
+            .background(Circle().fill(lit ? Theme.settingsTint.general : Color.clear))
             .frame(width: 22, height: 22)
             .animation(.easeOut(duration: 0.15), value: lit)
     }
