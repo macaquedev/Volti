@@ -67,6 +67,14 @@ struct CollectionsStore: Sendable {
         }
     }
 
+    func remove(scoreIDs: [Int64], from setlistID: Int64) async throws {
+        try await dbQueue.write { db in
+            _ = try SetlistItem
+                .filter(Column("setlistID") == setlistID && scoreIDs.contains(Column("scoreID")))
+                .deleteAll(db)
+        }
+    }
+
     func removeItems(ids: [Int64]) async throws {
         try await dbQueue.write { db in _ = try SetlistItem.deleteAll(db, keys: ids) }
     }

@@ -16,16 +16,8 @@ extension AppModel {
 
     /// Fills each score's title and composer from the PDF's embedded document properties.
     func fetchEmbeddedMetadata(_ scores: [Score]) async {
-        let urls = scores.map { store.fileURL(for: $0) }
-        let embedded = await Task.detached(priority: .userInitiated) {
-            urls.map { url -> (title: String?, author: String?) in
-                let attributes = PDFDocument(url: url)?.documentAttributes
-                func text(_ key: PDFDocumentAttribute) -> String? {
-                    (attributes?[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
-                }
-                return (text(.titleAttribute), text(.authorAttribute))
-            }
-        }.value
+        var embedded: [(title: String?, author: String?)] = []
+        for score in scores { embedded.append(await PDFDocumentInfo.load(store.fileURL(for: score))) }
         let updated = zip(scores, embedded).map { score, values in
             var copy = score
             if let title = values.title { copy.title = title }
