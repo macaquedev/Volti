@@ -107,7 +107,7 @@ struct MetadataPanel: View {
             } else if tab == .setlists {
                 SetlistSortToggle()
             }
-            FilledCheckButton(label: "Save") { save(editor) }
+            FilledCheckButton(label: "Save", isEnabled: !Restrictions.preventsMetadataEditing) { save(editor) }
                 .accessibilityIdentifier("menu.metadata.save")
         }
         .padding(.leading, 10)

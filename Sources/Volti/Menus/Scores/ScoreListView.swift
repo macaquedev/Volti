@@ -20,6 +20,7 @@ struct ScoreListView: View {
     private var state: ScoresMenuState { shell.scoresMenu }
     private var filter: ScoreFilter { shell.panels.scoreFilter }
     private var showsGrid: Bool { state.layout == .grid }
+    private var flipQueue: [Score] { FlipScope.current == .always ? derived.visible : [] }
     private var selectedScores: [Score] { derived.visible.filter { $0.id.map(selection.contains) ?? false } }
 
     var body: some View {
@@ -139,6 +140,7 @@ struct ScoreListView: View {
         .padding(.trailing, 30)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [score] }
+                .disabled(Restrictions.preventsDeleting)
             ShareLink(item: app.store.fileURL(for: score)) { Label("Share", systemImage: "square.and.arrow.up") }
                 .tint(.blue)
         }
@@ -147,7 +149,7 @@ struct ScoreListView: View {
 
     private func activate(_ score: Score) {
         guard isEditing else {
-            app.open(score, queue: derived.visible)
+            app.open(score, queue: flipQueue)
             return
         }
         guard let id = score.id else { return }
@@ -180,9 +182,9 @@ struct ScoreListView: View {
 
     @ViewBuilder
     private func contextMenu(for score: Score) -> some View {
-        Button("Open", systemImage: "doc") { app.open(score, queue: derived.visible) }
+        Button("Open", systemImage: "doc") { app.open(score, queue: flipQueue) }
         Button("Open in New Tab", systemImage: "plus.square.on.square") {
-            app.open(score, queue: derived.visible, inNewTab: true)
+            app.open(score, queue: flipQueue, inNewTab: true)
         }
         Button("Info", systemImage: "info.circle") { shell.showMetadata(for: [score]) }
         Menu("Add to Setlist", systemImage: "music.note.list") {
@@ -192,6 +194,7 @@ struct ScoreListView: View {
         }
         ShareLink(item: app.store.fileURL(for: score))
         Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [score] }
+                .disabled(Restrictions.preventsDeleting)
     }
 
     @ViewBuilder
@@ -252,7 +255,7 @@ struct ScoreListView: View {
         }
         Section {
             Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = chosen }
-                .disabled(chosen.isEmpty)
+                .disabled(chosen.isEmpty || Restrictions.preventsDeleting)
         }
     }
 

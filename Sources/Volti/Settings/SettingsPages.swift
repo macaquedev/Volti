@@ -1,235 +1,316 @@
 import SwiftUI
 
-struct SearchGeneralSettings: View {
+enum SettingsKeys {
+    static let splitView = "setting.splitView"
+    static let externalAudio = "setting.useExternalAudio"
+    static let pdfAnnotations = "setting.pdfAnnotations"
+    static let exitTwoUp = "setting.exitTwoUpToAnnotate"
+    static let variableWidth = "setting.variableWidth"
+    static let flipScope = "setting.flipScope"
+    static let pageAdvance = "setting.pageAdvance"
+    static let ignoreArticles = "setting.sortIgnoringArticles"
+    static let restrictDeleting = "restriction.deleting"
+    static let restrictMetadata = "restriction.metadata"
+    static let restrictSettings = "restriction.settings"
+    static let pencilAutoAnnotate = "setting.pencilAutoEnter"
+    static let preventFingerDrawing = "setting.preventFingerDrawing"
+    static let rememberTool = "setting.rememberTool"
+    static let largeLinks = "setting.largeLinks"
+    static let contextualMenus = "setting.contextualMenus"
+    static let renamePDFs = "setting.renamePDFWithTitle"
+}
+
+enum FlipScope: String, CaseIterable {
+    case off, setlists, always
+
+    var title: String {
+        switch self {
+        case .off: "Off"
+        case .setlists: "Setlists"
+        case .always: "Always"
+        }
+    }
+
+    static var current: FlipScope {
+        UserDefaults.standard.string(forKey: SettingsKeys.flipScope).flatMap(FlipScope.init) ?? .setlists
+    }
+}
+
+enum PageAdvance: String, CaseIterable {
+    case visiblePages, singlePage
+
+    var title: String { self == .visiblePages ? "Visible pages" : "Single page" }
+}
+
+enum VariableWidth: String, CaseIterable {
+    case off, low, medium, high
+
+    var title: String { rawValue.capitalized }
+}
+
+enum Restrictions {
+    static var anyEnabled: Bool {
+        [SettingsKeys.restrictDeleting, SettingsKeys.restrictMetadata, SettingsKeys.restrictSettings]
+            .contains { UserDefaults.standard.bool(forKey: $0) }
+    }
+
+    static var preventsDeleting: Bool { UserDefaults.standard.bool(forKey: SettingsKeys.restrictDeleting) }
+    static var preventsMetadataEditing: Bool { UserDefaults.standard.bool(forKey: SettingsKeys.restrictMetadata) }
+}
+
+struct SearchSettingsPage: View {
     @Environment(ViewingSettings.self) private var settings
+    @State private var revision = 0
 
     var body: some View {
         @Bindable var settings = settings
-        Form {
-            Section("Recent Items") {
-                Stepper("Show recent items: \(settings.showRecentItems)", value: $settings.showRecentItems, in: 0...20)
+        SettingsScroll {
+            SettingsGroup(header: "Recently Played") {
+                SettingsPickerRow(
+                    title: "Show recent items", options: [0, 3, 5, 10, 20].map { ($0, $0 == 0 ? "Off" : "\($0)") },
+                    selection: $settings.showRecentItems)
             }
-            Section("Search Results") {
-                NavigationLink("Search results") {
-                    PlaceholderList(title: "Search Results", rows: ["Items", "Text", "Composers", "Genres", "Tags", "Labels", "Setlists", "Actions", "Bookmarks"])
+            SettingsGroup(header: "Search Results", footer: "Choose which kinds of results the Search panel shows.") {
+                ForEach(SearchCategory.allCases) { category in
+                    SettingsToggleRow(title: category.title, isOn: Binding(
+                        get: { _ = revision; return category.isIncluded },
+                        set: { UserDefaults.standard.set($0, forKey: category.storageKey); revision += 1 }))
                 }
             }
-            Section("Bookmarks") {
-                PlaceholderToggleRow(title: "Suggest page numbers", key: "suggestPageNumbers")
+        }
+    }
+}
+
+struct MIDISettingsPage: View {
+    var body: some View {
+        SettingsScroll {
+            SettingsGroup(footer: "Volti does not send or receive MIDI yet. Program and channel numbers you set in a score's Metadata panel are saved for when it does.") {
+                SettingsTextRow(text: "MIDI devices and commands")
             }
         }
-        .navigationTitle("Search")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-struct MIDISettings: View {
-    var body: some View {
-        PlaceholderList(
-            title: "MIDI",
-            rows: ["Send commands", "Receive shortcuts", "Synthesizer", "MIDI network setup", "Bluetooth MIDI devices"])
+struct AboutPage: View {
+    private var version: String {
+        let info = Bundle.main.infoDictionary
+        return "\(info?["CFBundleShortVersionString"] as? String ?? "1.0") (\(info?["CFBundleVersion"] as? String ?? "1"))"
     }
-}
 
-struct ExtrasSettings: View {
     var body: some View {
-        List {
-            NavigationLink("Pop-up menus") {
-                PlaceholderSettings(title: "Pop-up Menus", note: "Long-press shortcuts on toolbar buttons are fixed for now.")
+        SettingsScroll {
+            SettingsGroup(footer: "Volti is free and open source. Every feature is included; there is no subscription.") {
+                SettingsButtonRow(title: "Version", value: version) {}
+                SettingsButtonRow(title: "Licence", value: "Open source") {}
             }
-            NavigationLink("Face gestures") { FaceGestureSettingsView() }
         }
-        .navigationTitle("Extras")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-struct GesturesSettings: View {
+struct GesturesPage: View {
+    private let gestures = [
+        ("Tap left or right edge", "Previous or next page"),
+        ("Tap centre", "Show or hide controls"),
+        ("Double-tap centre", "Display Options"),
+        ("Swipe left or right", "Turn the page"),
+        ("Long press", "Annotate"),
+    ]
+
     var body: some View {
-        PlaceholderList(
-            title: "Gestures",
-            rows: ["Tap left / right: turn page", "Tap centre: show or hide controls", "Double-tap centre: Display Options", "Swipe: turn page", "Tap and hold: annotate"],
-            note: "Remapping gestures arrives in a later phase.")
+        SettingsScroll {
+            SettingsGroup(footer: "Gestures can't be remapped yet.") {
+                ForEach(gestures, id: \.0) { gesture in
+                    SettingsButtonRow(title: gesture.0, value: gesture.1) {}
+                }
+            }
+        }
     }
 }
 
-struct ShortcutsSettings: View {
+struct ShortcutsPage: View {
+    private let shortcuts = [
+        ("Right arrow, Space, Page Down", "Next page"),
+        ("Left arrow, Page Up", "Previous page"),
+        ("Return", "Next page"),
+    ]
+
     var body: some View {
-        PlaceholderList(
-            title: "Page Turners & Shortcuts",
-            rows: ["Next page", "Previous page", "Next score", "Previous score", "Show or hide controls"],
-            note: "Arrow keys, space, return and page up/down turn pages. Custom pedal mapping arrives later.")
+        SettingsScroll {
+            SettingsGroup(footer: "Bluetooth page turners that act as keyboards work automatically.") {
+                ForEach(shortcuts, id: \.0) { shortcut in
+                    SettingsButtonRow(title: shortcut.1, value: shortcut.0) {}
+                }
+            }
+        }
     }
 }
 
-struct TransitionSettings: View {
+struct ControlsPage: View {
     @Environment(ViewingSettings.self) private var settings
 
     var body: some View {
         @Bindable var settings = settings
-        List {
-            Picker("Page transitions", selection: $settings.pageTransition) {
-                ForEach(PageTransition.allCases) { Text($0.title).tag($0) }
+        SettingsScroll {
+            SettingsGroup {
+                SettingsToggleRow(title: "Keep seek bar visible", isOn: $settings.keepSeekBarVisible)
             }
-            .pickerStyle(.inline)
-            .labelsHidden()
         }
-        .navigationTitle("Page Transitions")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-struct PageAdvanceSettings: View {
+struct MenusPage: View {
     @Environment(ViewingSettings.self) private var settings
 
     var body: some View {
         @Bindable var settings = settings
-        List {
-            Picker("Page advance", selection: $settings.halfPageTurns) {
-                Text("Full page").tag(false)
-                Text("Half page").tag(true)
+        SettingsScroll {
+            SettingsGroup {
+                SettingsToggleRow(title: "Section headers", isOn: $settings.showSectionHeaders)
+                SettingsToggleRow(title: "Index strip", isOn: $settings.showIndexStrip)
             }
-            .pickerStyle(.inline)
-            .labelsHidden()
         }
-        .navigationTitle("Page Advance")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-struct ControlsSettings: View {
+struct ThemePage: View {
     @Environment(ViewingSettings.self) private var settings
 
     var body: some View {
         @Bindable var settings = settings
-        Form {
-            Toggle("Keep seek bar when title bar hides", isOn: $settings.keepSeekBarVisible)
-        }
-        .navigationTitle("Controls")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-struct MenusSettings: View {
-    @Environment(ViewingSettings.self) private var settings
-
-    var body: some View {
-        @Bindable var settings = settings
-        Form {
-            Toggle("Show section headers", isOn: $settings.showSectionHeaders)
-            Toggle("Show index strip", isOn: $settings.showIndexStrip)
-        }
-        .navigationTitle("Menus")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-struct ThemeSettings: View {
-    @Environment(ViewingSettings.self) private var settings
-
-    var body: some View {
-        @Bindable var settings = settings
-        Form {
-            NavigationLink("Colors") { PlaceholderSettings(title: "Colors", note: "Custom colour themes arrive later.") }
-            Picker("Interface style", selection: $settings.interfaceStyle) {
-                ForEach(InterfaceStyle.allCases) { Text($0.title).tag($0) }
+        SettingsScroll {
+            SettingsGroup {
+                SettingsPickerRow(
+                    title: "Interface", options: InterfaceStyle.allCases.map { ($0, $0.title) }, selection: $settings.interfaceStyle)
+                SettingsToggleRow(title: "Dim pages in dark mode", isOn: $settings.pageDimming)
             }
-            NavigationLink("Icon weight") { PlaceholderSettings(title: "Icon Weight", note: "Icon weight options arrive later.") }
-            PlaceholderToggleRow(title: "Background color", key: "backgroundColor", defaultValue: true)
-            Toggle("Page dimming", isOn: $settings.pageDimming)
         }
-        .navigationTitle("Theme")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-struct SortingSettings: View {
-    var body: some View {
-        Form {
-            PlaceholderToggleRow(title: "Show bookmarks in library", key: "showBookmarksInLibrary", defaultValue: true)
-            PlaceholderToggleRow(title: "Smart sorting", key: "smartSorting", defaultValue: true)
-        }
-        .navigationTitle("Sorting")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
+struct SortingPage: View {
+    @AppStorage(SettingsKeys.ignoreArticles) private var ignoreArticles = true
 
-struct PDFAnnotationSettings: View {
     var body: some View {
-        PlaceholderSettings(title: "PDF Annotations", note: "Reading annotations embedded in PDFs arrives with the annotation phase.")
-    }
-}
-
-struct PencilSettings: View {
-    var body: some View {
-        Form {
-            PlaceholderToggleRow(title: "Automatically enter annotation mode", key: "pencilAutoEnter")
-            NavigationLink("Automatically exit annotation mode") {
-                PlaceholderList(title: "Auto Exit", rows: ["Never", "After 5 seconds", "After 10 seconds"])
+        SettingsScroll {
+            SettingsGroup(footer: "Sorts \u{201C}The Messiah\u{201D} under M. Takes effect the next time the library reloads.") {
+                SettingsToggleRow(title: "Ignore The, A and An", isOn: $ignoreArticles)
             }
-            PlaceholderToggleRow(title: "Prevent finger drawing", key: "preventFingerDrawing")
-            PlaceholderToggleRow(title: "Variable width", key: "pencilVariableWidth")
-            PlaceholderToggleRow(title: "Switch tools", key: "pencilSwitchTools")
         }
-        .navigationTitle("Apple Pencil")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-struct AnnotationToolsSettings: View {
+struct PDFAnnotationsPage: View {
+    @AppStorage(SettingsKeys.pdfAnnotations) private var pdfAnnotations = true
+
     var body: some View {
-        Form {
-            PlaceholderToggleRow(title: "Remember tool selection", key: "rememberTool")
-            NavigationLink("Default tool") { PlaceholderList(title: "Default Tool", rows: ["Pen", "Highlighter", "Eraser"]) }
-            PlaceholderToggleRow(title: "Add period with double-space", key: "periodDoubleSpace")
+        SettingsScroll {
+            SettingsGroup(footer: "Show comments and drawings saved inside PDFs by other apps.") {
+                SettingsToggleRow(title: "PDF annotations", isOn: $pdfAnnotations)
+            }
         }
-        .navigationTitle("Annotation Tools")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-struct AccessibilitySettings: View {
+struct PencilPage: View {
+    @AppStorage(SettingsKeys.pencilAutoAnnotate) private var autoAnnotate = true
+    @AppStorage(SettingsKeys.preventFingerDrawing) private var preventFingerDrawing = false
+
     var body: some View {
-        Form {
-            PlaceholderToggleRow(title: "Enable reflow", key: "enableReflow")
-            NavigationLink("Link & button size") { PlaceholderList(title: "Size", rows: ["Small", "Medium", "Large", "Extra large"]) }
-            NavigationLink("Metronome sounds") { PlaceholderSettings(title: "Metronome Sounds", note: "Arrives with the audio phase.") }
-            PlaceholderToggleRow(title: "Drag and drop", key: "dragAndDrop", defaultValue: true)
-            PlaceholderToggleRow(title: "Contextual menus", key: "contextualMenus", defaultValue: true)
-            PlaceholderToggleRow(title: "Full-screen menus", key: "fullScreenMenus")
+        SettingsScroll {
+            SettingsGroup {
+                SettingsToggleRow(title: "Start annotating with Pencil", isOn: $autoAnnotate)
+                SettingsToggleRow(title: "Only draw with Pencil", isOn: $preventFingerDrawing)
+            }
         }
-        .navigationTitle("Accessibility")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-struct AdvancedSettings: View {
+struct AnnotationToolsPage: View {
+    @AppStorage(SettingsKeys.rememberTool) private var rememberTool = true
+
     var body: some View {
-        Form {
-            NavigationLink("CSV export encoding") { PlaceholderList(title: "Encoding", rows: ["UTF-8", "UTF-16"]) }
-            PlaceholderToggleRow(title: "Rename PDF with title", key: "renamePDFWithTitle")
+        SettingsScroll {
+            SettingsGroup {
+                SettingsToggleRow(title: "Remember last tool", isOn: $rememberTool)
+            }
         }
-        .navigationTitle("Advanced Options")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-struct ResetSettings: View {
+struct AccessibilityPage: View {
+    @AppStorage(SettingsKeys.largeLinks) private var largeLinks = false
+    @AppStorage(SettingsKeys.contextualMenus) private var contextualMenus = true
+
+    var body: some View {
+        SettingsScroll {
+            SettingsGroup {
+                SettingsToggleRow(title: "Larger links and buttons", isOn: $largeLinks)
+                SettingsToggleRow(title: "Contextual menus", isOn: $contextualMenus)
+            }
+        }
+    }
+}
+
+struct AppIconPage: View {
+    var body: some View {
+        SettingsScroll {
+            SettingsGroup(footer: "Alternate app icons are not available in this build.") {
+                HStack {
+                    SettingsLabel(title: "Default", symbol: "app")
+                    Spacer()
+                    Image(systemName: "checkmark").foregroundStyle(PanelPalette.accent)
+                }
+                .padding(.horizontal, 20)
+                .frame(minHeight: 52)
+            }
+        }
+    }
+}
+
+struct AdvancedPage: View {
+    @AppStorage(SettingsKeys.renamePDFs) private var renamePDFs = false
     @Environment(AppModel.self) private var app
-    @Environment(ViewingSettings.self) private var settings
-    @State private var confirmingReset = false
 
     var body: some View {
-        Form {
-            Button("Reset default settings", role: .destructive) { confirmingReset = true }
-            Button("Reset stamps") {}.disabled(true)
-            Button("Reset drawing presets") {}.disabled(true)
-            Button("Rescan Documents folder") { Task { await app.rescan() } }
+        SettingsScroll {
+            SettingsGroup {
+                SettingsToggleRow(title: "Rename PDFs to match titles", isOn: $renamePDFs)
+            }
+            SettingsGroup(footer: "Looks for PDFs added to the Volti folder in the Files app.") {
+                SettingsButtonRow(title: "Rescan library") { Task { await app.rescan() } }
+            }
         }
-        .navigationTitle("Reset")
-        .navigationBarTitleDisplayMode(.inline)
-        .confirmationDialog("Reset all settings to their defaults?", isPresented: $confirmingReset, titleVisibility: .visible) {
-            Button("Reset Settings", role: .destructive) { settings.resetToDefaults() }
+    }
+}
+
+struct RestrictionsPage: View {
+    @AppStorage(SettingsKeys.restrictDeleting) private var deleting = false
+    @AppStorage(SettingsKeys.restrictMetadata) private var metadata = false
+
+    var body: some View {
+        SettingsScroll {
+            SettingsGroup(header: "Prevent", footer: "Useful when lending the iPad to a page-turner or student.") {
+                SettingsToggleRow(title: "Deleting scores", isOn: $deleting)
+                SettingsToggleRow(title: "Editing metadata", isOn: $metadata)
+            }
+        }
+    }
+}
+
+struct HelpPage: View {
+    private let topics = [
+        ("Open a score", "Tap the note button at the top left, then choose a score."),
+        ("Turn pages", "Tap the right or left side of the page, swipe, or use a Bluetooth page turner."),
+        ("Bookmarks and setlists", "Use the book and list buttons next to the note button."),
+        ("Face gestures", "Turn them on from Display Options, then adjust them in Settings ▸ Face Gestures."),
+        ("Backups", "Tools ▸ Backup keeps daily backups and recently deleted scores."),
+    ]
+
+    var body: some View {
+        SettingsScroll {
+            ForEach(topics, id: \.0) { topic in
+                SettingsGroup(header: topic.0) { SettingsTextRow(text: topic.1) }
+            }
         }
     }
 }
