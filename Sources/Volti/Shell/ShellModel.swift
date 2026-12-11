@@ -41,7 +41,7 @@ final class ShellModel {
     @ObservationIgnored let panelState = PanelState()
 
     func toggleControls() {
-        withAnimation(.easeInOut(duration: 0.2)) { controlsVisible.toggle() }
+        withAnimation(Motion.chrome) { controlsVisible.toggle() }
     }
 
     func isPresented(_ target: ToolbarMenu) -> Binding<Bool> {

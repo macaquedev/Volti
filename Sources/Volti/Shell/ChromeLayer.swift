@@ -18,6 +18,12 @@ struct ChromeLayer: View {
 
     private var showsUtilityPanel: Bool { showsReadingChrome && shell.menu == .audio }
 
+    private var state: ChromeState {
+        ChromeState(reading: showsReadingChrome, annotating: editingAnnotations != nil, utilityPanel: showsUtilityPanel)
+    }
+
+    @State private var shownState = ChromeState()
+
     var body: some View {
         ZStack(alignment: .topTrailing) {
             MetronomeBeatFlash()
@@ -30,7 +36,7 @@ struct ChromeLayer: View {
             }
             VStack(spacing: 8) {
                 if showsReadingChrome {
-                    TitleBar().transition(.move(edge: .top).combined(with: .opacity))
+                    TitleBar().transition(.move(edge: .top))
                     if tabs.tabs.count > 1 { TabBar().transition(.opacity) }
                 }
                 Spacer(minLength: 0).allowsHitTesting(false)
@@ -44,7 +50,7 @@ struct ChromeLayer: View {
                     AnnotationToolbar(reader: reader, annotations: annotations)
                     if !annotations.barAtBottom { Spacer(minLength: 0).allowsHitTesting(false) }
                 }
-                .transition(.move(edge: annotations.barAtBottom ? .bottom : .top))
+                .transition(.opacity)
                 if annotations.showsLayers {
                     LayersPanel(reader: reader, annotations: annotations)
                         .transition(.opacity)
@@ -54,12 +60,24 @@ struct ChromeLayer: View {
                 MetronomePanel()
                     .padding(.top, TitleBarMetrics.topInset + TitleBarMetrics.height + 9)
                     .padding(.trailing, 16)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
+                    .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: showsReadingChrome)
-        .animation(.easeInOut(duration: 0.2), value: editingAnnotations == nil)
-        .animation(.easeOut(duration: 0.18), value: showsUtilityPanel)
+        .animation(shownState.animation(to: state), value: state)
+        .onChange(of: state) { _, new in shownState = new }
+        .onAppear { shownState = state }
+    }
+}
+
+private struct ChromeState: Equatable {
+    var reading = true
+    var annotating = false
+    var utilityPanel = false
+
+    func animation(to new: ChromeState) -> Animation? {
+        if annotating != new.annotating { return new.annotating ? Motion.annotateEnter : Motion.annotateExit }
+        if utilityPanel != new.utilityPanel { return new.utilityPanel ? Motion.utilityPanelOpen : Motion.utilityPanelClose }
+        return Motion.chrome
     }
 }
 
