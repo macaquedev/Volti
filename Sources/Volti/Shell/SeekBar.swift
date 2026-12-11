@@ -1,14 +1,19 @@
 import SwiftUI
 
 struct SeekBar: View {
+    private static let thumbDiameter: CGFloat = 26
+    private static let dotDiameter: CGFloat = 3.5
+    private static let dotSpacing: CGFloat = 30
+    private static let trackInset: CGFloat = 17
+    private static let barHeight: CGFloat = 44
+
     let model: ReaderModel
     @Environment(LibraryModel.self) private var library
     @Environment(ViewingSettings.self) private var settings
-    @State private var scrubValue = 0.0
-    @State private var isScrubbing = false
+    @State private var scrubPage: Int?
 
-    private var lastIndex: Double { Double(max(1, model.pageCount - 1)) }
-    private var displayedPage: Int { isScrubbing ? Int(scrubValue.rounded()) : model.currentPage }
+    private var lastIndex: Int { max(1, model.pageCount - 1) }
+    private var displayedPage: Int { scrubPage ?? model.currentPage }
 
     private var floatingLabel: String {
         let page = displayedPage
@@ -23,34 +28,75 @@ struct SeekBar: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            if isScrubbing {
-                Text(floatingLabel)
-                    .font(.footnote.weight(.semibold))
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.regularMaterial, in: Capsule())
-                    .transition(.opacity)
+            if scrubPage != nil {
+                bubble(floatingLabel, weight: .semibold)
             } else if let upNextTitle {
-                Text("Up next: \(upNextTitle)")
-                    .font(.footnote)
-                    .padding(.horizontal, 12).padding(.vertical, 6)
-                    .background(.regularMaterial, in: Capsule())
+                bubble("Up next: \(upNextTitle)", weight: .regular)
             }
             if model.pageCount > 1 {
-                Slider(value: $scrubValue, in: 0...lastIndex, step: 1) { editing in
-                    isScrubbing = editing
-                }
-                .accessibilityIdentifier("seekbar.slider")
-                .padding(.horizontal, 18).padding(.vertical, 6)
-                .chromeCapsule()
-                .padding(.horizontal, 24)
+                GeometryReader { proxy in track(width: proxy.size.width) }
+                    .frame(height: Self.barHeight)
+                    .accessibilityElement()
+                    .accessibilityLabel("Page")
+                    .accessibilityValue("\(displayedPage + 1) of \(model.pageCount)")
+                    .accessibilityAdjustableAction { direction in
+                        switch direction {
+                        case .increment: model.jump(model.currentPage + 1)
+                        case .decrement: model.jump(model.currentPage - 1)
+                        @unknown default: break
+                        }
+                    }
+                    .accessibilityIdentifier("seekbar.slider")
             }
         }
-        .padding(.bottom, 10)
-        .onAppear { scrubValue = Double(model.currentPage) }
-        .onChange(of: model.currentPage) { _, page in if !isScrubbing { scrubValue = Double(page) } }
-        .onChange(of: scrubValue) { _, value in
-            if isScrubbing { model.jump(Int(value.rounded())) }
+        .padding(.bottom, 2)
+        .animation(.easeOut(duration: 0.12), value: scrubPage != nil)
+    }
+
+    private func bubble(_ text: String, weight: Font.Weight) -> some View {
+        Text(text)
+            .font(.footnote.weight(weight))
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .chromeCapsule()
+            .transition(.opacity)
+    }
+
+    private func track(width: CGFloat) -> some View {
+        let usable = max(1, width - 2 * Self.trackInset)
+        let fraction = CGFloat(displayedPage) / CGFloat(lastIndex)
+        let dotCount = max(2, Int(usable / Self.dotSpacing) + 1)
+        return ZStack(alignment: .leading) {
+            HStack(spacing: 0) {
+                ForEach(0..<dotCount, id: \.self) { index in
+                    Circle()
+                        .fill(Color.primary.opacity(0.85))
+                        .frame(width: Self.dotDiameter, height: Self.dotDiameter)
+                    if index < dotCount - 1 { Spacer(minLength: 0) }
+                }
+            }
+            .padding(.horizontal, Self.trackInset)
+            Circle()
+                .fill(.white)
+                .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                .frame(width: Self.thumbDiameter, height: Self.thumbDiameter)
+                .offset(x: Self.trackInset + fraction * usable - Self.thumbDiameter / 2)
         }
-        .animation(.easeOut(duration: 0.12), value: isScrubbing)
+        .frame(width: width, height: Self.barHeight)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { value in
+                    let page = page(at: value.location.x, usable: usable)
+                    if scrubPage != page {
+                        scrubPage = page
+                        model.jump(page)
+                    }
+                }
+                .onEnded { _ in scrubPage = nil })
+    }
+
+    private func page(at x: CGFloat, usable: CGFloat) -> Int {
+        let fraction = min(1, max(0, (x - Self.trackInset) / usable))
+        return Int((fraction * CGFloat(lastIndex)).rounded())
     }
 }
