@@ -11,7 +11,7 @@ struct SettingsView: View {
                     NavigationLink("Face gestures") { FaceGestureSettingsView() }
                 }
                 Section("Add scores") {
-                    NavigationLink { ServicesView(service: app.dropbox) } label: { Label("Services", systemImage: "cloud") }
+                    NavigationLink(value: ServicesRoute()) { Label("Services", systemImage: "cloud") }
                 }
                 Section("Library") {
                     Button("Rescan Documents folder") { Task { await app.rescan() } }
@@ -21,6 +21,7 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("Settings")
+            .servicesDestinations(app.dropbox)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }

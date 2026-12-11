@@ -18,6 +18,7 @@ struct ServicesPanel: View {
     var body: some View {
         NavigationStack {
             ServicesView(service: service)
+                .servicesDestinations(service)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } }
                 }
@@ -25,7 +26,23 @@ struct ServicesPanel: View {
     }
 }
 
-/// Content only: push it inside an existing NavigationStack.
+struct ServicesRoute: Hashable {}
+
+extension View {
+    /// Must be applied at the root of the hosting NavigationStack, not inside a pushed view.
+    func servicesDestinations(_ service: DropboxService) -> some View {
+        navigationDestination(for: ServicesRoute.self) { _ in ServicesView(service: service) }
+            .navigationDestination(for: DropboxAccount.self) { account in
+                DropboxBrowserView(service: service, folder: DropboxFolder(account: account, path: "", title: "Dropbox"))
+            }
+            .navigationDestination(for: DropboxFolder.self) { DropboxBrowserView(service: service, folder: $0) }
+            .navigationDestination(for: DropboxAccountSettingsRoute.self) {
+                DropboxAccountSettingsView(service: service, account: $0.account)
+            }
+    }
+}
+
+/// Content only: push it via `ServicesRoute` in a stack that applies `servicesDestinations`.
 struct ServicesView: View {
     let service: DropboxService
     @State private var showingCodeEntry = false
@@ -48,13 +65,6 @@ struct ServicesView: View {
                 TransferStopButton(center: service.transfers)
                 addMenu
             }
-        }
-        .navigationDestination(for: DropboxAccount.self) { account in
-            DropboxBrowserView(service: service, folder: DropboxFolder(account: account, path: "", title: "Dropbox"))
-        }
-        .navigationDestination(for: DropboxFolder.self) { DropboxBrowserView(service: service, folder: $0) }
-        .navigationDestination(for: DropboxAccountSettingsRoute.self) {
-            DropboxAccountSettingsView(service: service, account: $0.account)
         }
         .safeAreaInset(edge: .bottom) { TransferBar(service: service) }
         .sheet(isPresented: $showingCodeEntry) { DropboxCodeEntryView(service: service) }
