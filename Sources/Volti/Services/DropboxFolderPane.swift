@@ -128,23 +128,21 @@ struct DropboxFolderPane: View {
     }
 
     private var header: some View {
-        ZStack {
-            Text(folder.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
-                .padding(.horizontal, 160)
-            HStack(spacing: 10) {
-                if !state.pages.isEmpty {
-                    CircleIconButton(symbol: "chevron.left", label: "Back") { state.pages.removeLast() }
-                        .accessibilityIdentifier("menu.services.back")
-                }
-                Spacer()
-                PillTextButton(title: isEditing ? "Done" : "Edit") {
-                    withAnimation { isEditing.toggle() }
-                    selection = []
-                }
-                .accessibilityIdentifier("menu.services.edit")
-                CircleIconButton(symbol: "xmark", label: "Close", action: shell.dismissPanel)
-                    .accessibilityIdentifier("menu.services.close")
+        HStack(spacing: 10) {
+            if !state.pages.isEmpty {
+                CircleIconButton(symbol: "chevron.left", label: "Back") { state.pages.removeLast() }
+                    .accessibilityIdentifier("menu.services.back")
             }
+            Text(folder.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white).lineLimit(1)
+                .padding(.leading, state.pages.isEmpty ? Self.contentInset - 16 : 0)
+            Spacer()
+            PillTextButton(title: isEditing ? "Done" : "Edit") {
+                withAnimation { isEditing.toggle() }
+                selection = []
+            }
+            .accessibilityIdentifier("menu.services.edit")
+            CircleIconButton(symbol: "xmark", label: "Close", action: shell.dismissPanel)
+                .accessibilityIdentifier("menu.services.close")
         }
         .padding(.horizontal, 16)
         .frame(height: 64)
@@ -214,7 +212,7 @@ struct DropboxFolderPane: View {
     }
 
     private var bottomBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             if isEditing {
                 PillTextButton(title: "Download \(selection.count)", isEnabled: !selection.isEmpty, isProminent: true) {
                     requestDownload(entries.filter { selection.contains($0.id) })
@@ -222,6 +220,7 @@ struct DropboxFolderPane: View {
                 .accessibilityIdentifier("menu.services.downloadSelected")
                 Spacer()
             } else {
+                Spacer()
                 GlassButtonGroup {
                     GlassIcon(symbol: "plus", label: "Upload Scores", identifier: "menu.services.upload") { showingUpload = true }
                     GlassIcon(symbol: "folder.badge.plus", label: "New Folder", identifier: "menu.services.newFolder") {
@@ -231,32 +230,33 @@ struct DropboxFolderPane: View {
                     GlassIcon(symbol: "gearshape", label: "Account Settings", identifier: "menu.services.accountSettings") {
                         state.pages.append(.accountSettings(account))
                     }
+                    sortMenu
                 }
-                Spacer()
-                GlassButtonGroup {
-                    Menu {
-                        Picker("Sort by", selection: $sortKey) {
-                            ForEach(DropboxSortKey.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-                        }
-                        Toggle("Ascending", isOn: $ascending)
-                        Divider()
-                        Button("Check for Updates", systemImage: "arrow.triangle.2.circlepath") { service.checkForUpdates(account: account) }
-                    } label: {
-                        Image(systemName: "line.3.horizontal.decrease")
-                            .font(.system(size: 21)).foregroundStyle(.white).frame(width: 46, height: 46)
-                    }
-                    .accessibilityLabel("Sort")
-                    .accessibilityIdentifier("menu.services.sort")
-                    GlassIcon(symbol: service.transfers.isActive ? "tray.and.arrow.down.fill" : "tray", label: "Transfers", identifier: "menu.services.transfers") {
-                        showingTransfers = true
-                    }
-                    .popover(isPresented: $showingTransfers) { TransfersList(service: service).frame(width: 360) }
+                GlassCircleButton(symbol: service.transfers.isActive ? "tray.and.arrow.down.fill" : "tray", label: "Transfers", identifier: "menu.services.transfers") {
+                    showingTransfers = true
                 }
+                .popover(isPresented: $showingTransfers) { TransfersList(service: service).frame(width: 360) }
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 16)
         .padding(.bottom, 12)
         .environment(\.colorScheme, .dark)
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("Sort by", selection: $sortKey) {
+                ForEach(DropboxSortKey.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            Toggle("Ascending", isOn: $ascending)
+            Divider()
+            Button("Check for Updates", systemImage: "arrow.triangle.2.circlepath") { service.checkForUpdates(account: account) }
+        } label: {
+            Image(systemName: "line.3.horizontal")
+                .font(.system(size: 21)).foregroundStyle(.white).frame(width: 46, height: 46)
+        }
+        .accessibilityLabel("Sort")
+        .accessibilityIdentifier("menu.services.sort")
     }
 
     private func load() async {
