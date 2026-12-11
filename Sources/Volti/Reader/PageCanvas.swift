@@ -1,0 +1,65 @@
+import UIKit
+
+@MainActor
+final class PageCanvas: UIScrollView, UIScrollViewDelegate {
+    static let maximumZoom: CGFloat = 5
+
+    let geometry: SpreadGeometry
+    let pages: [Int]
+    private let host = UIView()
+    private(set) var slots: [UIImageView] = []
+    var onZoomSettled: ((PageCanvas) -> Void)?
+
+    init(frame: CGRect, pages: [Int], geometry: SpreadGeometry) {
+        self.pages = pages
+        self.geometry = geometry
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentInsetAdjustmentBehavior = .never
+        showsVerticalScrollIndicator = false
+        showsHorizontalScrollIndicator = false
+        alwaysBounceVertical = false
+        alwaysBounceHorizontal = false
+        bouncesZoom = true
+        minimumZoomScale = 1
+        maximumZoomScale = Self.maximumZoom
+        delegate = self
+        host.frame = CGRect(origin: .zero, size: geometry.content)
+        addSubview(host)
+        contentSize = geometry.content
+        contentOffset = geometry.offset
+        for frame in geometry.frames {
+            let view = UIImageView(frame: frame)
+            view.contentMode = .scaleToFill
+            view.backgroundColor = .white
+            host.addSubview(view)
+            slots.append(view)
+        }
+        updateScrollability()
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    var isZoomed: Bool { zoomScale > 1.01 }
+    var maxOffsetY: CGFloat { max(0, contentSize.height - bounds.height) }
+    var isAtTop: Bool { contentOffset.y <= 1 }
+    var isAtBottom: Bool { contentOffset.y >= maxOffsetY - 1 }
+
+    func scrollToTop(animated: Bool) { setContentOffset(.zero, animated: animated) }
+    func scrollToBottom(animated: Bool) { setContentOffset(CGPoint(x: 0, y: maxOffsetY), animated: animated) }
+
+    func resetZoom() { setZoomScale(1, animated: true) }
+
+    func viewForZooming(in scrollView: UIScrollView) -> UIView? { host }
+
+    func scrollViewDidZoom(_ scrollView: UIScrollView) { updateScrollability() }
+
+    private func updateScrollability() {
+        let pansAtRest = geometry.scrollsVertically || geometry.content.width > bounds.width + 1
+        isScrollEnabled = pansAtRest || isZoomed
+    }
+
+    func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        onZoomSettled?(self)
+    }
+}

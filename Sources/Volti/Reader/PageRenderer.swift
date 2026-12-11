@@ -2,11 +2,30 @@ import Foundation
 @preconcurrency import PDFKit
 import UIKit
 
+final class RenderToken: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+}
+
 final class PageRenderer: @unchecked Sendable {
     static let previewScale: CGFloat = 0.25
 
     let pageCount: Int
-    private let aspects: [CGFloat]
+    private let metadata: PDFDocument
+    private let aspectLock = NSLock()
+    private var aspects: [Int: CGFloat] = [:]
     private let foreground: RenderLane
     private let background: RenderLane
     private let images = NSCache<NSString, UIImage>()
@@ -14,22 +33,35 @@ final class PageRenderer: @unchecked Sendable {
     private let generationLock = NSLock()
     private var prefetchGeneration = 0
 
+    static func load(url: URL) async -> PageRenderer? {
+        await Task.detached(priority: .userInitiated) { PageRenderer(url: url) }.value
+    }
+
     init?(url: URL) {
-        guard let first = PDFDocument(url: url), first.pageCount > 0, let second = PDFDocument(url: url) else { return nil }
+        guard let first = PDFDocument(url: url), first.pageCount > 0,
+              let second = PDFDocument(url: url), let third = PDFDocument(url: url) else { return nil }
         pageCount = first.pageCount
-        aspects = (0..<first.pageCount).map { index in
-            guard let page = first.page(at: index) else { return 0.77 }
-            var size = page.bounds(for: .cropBox).size
-            if page.rotation % 180 != 0 { size = CGSize(width: size.height, height: size.width) }
-            return size.height > 0 ? size.width / size.height : 0.77
-        }
+        metadata = third
         foreground = RenderLane(document: first, label: "volti.render.foreground", qos: .userInteractive)
         background = RenderLane(document: second, label: "volti.render.background", qos: .utility)
         images.totalCostLimit = 160 << 20
         previews.totalCostLimit = 24 << 20
     }
 
-    func aspect(of index: Int) -> CGFloat { aspects.indices.contains(index) ? aspects[index] : 0.77 }
+    func aspect(of index: Int) -> CGFloat {
+        guard (0..<pageCount).contains(index) else { return 0.77 }
+        aspectLock.lock()
+        defer { aspectLock.unlock() }
+        if let known = aspects[index] { return known }
+        var value: CGFloat = 0.77
+        if let page = metadata.page(at: index) {
+            var size = page.bounds(for: .cropBox).size
+            if page.rotation % 180 != 0 { size = CGSize(width: size.height, height: size.width) }
+            if size.height > 0 { value = size.width / size.height }
+        }
+        aspects[index] = value
+        return value
+    }
 
     func cachedImage(index: Int, pixelSize: CGSize) -> UIImage? {
         images.object(forKey: Self.key(index, pixelSize) as NSString)
@@ -39,25 +71,25 @@ final class PageRenderer: @unchecked Sendable {
         previews.object(forKey: NSNumber(value: index))
     }
 
-    func preview(index: Int, pixelSize: CGSize) async -> UIImage? {
+    func preview(index: Int, pixelSize: CGSize, token: RenderToken? = nil) async -> UIImage? {
         if let hit = cachedPreview(index: index) { return hit }
         let small = Self.previewSize(for: pixelSize)
-        let image = await foreground.render(index: index, size: small)
+        let image = await foreground.render(index: index, size: small, token: token)
         if let image { previews.setObject(image, forKey: NSNumber(value: index), cost: Self.cost(of: image)) }
         return image
     }
 
-    func image(index: Int, pixelSize: CGSize) async -> UIImage? {
+    func image(index: Int, pixelSize: CGSize, token: RenderToken? = nil) async -> UIImage? {
         let key = Self.key(index, pixelSize)
         if let hit = images.object(forKey: key as NSString) { return hit }
-        let image = await foreground.render(index: index, size: pixelSize)
+        let image = await foreground.render(index: index, size: pixelSize, token: token)
         if let image { images.setObject(image, forKey: key as NSString, cost: Self.cost(of: image)) }
         return image
     }
 
     func prefetch(_ requests: [(index: Int, size: CGSize)]) {
         let generation = bumpGeneration()
-        for (index, size) in requests where aspects.indices.contains(index) {
+        for (index, size) in requests where (0..<pageCount).contains(index) {
             let key = Self.key(index, size)
             if images.object(forKey: key as NSString) != nil { continue }
             background.async { [self] document in
@@ -113,9 +145,13 @@ private final class RenderLane: @unchecked Sendable {
         queue.async { [self] in work(document) }
     }
 
-    func render(index: Int, size: CGSize) async -> UIImage? {
+    func render(index: Int, size: CGSize, token: RenderToken?) async -> UIImage? {
         await withCheckedContinuation { continuation in
             queue.async { [self] in
+                if token?.isCancelled == true {
+                    continuation.resume(returning: nil)
+                    return
+                }
                 continuation.resume(returning: Self.draw(document, index: index, size: size))
             }
         }

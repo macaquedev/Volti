@@ -3,30 +3,56 @@ import Observation
 
 @MainActor
 @Observable
-final class ReaderModel {
-    let score: Score
-    let renderer: PageRenderer?
+final class ReaderModel: Identifiable {
+    let id = UUID()
+    private(set) var score: Score
+    private(set) var renderer: PageRenderer?
+    private(set) var isLoading = true
     private(set) var currentPage: Int
-    var isOverlayVisible = false
-    var isShowingFaceSettings = false
+    private(set) var isHalfStep = false
+    private(set) var pageCount = 0
+    var queue: [Score] = []
 
     @ObservationIgnored var pageSaver: PageSaver?
     @ObservationIgnored var jump: (Int) -> Void = { _ in }
     @ObservationIgnored var turn: (TurnDirection) -> Void = { _ in }
     @ObservationIgnored var reclaimKeyboardFocus: () -> Void = {}
+    @ObservationIgnored var onToggleControls: () -> Void = {}
+    @ObservationIgnored var onShowDisplayOptions: () -> Void = {}
+    @ObservationIgnored var onAnnotate: () -> Void = {}
+    @ObservationIgnored var onFlip: (TurnDirection) -> Bool = { _ in false }
     @ObservationIgnored var onPageChange: (Int) -> Void = { _ in }
 
-    init(score: Score, url: URL) {
+    init(score: Score, url: URL, queue: [Score], startPage: Int? = nil) {
         self.score = score
-        renderer = PageRenderer(url: url)
-        currentPage = min(score.lastPage, max(0, (renderer?.pageCount ?? 1) - 1))
+        self.queue = queue
+        currentPage = startPage ?? score.lastPage
+        Task { await load(url: url) }
     }
 
-    var pageCount: Int { renderer?.pageCount ?? 0 }
+    var title: String { score.title }
 
-    func pageDidChange(to page: Int) {
-        guard page != currentPage else { return }
-        currentPage = page
-        onPageChange(page)
+    var nextInQueue: Score? { neighbour(offset: 1) }
+    var previousInQueue: Score? { neighbour(offset: -1) }
+
+    func positionDidChange(_ position: ReadingPosition) {
+        isHalfStep = position.half
+        guard position.page != currentPage else { return }
+        currentPage = position.page
+        onPageChange(position.page)
+    }
+
+    private func neighbour(offset: Int) -> Score? {
+        guard let index = queue.firstIndex(where: { $0.id == score.id }) else { return nil }
+        let target = index + offset
+        return queue.indices.contains(target) ? queue[target] : nil
+    }
+
+    private func load(url: URL) async {
+        let loaded = await PageRenderer.load(url: url)
+        renderer = loaded
+        pageCount = loaded?.pageCount ?? 0
+        currentPage = min(currentPage, max(0, pageCount - 1))
+        isLoading = false
     }
 }

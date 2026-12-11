@@ -1,18 +1,39 @@
 import UIKit
 
+private enum TapZone {
+    case left, centre, right
+
+    static let sideFraction: CGFloat = 0.25
+
+    init(fraction: CGFloat) {
+        if fraction < Self.sideFraction { self = .left }
+        else if fraction > 1 - Self.sideFraction { self = .right }
+        else { self = .centre }
+    }
+}
+
 @MainActor
 final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate {
+    private static let centreTapDelay: Duration = .milliseconds(280)
+    private static let maximumPixelEdge: CGFloat = 4096
+
     private let model: ReaderModel
     private let renderer: PageRenderer
-    private var pageView: PageScrollView?
-    private var pageIndex: Int
+    private var options: ViewingOptions
+    private let host = UIView()
+    private let sepiaOverlay = UIView()
+    private var canvas: PageCanvas?
+    private var renderToken = RenderToken()
+    private var position: ReadingPosition
     private var laidOutSize: CGSize = .zero
-    private var loadTask: Task<Void, Never>?
+    private var pendingTap: Task<Void, Never>?
+    private var suppressTapsUntil: TimeInterval = 0
 
-    init(model: ReaderModel, renderer: PageRenderer) {
+    init(model: ReaderModel, renderer: PageRenderer, options: ViewingOptions) {
         self.model = model
         self.renderer = renderer
-        pageIndex = model.currentPage
+        self.options = options
+        position = ReadingPosition(page: min(model.currentPage, renderer.pageCount - 1), half: model.isHalfStep)
         super.init(nibName: nil, bundle: nil)
         model.jump = { [weak self] in self?.go(to: $0) }
         model.turn = { [weak self] in self?.turn($0) }
@@ -26,14 +47,20 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .black
+        host.frame = view.bounds
+        host.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.clipsToBounds = true
+        view.addSubview(host)
+        sepiaOverlay.backgroundColor = UIColor(red: 0.96, green: 0.86, blue: 0.68, alpha: 1)
+        sepiaOverlay.layer.compositingFilter = "multiplyBlendMode"
+        sepiaOverlay.isUserInteractionEnabled = false
+        sepiaOverlay.isHidden = !options.sepia
+        sepiaOverlay.frame = view.bounds
+        sepiaOverlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(sepiaOverlay)
         installGestures()
         NotificationCenter.default.addObserver(
             self, selector: #selector(reclaimFocus), name: UIApplication.didBecomeActiveNotification, object: nil)
-    }
-
-    override func viewWillAppear(_ animated: Bool) {
-        super.viewWillAppear(animated)
-        UIApplication.shared.isIdleTimerDisabled = true
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -41,91 +68,175 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         becomeFirstResponder()
     }
 
-    override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        UIApplication.shared.isIdleTimerDisabled = false
-    }
-
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         guard view.bounds.size != laidOutSize, view.bounds.width > 0 else { return }
+        let wasAtBottom = canvas?.isAtBottom == true && canvas?.geometry.scrollsVertically == true
         laidOutSize = view.bounds.size
-        showPage(pageIndex, anchor: pageView?.isAtBottom == true && pageView?.fitsWholePage == false ? .bottom : .top)
+        show(position, direction: nil, anchor: wasAtBottom ? .bottom : .top)
     }
 
-    override var prefersStatusBarHidden: Bool { true }
-    override var prefersHomeIndicatorAutoHidden: Bool { true }
+    func apply(options newOptions: ViewingOptions) {
+        guard newOptions != options else { return }
+        options = newOptions
+        sepiaOverlay.isHidden = !options.sepia
+        guard laidOutSize != .zero else { return }
+        show(position, direction: nil)
+    }
+
+    // MARK: Layout helpers
+
+    private func layout(half: Bool) -> SpreadLayout {
+        SpreadLayout(container: view.bounds.size, options: options, isHalfStep: half)
+    }
+
+    private var rules: PagingRules { layout(half: false).rules(pageCount: renderer.pageCount) }
+
+    private func geometry(for position: ReadingPosition, anchor: ScrollAnchor = .top) -> (pages: [Int], geometry: SpreadGeometry) {
+        let pages = rules.spreadPages(at: position)
+        return (pages, layout(half: position.half).geometry(aspects: pages.map(renderer.aspect(of:)), anchor: anchor))
+    }
+
+    private func pixelSize(_ size: CGSize, zoom: CGFloat = 1) -> CGSize {
+        let scale = view.window?.screen.scale ?? traitCollection.displayScale
+        var width = size.width * scale * zoom
+        var height = size.height * scale * zoom
+        let longest = max(width, height)
+        if longest > Self.maximumPixelEdge {
+            let ratio = Self.maximumPixelEdge / longest
+            width *= ratio
+            height *= ratio
+        }
+        return CGSize(width: width.rounded(), height: height.rounded())
+    }
 
     // MARK: Paging
 
-    private enum Anchor { case top, bottom }
+    private func show(_ requested: ReadingPosition, direction: TurnDirection?, anchor: ScrollAnchor = .top) {
+        var target = requested
+        let current = layout(half: false)
+        target.page = max(0, min(renderer.pageCount - 1, target.page))
+        if !current.usesHalfPage || target.page + 1 >= renderer.pageCount { target.half = false }
+        position = target
 
-    private var isLandscape: Bool { view.bounds.width > view.bounds.height }
-
-    private func pixelSize(for index: Int) -> CGSize {
-        let size = PageScrollView.pageSize(
-            aspect: renderer.aspect(of: index), in: view.bounds.size, fitsWholePage: !isLandscape)
-        let scale = view.window?.screen.scale ?? UITraitCollection.current.displayScale
-        return CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
-    }
-
-    private func showPage(_ index: Int, anchor: Anchor) {
-        loadTask?.cancel()
-        pageIndex = index
-
-        let newView = PageScrollView(frame: view.bounds, aspect: renderer.aspect(of: index), fitsWholePage: !isLandscape)
-        newView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.insertSubview(newView, at: 0)
-        pageView?.removeFromSuperview()
-        pageView = newView
-        newView.layoutIfNeeded()
-        if anchor == .bottom { newView.scrollToBottom(animated: false) }
-
-        let size = pixelSize(for: index)
-        if let cached = renderer.cachedImage(index: index, pixelSize: size) {
-            newView.imageView.image = cached
-        } else {
-            if let preview = renderer.cachedPreview(index: index) { newView.imageView.image = preview }
-            loadTask = Task { [renderer] in
-                if newView.imageView.image == nil {
-                    let preview = await renderer.preview(index: index, pixelSize: size)
-                    if !Task.isCancelled, newView === pageView, newView.imageView.image == nil { newView.imageView.image = preview }
-                }
-                let image = await renderer.image(index: index, pixelSize: size)
-                guard !Task.isCancelled, newView === pageView else { return }
-                newView.imageView.image = image
-            }
-        }
-        model.pageDidChange(to: index)
+        let spread = geometry(for: target, anchor: anchor)
+        let newCanvas = PageCanvas(frame: host.bounds, pages: spread.pages, geometry: spread.geometry)
+        newCanvas.onZoomSettled = { [weak self] canvas in self?.populate(canvas, zoom: canvas.zoomScale) }
+        renderToken.cancel()
+        renderToken = RenderToken()
+        populate(newCanvas, zoom: 1)
+        transition(to: newCanvas, direction: direction)
+        model.positionDidChange(target)
         prefetchNeighbours()
     }
 
+    private func populate(_ target: PageCanvas, zoom: CGFloat) {
+        let token = renderToken
+        for (slot, page) in zip(target.slots, target.pages) {
+            let size = pixelSize(slot.bounds.size, zoom: zoom)
+            if let cached = renderer.cachedImage(index: page, pixelSize: size) {
+                slot.image = cached
+                continue
+            }
+            if slot.image == nil { slot.image = renderer.cachedPreview(index: page) }
+            Task { [renderer, weak slot] in
+                if slot?.image == nil {
+                    let preview = await renderer.preview(index: page, pixelSize: size, token: token)
+                    if slot?.image == nil { slot?.image = preview }
+                }
+                if let full = await renderer.image(index: page, pixelSize: size, token: token) { slot?.image = full }
+            }
+        }
+    }
+
+    private func transition(to newCanvas: PageCanvas, direction: TurnDirection?) {
+        let old = canvas
+        canvas = newCanvas
+        newCanvas.frame = host.bounds
+        guard let old, let direction, options.pageTransition != .none else {
+            host.addSubview(newCanvas)
+            old?.removeFromSuperview()
+            return
+        }
+        let sign: CGFloat = direction == .next ? 1 : -1
+        switch options.pageTransition {
+        case .fade:
+            newCanvas.alpha = 0
+            host.addSubview(newCanvas)
+            UIView.animate(withDuration: 0.14, delay: 0, options: [.curveEaseOut]) {
+                newCanvas.alpha = 1
+            } completion: { _ in old.removeFromSuperview() }
+        case .slide:
+            let distance = host.bounds.width
+            newCanvas.transform = CGAffineTransform(translationX: sign * distance, y: 0)
+            host.addSubview(newCanvas)
+            UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
+                newCanvas.transform = .identity
+                old.transform = CGAffineTransform(translationX: -sign * distance, y: 0)
+            } completion: { _ in old.removeFromSuperview() }
+        case .curl:
+            let curl: UIView.AnimationOptions = direction == .next ? .transitionCurlUp : .transitionCurlDown
+            UIView.transition(with: host, duration: 0.4, options: curl) {
+                self.host.addSubview(newCanvas)
+                old.removeFromSuperview()
+            }
+        case .none:
+            break
+        }
+    }
+
     private func prefetchNeighbours() {
-        renderer.prefetch([pageIndex + 1, pageIndex - 1, pageIndex + 2].map { ($0, pixelSize(for: $0)) })
+        let rules = rules
+        var targets: [ReadingPosition] = []
+        var cursor = position
+        for _ in 0..<2 {
+            guard let next = rules.next(after: cursor) else { break }
+            targets.append(next)
+            cursor = next
+        }
+        if let previous = rules.previous(before: position) { targets.append(previous) }
+        var requests: [(index: Int, size: CGSize)] = []
+        for target in targets {
+            let spread = geometry(for: target)
+            for (page, frame) in zip(spread.pages, spread.geometry.frames) {
+                requests.append((page, pixelSize(frame.size)))
+            }
+        }
+        renderer.prefetch(requests)
     }
 
     func go(to index: Int) {
         let clamped = max(0, min(renderer.pageCount - 1, index))
-        guard clamped != pageIndex else { return }
-        showPage(clamped, anchor: .top)
+        guard clamped != position.page || position.half else { return }
+        show(ReadingPosition(page: clamped), direction: nil)
     }
 
     func turn(_ direction: TurnDirection) {
-        guard let pageView else { return }
+        guard let canvas else { return }
+        let scrolls = layout(half: false).scrollsLandscape
         switch direction {
         case .next:
-            if !pageView.fitsWholePage && !pageView.isAtBottom {
-                pageView.scrollToBottom(animated: true)
-            } else if pageIndex < renderer.pageCount - 1 {
-                showPage(pageIndex + 1, anchor: .top)
+            if scrolls && !canvas.isAtBottom {
+                canvas.scrollToBottom(animated: true)
+            } else if let next = rules.next(after: position) {
+                show(next, direction: .next)
+            } else {
+                flip(.next)
             }
         case .previous:
-            if !pageView.fitsWholePage && !pageView.isAtTop {
-                pageView.scrollToTop(animated: true)
-            } else if pageIndex > 0 {
-                showPage(pageIndex - 1, anchor: pageView.fitsWholePage ? .top : .bottom)
+            if scrolls && !canvas.isAtTop {
+                canvas.scrollToTop(animated: true)
+            } else if let previous = rules.previous(before: position) {
+                show(previous, direction: .previous, anchor: scrolls ? .bottom : .top)
+            } else {
+                flip(.previous)
             }
         }
+    }
+
+    private func flip(_ direction: TurnDirection) {
+        guard options.flipBetweenScores else { return }
+        _ = model.onFlip(direction)
     }
 
     // MARK: Touch
@@ -134,6 +245,16 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.delegate = self
         view.addGestureRecognizer(tap)
+
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        doubleTap.delegate = self
+        view.addGestureRecognizer(doubleTap)
+
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
+        hold.minimumPressDuration = 0.6
+        hold.delegate = self
+        view.addGestureRecognizer(hold)
 
         for (direction, selector) in [
             (UISwipeGestureRecognizer.Direction.left, #selector(handleSwipeLeft)),
@@ -151,17 +272,49 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
     ) -> Bool { true }
 
+    private func zone(of recognizer: UITapGestureRecognizer) -> TapZone {
+        TapZone(fraction: recognizer.location(in: view).x / max(1, view.bounds.width))
+    }
+
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
-        let fraction = recognizer.location(in: view).x / view.bounds.width
-        switch fraction {
-        case ..<(1.0 / 3): turn(.previous)
-        case (2.0 / 3)...: turn(.next)
-        default: model.isOverlayVisible.toggle()
+        guard ProcessInfo.processInfo.systemUptime >= suppressTapsUntil else { return }
+        let zone = zone(of: recognizer)
+        if canvas?.isZoomed != true, zone != .centre {
+            perform(zone)
+            return
+        }
+        pendingTap?.cancel()
+        pendingTap = Task { [weak self] in
+            try? await Task.sleep(for: Self.centreTapDelay)
+            guard !Task.isCancelled else { return }
+            self?.perform(zone)
         }
     }
 
-    @objc private func handleSwipeLeft() { turn(.next) }
-    @objc private func handleSwipeRight() { turn(.previous) }
+    @objc private func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
+        pendingTap?.cancel()
+        suppressTapsUntil = ProcessInfo.processInfo.systemUptime + 0.05
+        if canvas?.isZoomed == true {
+            canvas?.resetZoom()
+        } else if zone(of: recognizer) == .centre {
+            model.onShowDisplayOptions()
+        }
+    }
+
+    @objc private func handleHold(_ recognizer: UILongPressGestureRecognizer) {
+        if recognizer.state == .began { model.onAnnotate() }
+    }
+
+    private func perform(_ zone: TapZone) {
+        switch zone {
+        case .left: turn(.previous)
+        case .right: turn(.next)
+        case .centre: model.onToggleControls()
+        }
+    }
+
+    @objc private func handleSwipeLeft() { if canvas?.isZoomed != true { turn(.next) } }
+    @objc private func handleSwipeRight() { if canvas?.isZoomed != true { turn(.previous) } }
 
     // MARK: Keyboard and pedals
 
