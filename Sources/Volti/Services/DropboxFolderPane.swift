@@ -177,6 +177,7 @@ struct DropboxFolderPane: View {
         .contentShape(Rectangle())
         .onTapGesture { tap(entry) }
         .accessibilityAddTraits(.isButton)
+        .accessibilityAction { tap(entry) }
         .accessibilityIdentifier("menu.services.row.\(entry.name)")
         .panelListRow()
         .swipeActions(edge: .trailing) {
