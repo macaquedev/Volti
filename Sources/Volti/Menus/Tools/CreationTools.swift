@@ -378,7 +378,7 @@ private struct PageDropDelegate: DropDelegate {
     func dropEntered(info: DropInfo) {
         guard let dragging, dragging != target,
               let from = pages.firstIndex(of: dragging), let to = pages.firstIndex(of: target) else { return }
-        withAnimation(.snappy) { pages.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to) }
+        withAnimation(Motion.reorder) { pages.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to) }
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }

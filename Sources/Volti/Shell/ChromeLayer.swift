@@ -76,7 +76,7 @@ private struct MetronomeBeatFlash: View {
             .onChange(of: audio.beatPulse) {
                 guard audio.showsVisualBeat else { return }
                 opacity = 0.85
-                withAnimation(.easeOut(duration: 0.22)) { opacity = 0 }
+                withAnimation(Motion.beatFlash) { opacity = 0 }
             }
     }
 }

@@ -35,14 +35,14 @@ struct TunerTab: View {
                 .rotationEffect(.degrees(angle), anchor: .center)
                 .frame(width: 4, height: 0)
                 .position(Needle.pivot)
-                .animation(.easeOut(duration: 0.12), value: angle)
+                .animation(Motion.tunerNeedle, value: angle)
                 .accessibilityHidden(true)
 
             Text(centsText)
                 .font(.system(size: 15))
                 .foregroundStyle(Theme.utility.captionText)
                 .position(PolarPoint.point(centre: Needle.pivot, radius: Needle.length + 18, degrees: angle))
-                .animation(.easeOut(duration: 0.12), value: angle)
+                .animation(Motion.tunerNeedle, value: angle)
                 .accessibilityIdentifier("menu.metronome.tuner.cents")
 
             transposition

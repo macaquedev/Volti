@@ -79,7 +79,7 @@ struct AnnotationToolbar: View {
                     .onChanged { gripTranslation = $0.translation.height }
                     .onEnded { value in
                         let moved = value.translation.height
-                        withAnimation(.easeInOut(duration: 0.25)) {
+                        withAnimation(Motion.layersPanel) {
                             gripTranslation = 0
                             if !annotations.barAtBottom && moved > 120 { annotations.barAtBottom = true }
                             if annotations.barAtBottom && moved < -120 { annotations.barAtBottom = false }
@@ -150,7 +150,7 @@ struct AnnotationToolbar: View {
             .frame(width: 53)
             divider
             toolButton("square.3.layers.3d", label: "Layers", identifier: "annotation.layers", isSelected: annotations.showsLayers) {
-                withAnimation(.easeInOut(duration: 0.25)) { annotations.showsLayers.toggle() }
+                withAnimation(Motion.layersPanel) { annotations.showsLayers.toggle() }
             }
         }
         .frame(height: AnnotationToolbarMetrics.toolRowHeight)

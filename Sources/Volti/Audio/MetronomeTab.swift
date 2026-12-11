@@ -43,7 +43,7 @@ struct MetronomeTab: View {
         .frame(width: UtilityPanelMetrics.size.width, height: UtilityPanelMetrics.size.height)
         .onChange(of: audio.beatPulse) {
             flash = true
-            withAnimation(.easeOut(duration: 0.18)) { flash = false }
+            withAnimation(Motion.metronomeFlash) { flash = false }
         }
         .alert("Tempo", isPresented: $editingTempo) {
             TextField("Beats per minute", text: $tempoText).keyboardType(.numberPad).alertTextField()

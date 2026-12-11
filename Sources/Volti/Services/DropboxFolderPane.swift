@@ -137,7 +137,7 @@ struct DropboxFolderPane: View {
                 .padding(.leading, state.pages.isEmpty ? Self.contentInset - 16 : 0)
             Spacer()
             PillTextButton(title: isEditing ? "Done" : "Edit") {
-                withAnimation { isEditing.toggle() }
+                withAnimation(Motion.editToggle) { isEditing.toggle() }
                 selection = []
             }
             .accessibilityIdentifier("menu.services.edit")

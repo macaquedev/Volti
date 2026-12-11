@@ -29,7 +29,7 @@ struct LayersPanel: View {
     }
 
     private func close() {
-        withAnimation(.easeInOut(duration: 0.25)) { annotations.showsLayers = false }
+        withAnimation(Motion.layersPanel) { annotations.showsLayers = false }
     }
 
     private var panel: some View {
@@ -39,7 +39,7 @@ struct LayersPanel: View {
                 HStack {
                     Spacer()
                     Button(editMode.isEditing ? "Done" : "Edit") {
-                        withAnimation { editMode = editMode.isEditing ? .inactive : .active }
+                        withAnimation(Motion.editToggle) { editMode = editMode.isEditing ? .inactive : .active }
                     }
                     .font(.system(size: 18, weight: .medium))
                     .foregroundStyle(Theme.panel.primaryText)

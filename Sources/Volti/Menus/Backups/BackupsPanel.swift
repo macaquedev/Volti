@@ -58,7 +58,7 @@ private struct BackupsRoot: View {
                 csvMenu
             } trailing: {
                 PillTextButton(title: isEditing ? "Done" : "Edit") {
-                    withAnimation { isEditing.toggle() }
+                    withAnimation(Motion.editToggle) { isEditing.toggle() }
                     selection = []
                 }
                 .accessibilityIdentifier("menu.backups.edit")

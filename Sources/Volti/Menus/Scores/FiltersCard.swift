@@ -85,7 +85,7 @@ struct FiltersCard: View {
         let chosen = selection(for: category)
         let isOpen = expanded == category
         VStack(spacing: 0) {
-            Button { withAnimation(.snappy) { expanded = isOpen ? nil : category } } label: {
+            Button { withAnimation(Motion.disclosure) { expanded = isOpen ? nil : category } } label: {
                 HStack(spacing: 15) {
                     Image(systemName: category.symbol).font(.system(size: 20)).foregroundStyle(Theme.panel.accent).frame(width: 28)
                     Text(category.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)

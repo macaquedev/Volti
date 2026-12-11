@@ -30,7 +30,7 @@ struct SidebarTopBar<MoreMenu: View>: View {
                 .accessibilityIdentifier("menu.\(identifier).more")
                 if let isEditing {
                     Button {
-                        withAnimation(.easeInOut(duration: 0.2)) { isEditing.wrappedValue.toggle() }
+                        withAnimation(Motion.editToggle) { isEditing.wrappedValue.toggle() }
                     } label: {
                         Image(systemName: "list.bullet")
                             .font(.system(size: 21, weight: .medium))
@@ -140,7 +140,7 @@ struct SidebarBottomBar<Leading: View>: View {
             Spacer(minLength: 0)
             leading()
             Button {
-                withAnimation(.easeOut(duration: 0.25)) { panels.sidebarDocked.toggle() }
+                withAnimation(Motion.sidebarDock) { panels.sidebarDocked.toggle() }
             } label: {
                 Image(systemName: "sidebar.left")
                     .font(.system(size: 21))

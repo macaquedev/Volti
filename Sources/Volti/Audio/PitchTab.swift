@@ -111,7 +111,7 @@ struct PitchTab: View {
                 .fill(Theme.utility.pointer)
                 .frame(width: PitchWheel.tipDistance * 2, height: PitchWheel.tipDistance * 2)
                 .rotationEffect(.degrees(Double(audio.pitchNote) * 30))
-                .animation(.spring(duration: 0.3), value: audio.pitchNote)
+                .animation(Motion.pitchNote, value: audio.pitchNote)
                 .position(PitchWheel.centre)
                 .allowsHitTesting(false)
 

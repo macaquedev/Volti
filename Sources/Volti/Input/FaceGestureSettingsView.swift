@@ -95,7 +95,7 @@ private struct DetectionIndicator: View {
                     Circle().fill(Theme.panel.inactiveGlyph).frame(width: 22, height: 22)
                 }
                 .offset(x: offset)
-                .animation(.linear(duration: 0.08), value: offset)
+                .animation(Motion.faceTracking, value: offset)
                 .opacity(progress == nil ? 1 : 0.4)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -111,6 +111,6 @@ private struct DetectionIndicator: View {
             .strokeBorder(Theme.panel.indicatorOutline, lineWidth: 1.5)
             .background(Circle().fill(lit ? Theme.settingsTint.general : Color.clear))
             .frame(width: 22, height: 22)
-            .animation(.easeOut(duration: 0.15), value: lit)
+            .animation(Motion.faceIndicator, value: lit)
     }
 }

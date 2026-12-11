@@ -50,7 +50,7 @@ struct SeekBar: View {
             }
         }
         .padding(.bottom, 2)
-        .animation(.easeOut(duration: 0.12), value: scrubPage != nil)
+        .animation(Motion.scrubPreview, value: scrubPage != nil)
     }
 
     private func bubble(_ text: String, weight: Font.Weight) -> some View {

@@ -81,7 +81,7 @@ struct ServicesScreen: View {
             HStack {
                 Text("Services").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
                 Spacer()
-                Button(isEditingAccounts ? "Done" : "Edit") { withAnimation { isEditingAccounts.toggle() } }
+                Button(isEditingAccounts ? "Done" : "Edit") { withAnimation(Motion.editToggle) { isEditingAccounts.toggle() } }
                     .font(.system(size: 17))
                     .foregroundStyle(Theme.panel.primaryText)
                     .disabled(service.accounts.isEmpty && !isEditingAccounts)
