@@ -18,6 +18,7 @@ struct ScoreRowView: View {
             }
             .buttonStyle(.borderless)
             .accessibilityLabel("Properties")
+            .accessibilityIdentifier("menu.scores.properties")
         }
         .contentShape(Rectangle())
     }

@@ -56,6 +56,7 @@ private struct SetlistsListView: View {
         List {
             ForEach(rows) { setlist in
                 NavigationLink(value: SetlistRoute(id: setlist.id ?? 0)) { row(setlist) }
+                    .accessibilityIdentifier("menu.setlists.row.\(setlist.title)")
                     .swipeActions(edge: .trailing) {
                         Button("Delete", systemImage: "trash", role: .destructive) { delete([setlist]) }
                     }
@@ -86,6 +87,8 @@ private struct SetlistsListView: View {
                     Button("New Setlist", systemImage: "music.note.list") { newName = ""; creating = .setlist }
                     Button("Add Folder", systemImage: "folder.badge.plus") { newName = ""; creating = .folder }
                 } label: { Image(systemName: "plus") }
+                    .accessibilityLabel("New")
+                    .accessibilityIdentifier("menu.setlists.new")
                 sortMenu
                 EditModeButton(editMode: $editMode)
             }
@@ -106,6 +109,7 @@ private struct SetlistsListView: View {
                 ForEach(SetlistSort.allCases) { Text($0.title).tag($0) }
             }
         } label: { Image(systemName: "ellipsis.circle") }
+            .accessibilityIdentifier("menu.setlists.sort")
     }
 
     private func row(_ setlist: Setlist) -> some View {
@@ -126,6 +130,8 @@ private struct SetlistsListView: View {
             Spacer()
             Button { infoSetlist = setlist } label: { Image(systemName: "info.circle").font(.title3) }
                 .buttonStyle(.borderless)
+                .accessibilityLabel("Info")
+                .accessibilityIdentifier("menu.setlists.info")
         }
     }
 

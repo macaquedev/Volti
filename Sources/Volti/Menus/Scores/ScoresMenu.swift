@@ -74,6 +74,7 @@ private struct CategoryListView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+                .accessibilityIdentifier("menu.scores.category.\(row.name)")
             }
         }
         .listStyle(.plain)

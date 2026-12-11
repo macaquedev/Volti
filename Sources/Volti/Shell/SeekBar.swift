@@ -39,6 +39,7 @@ struct SeekBar: View {
                 Slider(value: $scrubValue, in: 0...lastIndex, step: 1) { editing in
                     isScrubbing = editing
                 }
+                .accessibilityIdentifier("seekbar.slider")
                 .padding(.horizontal, 18).padding(.vertical, 6)
                 .chromeCapsule()
                 .padding(.horizontal, 24)

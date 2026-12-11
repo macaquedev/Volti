@@ -14,6 +14,7 @@ struct EditModeButton: View {
             }
         }
         .accessibilityLabel(editMode.isEditing ? "Done" : "Edit")
+        .accessibilityIdentifier("menu.editMode")
     }
 }
 

@@ -10,7 +10,9 @@ struct TitleMenu: View {
     var body: some View {
         Menu {
             Button("Properties", systemImage: "info.circle") { shell.sheet = .properties(model.score) }
+                .accessibilityIdentifier("menu.scoreOptions.properties")
             Button("Add Bookmark Here", systemImage: "bookmark") { addBookmark() }
+                .accessibilityIdentifier("menu.scoreOptions.addBookmark")
             Menu("Add to Setlist", systemImage: "music.note.list") {
                 ForEach(library.setlists.filter { !$0.isFolder }) { setlist in
                     Button(setlist.title) { add(to: setlist) }
@@ -21,11 +23,14 @@ struct TitleMenu: View {
             Button("Open in New Tab", systemImage: "plus.square.on.square") {
                 tabs.open(model.score, queue: model.queue, inNewTab: true, startPage: model.currentPage)
             }
+            .accessibilityIdentifier("menu.scoreOptions.newTab")
             Button("Close", systemImage: "xmark", role: .destructive) { tabs.close(model.id) }
+                .accessibilityIdentifier("menu.scoreOptions.close")
         } label: {
             Image(systemName: "chevron.down.circle").font(.system(size: 18)).frame(width: 44, height: 44)
         }
         .accessibilityLabel("Score options")
+        .accessibilityIdentifier("toolbar.scoreOptions")
     }
 
     private func addBookmark() {

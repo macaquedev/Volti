@@ -25,6 +25,7 @@ struct IconSegmentBar<ID: Hashable>: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(item.label)
+                    .accessibilityIdentifier("segment.\(item.label.lowercased())")
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }

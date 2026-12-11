@@ -8,8 +8,8 @@ struct TitleBar: View {
         HStack(spacing: 10) {
             HStack(spacing: 0) {
                 ScoresButton()
-                MenuButton(menu: .bookmarks, symbol: "book", label: "Bookmarks") { BookmarksMenu() }
-                MenuButton(menu: .setlists, symbol: "list.bullet", label: "Setlists") { SetlistsMenu() }
+                MenuButton(menu: .bookmarks, symbol: "book", label: "Bookmarks", identifier: "toolbar.bookmarks") { BookmarksMenu() }
+                MenuButton(menu: .setlists, symbol: "list.bullet", label: "Setlists", identifier: "toolbar.setlists") { SetlistsMenu() }
             }
             .chromeCapsule()
 
@@ -18,9 +18,9 @@ struct TitleBar: View {
             Spacer(minLength: 0)
 
             HStack(spacing: 0) {
-                MenuButton(menu: .search, symbol: "magnifyingglass", label: "Search") { SearchPanel() }
-                MenuButton(menu: .audio, symbol: "metronome", label: "Metronome") { MetronomePanel() }
-                MenuButton(menu: .tools, symbol: "briefcase", label: "Tools") { ToolsMenu() }
+                MenuButton(menu: .search, symbol: "magnifyingglass", label: "Search", identifier: "toolbar.search") { SearchPanel() }
+                MenuButton(menu: .audio, symbol: "metronome", label: "Metronome", identifier: "toolbar.metronome") { MetronomePanel() }
+                MenuButton(menu: .tools, symbol: "briefcase", label: "Tools", identifier: "toolbar.tools") { ToolsMenu() }
             }
             .chromeCapsule()
         }
@@ -33,6 +33,7 @@ private struct MenuButton<Content: View>: View {
     let menu: ToolbarMenu
     let symbol: String
     let label: String
+    let identifier: String
     @ViewBuilder let content: () -> Content
     @Environment(ShellModel.self) private var shell
 
@@ -43,6 +44,7 @@ private struct MenuButton<Content: View>: View {
                 .frame(width: 48, height: 44)
         }
         .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
         .popover(isPresented: shell.isPresented(menu), arrowEdge: .top) {
             content().menuPopoverSize()
         }
@@ -54,7 +56,7 @@ private struct ScoresButton: View {
     @Environment(TabsModel.self) private var tabs
 
     var body: some View {
-        MenuButton(menu: .scores, symbol: "music.note", label: "Scores") { ScoresMenu() }
+        MenuButton(menu: .scores, symbol: "music.note", label: "Scores", identifier: "toolbar.scores") { ScoresMenu() }
             .contextMenu {
                 Button("Go Back", systemImage: "arrow.uturn.backward") { tabs.goBack() }
                     .disabled(tabs.history.isEmpty)
@@ -75,11 +77,13 @@ private struct CentreGroup: View {
                 Image(systemName: "circle.grid.3x3").font(.system(size: 18)).frame(width: 48, height: 44)
             }
             .accessibilityLabel("Display Options")
+            .accessibilityIdentifier("toolbar.displayOptions")
             if showsExtras, tabs.active != nil {
                 Button { shell.sheet = .placeholder("Annotate") } label: {
                     Image(systemName: "pencil.tip.crop.circle").font(.system(size: 18)).frame(width: 40, height: 44)
                 }
                 .accessibilityLabel("Annotate")
+                .accessibilityIdentifier("toolbar.annotate")
             }
             if let model = tabs.active {
                 TitleText(model: model)
@@ -108,6 +112,7 @@ private struct TitleText: View {
             .padding(.horizontal, 6)
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("toolbar.title")
     }
 
     private var subtitle: String {

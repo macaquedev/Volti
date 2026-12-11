@@ -28,6 +28,7 @@ private struct TabChip: View {
                 .labelStyle(.iconOnly)
                 .font(.caption.weight(.bold))
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("tab.close")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -36,5 +37,7 @@ private struct TabChip: View {
         .background(isActive ? AnyShapeStyle(Color.openScoreAccent) : AnyShapeStyle(.regularMaterial), in: Capsule())
         .contentShape(Capsule())
         .onTapGesture { tabs.activate(model.id) }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("tab.chip")
     }
 }

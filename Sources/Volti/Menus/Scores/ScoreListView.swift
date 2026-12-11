@@ -93,6 +93,8 @@ struct ScoreListView: View {
                 ForEach(derived.visible) { score in
                     ScoreGridCell(score: score)
                         .onTapGesture { app.open(score, queue: derived.visible) }
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityIdentifier("menu.scores.cell.\(score.title)")
                         .contextMenu { contextMenu(for: score) }
                 }
             }
@@ -103,6 +105,7 @@ struct ScoreListView: View {
     private func row(_ score: Score) -> some View {
         ScoreRowView(score: score) { infoScore = score }
             .modifier(OpenOnTap(isEnabled: !editMode.isEditing) { app.open(score, queue: derived.visible) })
+            .accessibilityIdentifier("menu.scores.row.\(score.title)")
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                 Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [score] }
                 ShareLink(item: app.store.fileURL(for: score)) { Label("Share", systemImage: "square.and.arrow.up") }
@@ -129,6 +132,7 @@ struct ScoreListView: View {
         } label: {
             Image(systemName: "ellipsis.circle")
         }
+        .accessibilityIdentifier("menu.scores.more")
     }
 
     @ViewBuilder

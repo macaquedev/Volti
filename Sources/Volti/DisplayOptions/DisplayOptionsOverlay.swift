@@ -59,6 +59,7 @@ struct DisplayOptionsOverlay: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("displayOptions.mode.\(item.rawValue)")
             }
         }
         .padding(3)
@@ -88,6 +89,7 @@ private struct OptionTile: View {
         .onLongPressGesture { onLongPress?() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
+        .accessibilityIdentifier("displayOptions.tile.\(title.lowercased())")
         .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
     }
 }

@@ -77,7 +77,9 @@ struct ToolsMenu: View {
             List {
                 ForEach(toolSections) { section in
                     Section(section.title) {
-                        ForEach(section.tools) { tool in row(tool) }
+                        ForEach(section.tools) { tool in
+                            row(tool).accessibilityIdentifier("menu.tools.\(tool.rawValue)")
+                        }
                     }
                 }
             }

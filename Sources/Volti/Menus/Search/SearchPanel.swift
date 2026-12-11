@@ -12,11 +12,13 @@ struct SearchPanel: View {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                     TextField("Find", text: $query)
                         .focused($isFocused)
+                        .accessibilityIdentifier("menu.search.field")
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                     if !query.isEmpty {
                         Button("Clear", systemImage: "xmark.circle.fill") { query = "" }
                             .labelStyle(.iconOnly).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("menu.search.clear")
                     }
                 }
                 .padding(10)
@@ -29,9 +31,12 @@ struct SearchPanel: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     NavigationLink { SearchSettingsView() } label: { Image(systemName: "gearshape") }
+                        .accessibilityLabel("Search settings")
+                        .accessibilityIdentifier("menu.search.settings")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Close", systemImage: "xmark") { shell.dismissMenu() }.labelStyle(.iconOnly)
+                        .accessibilityIdentifier("menu.search.close")
                 }
             }
             .onAppear { isFocused = true }

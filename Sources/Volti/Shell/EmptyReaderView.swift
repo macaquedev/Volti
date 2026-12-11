@@ -17,6 +17,7 @@ struct EmptyReaderView: View {
                 .multilineTextAlignment(.center)
             Button("Open Scores Menu", systemImage: "music.note") { shell.present(.scores) }
                 .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("empty.openScores")
                 .padding(.top, 6)
         }
         .foregroundStyle(.white)

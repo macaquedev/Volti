@@ -58,9 +58,12 @@ private struct BookmarkListView: View {
                         Image(systemName: bookmark.isItem ? "bookmark.circle" : "location.circle").font(.title3)
                     }
                     .buttonStyle(.borderless)
+                    .accessibilityLabel("Edit bookmark")
+                    .accessibilityIdentifier("menu.bookmarks.edit")
                 }
                 .contentShape(Rectangle())
                 .modifier(OpenOnTap(isEnabled: !editMode.isEditing) { model.jump(bookmark.startPage) })
+                .accessibilityIdentifier("menu.bookmarks.row.\(bookmark.title)")
             }
             .onDelete { offsets in
                 let ids = offsets.compactMap { bookmarks[$0].id }
@@ -79,7 +82,9 @@ private struct BookmarkListView: View {
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button("Indexes", systemImage: "tablecells") { comingSoon = "Indexes" }
+                    .accessibilityIdentifier("menu.bookmarks.indexes")
                 Button("New Bookmark", systemImage: "plus") { editor = BookmarkDraft(page: model.currentPage, title: model.title) }
+                    .accessibilityIdentifier("menu.bookmarks.new")
                 EditModeButton(editMode: $editMode)
             }
         }
@@ -115,6 +120,8 @@ private struct TocListView: View {
             }
             .contentShape(Rectangle())
             .onTapGesture { model.jump(entry.page) }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("menu.bookmarks.toc.\(entry.page + 1)")
         }
         .listStyle(.plain)
         .overlay {
@@ -126,6 +133,7 @@ private struct TocListView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Import as Bookmarks", systemImage: "square.and.arrow.down") { importAsBookmarks() }
                     .disabled(entries.isEmpty)
+                    .accessibilityIdentifier("menu.bookmarks.importToc")
             }
         }
         .task(id: model.score.id) {

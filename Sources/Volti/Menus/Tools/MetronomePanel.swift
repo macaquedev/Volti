@@ -15,6 +15,7 @@ struct MetronomePanel: View {
                     ForEach(Tab.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
+                .accessibilityIdentifier("menu.metronome.tabs")
                 .padding(.horizontal, 16)
 
                 ContentUnavailableView(
