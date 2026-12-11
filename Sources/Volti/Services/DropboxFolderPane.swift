@@ -6,6 +6,8 @@ enum DropboxSortKey: String, CaseIterable {
 
 /// Right-hand pane of the Services screen: one Dropbox folder as an A–Z sectioned list.
 struct DropboxFolderPane: View {
+    private static let contentInset: CGFloat = 24
+
     let service: DropboxService
     let folder: DropboxFolder
     let state: ServicesState
@@ -72,19 +74,18 @@ struct DropboxFolderPane: View {
                         } header: {
                             if !section.letter.isEmpty {
                                 PanelSectionHeader(title: section.letter, size: 20)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
                                     .padding(.vertical, 4)
-                                    .background(Color.black)
-                                    .listRowInsets(EdgeInsets())
+                                    .panelSectionHeader(leading: Self.contentInset, background: .black)
                                     .id(section.letter)
                             }
                         }
+                        .listSectionSeparator(.hidden, edges: .top)
                     }
                     Color.clear.frame(height: 80).listRowSeparator(.hidden).panelListRow()
                 }
                 .darkPanelList()
                 .listStyle(.plain)
-                .contentMargins(.leading, 24, for: .scrollContent)
+                .contentMargins(.leading, Self.contentInset, for: .scrollContent)
                 .contentMargins(.trailing, 40, for: .scrollContent)
                 .refreshable { await load() }
                 .overlay(alignment: .trailing) {

@@ -34,6 +34,8 @@ extension LibraryModel {
 }
 
 private struct BackupsRoot: View {
+    private static let contentInset: CGFloat = 20
+
     @Binding var path: [BackupsRoute]
     @Environment(AppModel.self) private var app
     @Environment(LibraryModel.self) private var library
@@ -70,6 +72,7 @@ private struct BackupsRoot: View {
                 } header: {
                     header("Items")
                 }
+                .listSectionSeparator(.hidden, edges: .top)
                 Section {
                     ForEach(backups) { backupRow($0) }
                     if backups.isEmpty {
@@ -81,10 +84,11 @@ private struct BackupsRoot: View {
                 } header: {
                     header("Backups")
                 }
+                .listSectionSeparator(.hidden, edges: .top)
                 Color.clear.frame(height: 70).listRowSeparator(.hidden).panelListRow()
             }
             .darkPanelList()
-            .contentMargins(.horizontal, 20, for: .scrollContent)
+            .contentMargins(.horizontal, Self.contentInset, for: .scrollContent)
         }
         .overlay(alignment: .bottom) { bottomButton }
         .cardPage()
@@ -126,8 +130,7 @@ private struct BackupsRoot: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 14)
             .padding(.bottom, 2)
-            .background(PanelPalette.card)
-            .listRowInsets(EdgeInsets())
+            .panelSectionHeader(leading: Self.contentInset, background: PanelPalette.card)
     }
 
     private var csvMenu: some View {

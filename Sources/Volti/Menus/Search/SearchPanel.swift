@@ -115,6 +115,8 @@ private struct SearchResultsList: View {
     @Environment(TabsModel.self) private var tabs
     @Environment(ViewingSettings.self) private var settings
 
+    private static let contentInset: CGFloat = 85
+
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var recent: [Score] {
@@ -159,7 +161,7 @@ private struct SearchResultsList: View {
             }
         }
         .darkPanelList()
-        .contentMargins(.horizontal, 85, for: .scrollContent)
+        .contentMargins(.horizontal, Self.contentInset, for: .scrollContent)
         .scrollDismissesKeyboard(.interactively)
     }
 
@@ -168,12 +170,11 @@ private struct SearchResultsList: View {
             content()
         } header: {
             PanelSectionHeader(title: title)
-                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.top, 10)
                 .padding(.bottom, 4)
-                .background(Color.black)
-                .listRowInsets(EdgeInsets())
+                .panelSectionHeader(leading: Self.contentInset, background: .black)
         }
+        .listSectionSeparator(.hidden)
     }
 
     private func plainRow(_ score: Score, queue: [Score]) -> some View {

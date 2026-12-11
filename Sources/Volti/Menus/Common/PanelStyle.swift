@@ -191,6 +191,14 @@ extension View {
             .listRowInsets(EdgeInsets(top: 0, leading: insetLeading, bottom: 0, trailing: 0))
     }
 
+    /// Plain-list section headers ignore `contentMargins`, so they need the row content column as explicit padding.
+    func panelSectionHeader(leading: CGFloat, background: Color) -> some View {
+        frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.leading, leading)
+            .background(background)
+            .listRowInsets(EdgeInsets())
+    }
+
     func darkPanelList() -> some View {
         listStyle(.plain)
             .scrollContentBackground(.hidden)
