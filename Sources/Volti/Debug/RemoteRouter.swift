@@ -1,0 +1,291 @@
+#if VOLTI_REMOTE
+import UIKit
+
+/// Executes remote commands on the main actor and encodes the JSON reply.
+@MainActor
+final class RemoteRouter {
+    typealias Reply = [String: Any]
+
+    private struct CommandError: Error { let message: String }
+
+    private static let settleDelay: Duration = .milliseconds(350)
+
+    private let app: AppModel
+
+    init(app: AppModel) { self.app = app }
+
+    func respond(to line: Data) async -> Data {
+        let reply: Reply
+        do {
+            guard let request = try JSONSerialization.jsonObject(with: line) as? [String: Any],
+                  let command = request["cmd"] as? String
+            else { throw CommandError(message: "request must be a JSON object with a \"cmd\" string") }
+            DebugLog.write("remote \(command)")
+            reply = try await run(command, request)
+        } catch let error as CommandError {
+            reply = ["ok": false, "error": error.message]
+        } catch {
+            reply = ["ok": false, "error": "invalid request: \(error.localizedDescription)"]
+        }
+        let data = try? JSONSerialization.data(withJSONObject: reply)
+        return data ?? Data(#"{"ok":false,"error":"unencodable reply"}"#.utf8)
+    }
+
+    // MARK: Dispatch
+
+    private func run(_ command: String, _ request: [String: Any]) async throws -> Reply {
+        switch command {
+        case "screenshot": return try screenshot(scale: request.double("scale") ?? 1)
+        case "tree": return try tree()
+        case "tap": return try await tap(request)
+        case "doubletap": return try await doubleTap(request)
+        case "swipe": return try await swipe(request)
+        case "key": return try await key(request)
+        case "action": return try await action(request)
+        case "state": return try state()
+        case "log": return ["ok": true, "lines": DebugLog.recent(request.int("n") ?? 50)]
+        default: throw CommandError(message: "unknown command \"\(command)\"")
+        }
+    }
+
+    private func settle() async { try? await Task.sleep(for: Self.settleDelay) }
+
+    private func keyWindow() throws -> UIWindow {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        guard let window = windows.first(where: \.isKeyWindow) ?? windows.first else {
+            throw CommandError(message: "no window")
+        }
+        return window
+    }
+
+    private func reader() throws -> ReaderModel {
+        guard let model = app.tabs.active else { throw CommandError(message: "no score is open") }
+        return model
+    }
+
+    // MARK: Observation
+
+    private func screenshot(scale: Double) throws -> Reply {
+        let window = try keyWindow()
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = CGFloat(scale)
+        let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        guard let png = image.pngData() else { throw CommandError(message: "PNG encoding failed") }
+        return [
+            "ok": true, "png": png.base64EncodedString(),
+            "size": ["w": window.bounds.width, "h": window.bounds.height], "scale": scale,
+            "screenScale": window.screen.scale,
+        ]
+    }
+
+    private func tree() throws -> Reply {
+        let window = try keyWindow()
+        let nodes = RemoteAccessibility.nodes(in: window)
+        return ["ok": true, "count": nodes.count, "nodes": nodes.map(\.json)]
+    }
+
+    private func state() throws -> Reply {
+        let window = try keyWindow()
+        let orientation = window.windowScene?.interfaceOrientation
+        var reply: Reply = [
+            "ok": true,
+            "tabCount": app.tabs.tabs.count,
+            "menu": app.shell.menu.map(Self.name(of:)) ?? NSNull(),
+            "displayOptions": app.shell.showsDisplayOptions,
+            "sheet": app.shell.sheet?.id ?? NSNull(),
+            "controlsVisible": app.shell.controlsVisible,
+            "orientation": orientation.map(Self.name(of:)) ?? "unknown",
+            "window": ["w": window.bounds.width, "h": window.bounds.height],
+            "libraryCount": app.library.scores.count,
+        ]
+        if let model = app.tabs.active {
+            reply["score"] = model.title
+            reply["page"] = model.currentPage + 1
+            reply["pageCount"] = model.pageCount
+            reply["halfStep"] = model.isHalfStep
+        } else {
+            reply["score"] = NSNull()
+        }
+        return reply
+    }
+
+    // MARK: Interaction
+
+    private func tap(_ request: [String: Any]) async throws -> Reply {
+        let window = try keyWindow()
+        let label = request["label"] as? String
+        let identifier = request["identifier"] as? String
+        defer { DebugLog.write("remote tap handled") }
+        if label != nil || identifier != nil {
+            let matches = RemoteAccessibility.nodes(in: window, label: label, identifier: identifier)
+            guard let node = matches.first(where: \.isInteractive) ?? matches.first else {
+                throw CommandError(message: "no element with label=\(label ?? "-") identifier=\(identifier ?? "-")")
+            }
+            let how = activate(node, in: window)
+            await settle()
+            return ["ok": true, "via": how, "matches": matches.count, "element": node.json]
+        }
+        guard let x = request.double("x"), let y = request.double("y") else {
+            throw CommandError(message: "tap needs label, identifier, or x and y")
+        }
+        let point = CGPoint(x: x, y: y)
+        if let node = RemoteAccessibility.node(at: point, in: window) {
+            let how = activate(node, in: window)
+            await settle()
+            return ["ok": true, "via": how, "element": node.json]
+        }
+        let model = try reader()
+        model.tap(point.x / max(1, window.bounds.width))
+        await settle()
+        return ["ok": true, "via": "reader-zone"]
+    }
+
+    /// Returns the mechanism that handled the tap.
+    private func activate(_ node: AccessibilityNode, in window: UIWindow) -> String {
+        if node.object.accessibilityActivate() { return "accessibilityActivate" }
+        if let control = node.object as? UIControl {
+            control.sendActions(for: .touchUpInside)
+            return "touchUpInside"
+        }
+        let center = CGPoint(x: node.frame.midX, y: node.frame.midY)
+        if let target = window.hitTest(center, with: nil) as? UIControl {
+            target.sendActions(for: .touchUpInside)
+            return "hitTest-touchUpInside"
+        }
+        return "none (element did not respond to activation)"
+    }
+
+    private func doubleTap(_ request: [String: Any]) async throws -> Reply {
+        let window = try keyWindow()
+        let x = request.double("x") ?? window.bounds.midX
+        try reader().doubleTap(x / max(1, window.bounds.width))
+        await settle()
+        return ["ok": true]
+    }
+
+    private func swipe(_ request: [String: Any]) async throws -> Reply {
+        let direction: TurnDirection
+        switch request["direction"] as? String {
+        case "left": direction = .next
+        case "right": direction = .previous
+        default: throw CommandError(message: "swipe direction must be left or right")
+        }
+        try reader().swipe(direction)
+        await settle()
+        return ["ok": true]
+    }
+
+    private func key(_ request: [String: Any]) async throws -> Reply {
+        switch request["name"] as? String {
+        case "next": try reader().turn(.next)
+        case "prev", "previous": try reader().turn(.previous)
+        default: throw CommandError(message: "key name must be next or prev")
+        }
+        await settle()
+        return ["ok": true]
+    }
+
+    // MARK: Actions
+
+    private func action(_ request: [String: Any]) async throws -> Reply {
+        guard let name = request["name"] as? String else { throw CommandError(message: "action needs a name") }
+        let args = request["args"] as? [Any] ?? []
+        var detail: Reply = [:]
+        switch name {
+        case "openMenu": try openMenu(args.first as? String)
+        case "dismissMenu": dismissOverlays()
+        case "resetUI":
+            dismissOverlays()
+            app.shell.controlsVisible = true
+        case "openScore": detail = try openScore(args.first as? String)
+        case "goToPage": try goToPage(args.first)
+        case "listScores": detail = ["scores": app.library.scoresByTitle.map(\.title)]
+        default: throw CommandError(message: "unknown action \"\(name)\"")
+        }
+        await settle()
+        return ["ok": true].merging(detail) { $1 }
+    }
+
+    private func openMenu(_ name: String?) throws {
+        let shell = app.shell
+        switch name {
+        case "scores": shell.present(.scores)
+        case "bookmarks": shell.present(.bookmarks)
+        case "setlists": shell.present(.setlists)
+        case "search": shell.present(.search)
+        case "metronome": shell.present(.audio)
+        case "tools": shell.present(.tools)
+        case "displayOptions": shell.showsDisplayOptions = true
+        default:
+            throw CommandError(
+                message: "openMenu needs one of scores|bookmarks|setlists|search|metronome|tools|displayOptions")
+        }
+    }
+
+    private func dismissOverlays() {
+        app.shell.dismissMenu()
+        app.shell.showsDisplayOptions = false
+        app.shell.sheet = nil
+    }
+
+    private func openScore(_ title: String?) throws -> Reply {
+        guard let title else { throw CommandError(message: "openScore needs a title") }
+        let scores = app.library.scoresByTitle
+        let match = scores.first { $0.title.caseInsensitiveCompare(title) == .orderedSame }
+            ?? scores.first { $0.title.localizedCaseInsensitiveContains(title) }
+        guard let match else { throw CommandError(message: "no score matching \"\(title)\"") }
+        app.open(match)
+        return ["opened": match.title]
+    }
+
+    /// Pages are 1-based, matching the "p. N of M" shown in the title bar.
+    private func goToPage(_ argument: Any?) throws {
+        guard let page = (argument as? NSNumber)?.intValue else { throw CommandError(message: "goToPage needs a number") }
+        try reader().jump(page - 1)
+    }
+
+    // MARK: Naming
+
+    private static func name(of menu: ToolbarMenu) -> String {
+        switch menu {
+        case .scores: "scores"
+        case .bookmarks: "bookmarks"
+        case .setlists: "setlists"
+        case .search: "search"
+        case .audio: "metronome"
+        case .tools: "tools"
+        }
+    }
+
+    private static func name(of orientation: UIInterfaceOrientation) -> String {
+        switch orientation {
+        case .portrait: "portrait"
+        case .portraitUpsideDown: "portraitUpsideDown"
+        case .landscapeLeft: "landscapeLeft"
+        case .landscapeRight: "landscapeRight"
+        default: "unknown"
+        }
+    }
+}
+
+private extension Dictionary where Key == String, Value == Any {
+    func double(_ key: String) -> Double? { (self[key] as? NSNumber)?.doubleValue }
+    func int(_ key: String) -> Int? { (self[key] as? NSNumber)?.intValue }
+}
+
+@MainActor
+enum RemoteControl {
+    private static var server: RemoteServer?
+
+    static func start(app: AppModel) {
+        guard server == nil else { return }
+        let router = RemoteRouter(app: app)
+        let server = RemoteServer { await router.respond(to: $0) }
+        server.start()
+        self.server = server
+        DebugLog.write("remote control listening on 7878")
+    }
+}
+#endif

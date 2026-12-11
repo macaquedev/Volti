@@ -24,8 +24,12 @@ enum ShellSheet: Identifiable {
 @Observable
 final class ShellModel {
     var controlsVisible = true
-    var menu: ToolbarMenu?
-    var showsDisplayOptions = false
+    var menu: ToolbarMenu? {
+        didSet { DebugLog.write("menu \(menu.map { "\($0)" } ?? "closed")") }
+    }
+    var showsDisplayOptions = false {
+        didSet { DebugLog.write("displayOptions \(showsDisplayOptions ? "open" : "closed")") }
+    }
     var sheet: ShellSheet?
     var showingImporter = false
 

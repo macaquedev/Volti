@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 
@@ -16,6 +17,9 @@ final class ReaderModel: Identifiable {
     @ObservationIgnored var pageSaver: PageSaver?
     @ObservationIgnored var jump: (Int) -> Void = { _ in }
     @ObservationIgnored var turn: (TurnDirection) -> Void = { _ in }
+    @ObservationIgnored var tap: (CGFloat) -> Void = { _ in }
+    @ObservationIgnored var doubleTap: (CGFloat) -> Void = { _ in }
+    @ObservationIgnored var swipe: (TurnDirection) -> Void = { _ in }
     @ObservationIgnored var reclaimKeyboardFocus: () -> Void = {}
     @ObservationIgnored var onToggleControls: () -> Void = {}
     @ObservationIgnored var onShowDisplayOptions: () -> Void = {}
@@ -39,6 +43,7 @@ final class ReaderModel: Identifiable {
         isHalfStep = position.half
         guard position.page != currentPage else { return }
         currentPage = position.page
+        DebugLog.write("page \(position.page + 1)/\(pageCount) of \(score.title)")
         onPageChange(position.page)
     }
 

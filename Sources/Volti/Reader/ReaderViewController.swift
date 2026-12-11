@@ -37,6 +37,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         super.init(nibName: nil, bundle: nil)
         model.jump = { [weak self] in self?.go(to: $0) }
         model.turn = { [weak self] in self?.turn($0) }
+        model.tap = { [weak self] in self?.handleTap(atFraction: $0) }
+        model.doubleTap = { [weak self] in self?.handleDoubleTap(atFraction: $0) }
+        model.swipe = { [weak self] in self?.handleSwipe($0) }
         model.reclaimKeyboardFocus = { [weak self] in self?.becomeFirstResponder() }
     }
 
@@ -272,13 +275,17 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
     ) -> Bool { true }
 
-    private func zone(of recognizer: UITapGestureRecognizer) -> TapZone {
-        TapZone(fraction: recognizer.location(in: view).x / max(1, view.bounds.width))
+    private func fraction(of recognizer: UITapGestureRecognizer) -> CGFloat {
+        recognizer.location(in: view).x / max(1, view.bounds.width)
     }
 
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
+        handleTap(atFraction: fraction(of: recognizer))
+    }
+
+    private func handleTap(atFraction fraction: CGFloat) {
         guard ProcessInfo.processInfo.systemUptime >= suppressTapsUntil else { return }
-        let zone = zone(of: recognizer)
+        let zone = TapZone(fraction: fraction)
         if canvas?.isZoomed != true, zone != .centre {
             perform(zone)
             return
@@ -292,11 +299,15 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     }
 
     @objc private func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
+        handleDoubleTap(atFraction: fraction(of: recognizer))
+    }
+
+    private func handleDoubleTap(atFraction fraction: CGFloat) {
         pendingTap?.cancel()
         suppressTapsUntil = ProcessInfo.processInfo.systemUptime + 0.05
         if canvas?.isZoomed == true {
             canvas?.resetZoom()
-        } else if zone(of: recognizer) == .centre {
+        } else if TapZone(fraction: fraction) == .centre {
             model.onShowDisplayOptions()
         }
     }
@@ -313,8 +324,12 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         }
     }
 
-    @objc private func handleSwipeLeft() { if canvas?.isZoomed != true { turn(.next) } }
-    @objc private func handleSwipeRight() { if canvas?.isZoomed != true { turn(.previous) } }
+    @objc private func handleSwipeLeft() { handleSwipe(.next) }
+    @objc private func handleSwipeRight() { handleSwipe(.previous) }
+
+    private func handleSwipe(_ direction: TurnDirection) {
+        if canvas?.isZoomed != true { turn(direction) }
+    }
 
     // MARK: Keyboard and pedals
 

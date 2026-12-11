@@ -22,7 +22,8 @@ let package = Package(
     targets: [
         .target(
             name: "Volti",
-            dependencies: [.product(name: "GRDB", package: "GRDB.swift")]
+            dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
+            swiftSettings: [.define("VOLTI_REMOTE", .when(configuration: .debug))]
         ),
     ]
 )
