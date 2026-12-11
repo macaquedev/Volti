@@ -4,8 +4,10 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>Volti</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Volti records practice takes with the microphone when you use Tools ▸ Record.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Volti uses the TrueDepth camera to turn pages with face gestures.</string>
+	<string>Volti uses the camera to turn pages with face gestures and to scan paper music.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
