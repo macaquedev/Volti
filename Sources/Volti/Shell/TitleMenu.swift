@@ -60,7 +60,7 @@ struct TitleMenu: View {
             }
         } label: {
             Image(systemName: "chevron.down.circle")
-                .font(.system(size: 21, weight: .regular))
+                .font(.system(size: 22, weight: .light))
                 .foregroundStyle(.primary)
                 .frame(width: 44, height: TitleBarMetrics.height)
                 .contentShape(Rectangle())

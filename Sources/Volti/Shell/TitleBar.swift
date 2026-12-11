@@ -42,7 +42,7 @@ private struct ChromeIcon: View {
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: TitleBarMetrics.iconSize, weight: .regular))
+            .font(.system(size: TitleBarMetrics.iconSize, weight: .light))
             .foregroundStyle(.primary)
             .frame(width: TitleBarMetrics.buttonWidth, height: TitleBarMetrics.height)
             .contentShape(Rectangle())
@@ -75,7 +75,7 @@ private struct ScoresButton: View {
     var body: some View {
         Button { shell.menu = shell.menu == .scores ? nil : .scores } label: {
             HalfNoteShape()
-                .stroke(.primary, style: StrokeStyle(lineWidth: 1.7, lineCap: .round))
+                .stroke(.primary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                 .frame(width: 17, height: 25)
                 .frame(width: TitleBarMetrics.buttonWidth, height: TitleBarMetrics.height)
                 .contentShape(Rectangle())
@@ -144,7 +144,7 @@ private struct CentreCapsule: View {
         HStack(spacing: 0) {
             Button { shell.showsDisplayOptions.toggle() } label: {
                 Image(systemName: "circle.grid.3x3.circle")
-                    .font(.system(size: 21, weight: .regular))
+                    .font(.system(size: 22, weight: .light))
                     .foregroundStyle(.primary)
                     .frame(width: 44, height: TitleBarMetrics.height)
                     .contentShape(Rectangle())
