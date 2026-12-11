@@ -31,7 +31,7 @@ struct SetlistEditor: View {
                 ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
             }
             .alert("Placeholder", isPresented: $askingPlaceholder) {
-                TextField("Name", text: $placeholderName)
+                TextField("Name", text: $placeholderName).alertTextField()
                 Button("Cancel", role: .cancel) {}
                 Button("Add") { addPlaceholder() }
             }

@@ -101,7 +101,7 @@ private struct SetlistsListView: View {
         .toolbar(.hidden, for: .navigationBar)
         .onChange(of: isEditing) { if !isEditing { selection = [] } }
         .alert(creating == .folder ? "New Folder" : "New Setlist", isPresented: Binding(get: { creating != nil }, set: { if !$0 { creating = nil } })) {
-            TextField("Title", text: $newName)
+            TextField("Title", text: $newName).alertTextField()
             Button("Cancel", role: .cancel) {}
             Button("Create") { create() }
         }

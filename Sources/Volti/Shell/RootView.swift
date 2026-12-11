@@ -19,6 +19,7 @@ struct RootView: View {
             MenuOverlay()
             if shell.showsDisplayOptions { DisplayOptionsOverlay() }
         }
+        .recordsWindowColorScheme()
         .tint(.openScoreAccent)
         .preferredColorScheme(preferredScheme)
         .statusBarHidden(!settings.showStatusBar)

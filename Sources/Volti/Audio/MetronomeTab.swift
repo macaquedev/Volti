@@ -46,7 +46,7 @@ struct MetronomeTab: View {
             withAnimation(.easeOut(duration: 0.18)) { flash = false }
         }
         .alert("Tempo", isPresented: $editingTempo) {
-            TextField("Beats per minute", text: $tempoText).keyboardType(.numberPad)
+            TextField("Beats per minute", text: $tempoText).keyboardType(.numberPad).alertTextField()
             Button("Cancel", role: .cancel) {}
             Button("Set") {
                 if let value = Double(tempoText) {

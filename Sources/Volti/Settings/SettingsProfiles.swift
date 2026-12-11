@@ -103,7 +103,7 @@ struct ProfilesPage: View {
             }
         }
         .alert("New Profile", isPresented: $naming) {
-            TextField("Name", text: $newName)
+            TextField("Name", text: $newName).alertTextField()
             Button("Cancel", role: .cancel) {}
             Button("Save") {
                 let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)

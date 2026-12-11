@@ -110,7 +110,7 @@ private struct BackupsRoot: View {
             Text("Your current setlists, bookmarks and score details are replaced with the backup's. PDFs are not changed.")
         }
         .alert("Rename Backup", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
-            TextField("Name", text: $newName)
+            TextField("Name", text: $newName).alertTextField()
             Button("Cancel", role: .cancel) {}
             Button("Rename") { rename() }
         }

@@ -111,7 +111,7 @@ struct DropboxFolderPane: View {
             DropboxUploadPicker(service: service, account: account, folderPath: folder.path, remoteNames: Set(entries.map { $0.name.lowercased() }))
         }
         .alert("New Folder", isPresented: $namingFolder) {
-            TextField("Name", text: $newFolderName)
+            TextField("Name", text: $newFolderName).alertTextField()
             Button("Cancel", role: .cancel) {}
             Button("Create") { createFolder() }
         }
