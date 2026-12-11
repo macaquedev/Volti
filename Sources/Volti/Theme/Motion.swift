@@ -1,0 +1,53 @@
+import SwiftUI
+import UIKit
+
+// Every animation timing lives here, fitted frame-by-frame to forScore recordings (docs/ANIMATIONS.md).
+// `nil` means forScore changes the state with no animation.
+enum Motion {
+    // Reader chrome
+    static let chrome: Animation = .easeInOut(duration: 0.2)
+    static let annotateEnter: Animation = .easeInOut(duration: 0.15)
+    static let annotateExit: Animation? = nil
+    static let utilityPanelOpen: Animation? = nil
+    static let utilityPanelClose: Animation = .easeInOut(duration: 0.21)
+    static let scrubPreview: Animation = .easeOut(duration: 0.12)
+
+    // Sidebars (Scores, Bookmarks, Setlists, Tools) and their dimming scrim
+    static let sidebarOpen: Animation = .spring(response: 0.34, dampingFraction: 1)
+    static let sidebarClose: Animation = .spring(response: 0.42, dampingFraction: 1)
+    static let sidebarDock: Animation = sidebarOpen
+
+    // Search, Settings-style cards, Services and the metadata sheet rise from the bottom edge
+    static let sheetOpen: Animation = .timingCurve(0.27, 1, 0.41, 0.98, duration: 0.45)
+    static let sheetClose: Animation = .timingCurve(0.25, 0.1, 0.25, 1, duration: 0.32)
+
+    // Display Options
+    static let displayOptionsOpen: Animation = .easeOut(duration: 0.28)
+    static let displayOptionsClose: Animation = .easeInOut(duration: 0.18)
+
+    // Page turns
+    static let pageTurnDuration: TimeInterval = 0.16
+    static let pageTurnCurve: UIView.AnimationOptions = .curveEaseOut
+
+    // In-panel details
+    static let editToggle: Animation = .easeInOut(duration: 0.2)
+    static let layersPanel: Animation = .easeInOut(duration: 0.25)
+    static let disclosure: Animation = .snappy
+    static let reorder: Animation = .snappy
+    static let beatFlash: Animation = .easeOut(duration: 0.22)
+    static let metronomeFlash: Animation = .easeOut(duration: 0.18)
+    static let tunerNeedle: Animation = .easeOut(duration: 0.12)
+    static let pitchNote: Animation = .spring(duration: 0.3)
+    static let faceTracking: Animation = .linear(duration: 0.08)
+    static let faceIndicator: Animation = .easeOut(duration: 0.15)
+
+    static func sidebar(opening: Bool) -> Animation { opening ? sidebarOpen : sidebarClose }
+    static func sheet(opening: Bool) -> Animation { opening ? sheetOpen : sheetClose }
+    static func displayOptions(opening: Bool) -> Animation { opening ? displayOptionsOpen : displayOptionsClose }
+
+    static func withoutAnimation(_ body: () -> Void) {
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction, body)
+    }
+}
