@@ -32,7 +32,10 @@ struct ReaderView: View {
             NavigationStack { FaceGestureSettingsView() }
         }
         .onAppear(perform: setUp)
-        .onDisappear { faceEngine.setReaderVisible(false) }
+        .onDisappear {
+            faceEngine.setReaderVisible(false)
+            model?.pageSaver?.flush()
+        }
         .onChange(of: scenePhase) { _, phase in
             faceEngine.setReaderVisible(phase == .active)
         }
@@ -46,7 +49,8 @@ struct ReaderView: View {
         let newModel = ReaderModel(score: score, url: app.store.fileURL(for: score))
         if let id = score.id {
             let store = app.store
-            newModel.onPageChange = { page in Task { try? await store.saveLastPage(page, for: id) } }
+            newModel.pageSaver = PageSaver { page in try? await store.saveLastPage(page, for: id) }
+            newModel.onPageChange = { [weak newModel] page in newModel?.pageSaver?.schedule(page) }
         }
         faceEngine.onTurn = { [weak newModel] direction in newModel?.turn(direction) }
         model = newModel

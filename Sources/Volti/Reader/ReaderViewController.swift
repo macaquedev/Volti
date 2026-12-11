@@ -85,7 +85,12 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         if let cached = renderer.cachedImage(index: index, pixelSize: size) {
             newView.imageView.image = cached
         } else {
+            if let preview = renderer.cachedPreview(index: index) { newView.imageView.image = preview }
             loadTask = Task { [renderer] in
+                if newView.imageView.image == nil {
+                    let preview = await renderer.preview(index: index, pixelSize: size)
+                    if !Task.isCancelled, newView === pageView, newView.imageView.image == nil { newView.imageView.image = preview }
+                }
                 let image = await renderer.image(index: index, pixelSize: size)
                 guard !Task.isCancelled, newView === pageView else { return }
                 newView.imageView.image = image
@@ -96,7 +101,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     }
 
     private func prefetchNeighbours() {
-        renderer.prefetch(indices: [pageIndex + 1, pageIndex - 1, pageIndex + 2]) { [self] in pixelSize(for: $0) }
+        renderer.prefetch([pageIndex + 1, pageIndex - 1, pageIndex + 2].map { ($0, pixelSize(for: $0)) })
     }
 
     func go(to index: Int) {

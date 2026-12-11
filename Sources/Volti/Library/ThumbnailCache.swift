@@ -1,22 +1,38 @@
-import PDFKit
+@preconcurrency import PDFKit
 import UIKit
 
 final class ThumbnailCache: @unchecked Sendable {
     static let shared = ThumbnailCache()
 
     private let cache = NSCache<NSString, UIImage>()
-    private let queue = DispatchQueue(label: "volti.thumbnails", qos: .utility, attributes: .concurrent)
+    private let queue: OperationQueue = {
+        let queue = OperationQueue()
+        queue.name = "volti.thumbnails"
+        queue.qualityOfService = .utility
+        queue.maxConcurrentOperationCount = 2
+        return queue
+    }()
+
+    init() { cache.totalCostLimit = 48 << 20 }
+
+    func cachedThumbnail(key: String, size: CGSize) -> UIImage? {
+        cache.object(forKey: Self.cacheKey(key, size))
+    }
 
     func thumbnail(for url: URL, key: String, size: CGSize) async -> UIImage? {
-        let cacheKey = "\(key)-\(Int(size.width))x\(Int(size.height))" as NSString
+        let cacheKey = Self.cacheKey(key, size)
         if let hit = cache.object(forKey: cacheKey) { return hit }
         let image: UIImage? = await withCheckedContinuation { continuation in
-            queue.async {
+            queue.addOperation {
                 let image = PDFDocument(url: url)?.page(at: 0)?.thumbnail(of: size, for: .cropBox)
                 continuation.resume(returning: image)
             }
         }
-        if let image { cache.setObject(image, forKey: cacheKey) }
+        if let image { cache.setObject(image, forKey: cacheKey, cost: Int(size.width * size.height * 4)) }
         return image
+    }
+
+    private static func cacheKey(_ key: String, _ size: CGSize) -> NSString {
+        "\(key)-\(Int(size.width))x\(Int(size.height))" as NSString
     }
 }

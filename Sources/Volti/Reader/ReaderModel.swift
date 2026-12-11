@@ -10,6 +10,7 @@ final class ReaderModel {
     var isOverlayVisible = false
     var isShowingFaceSettings = false
 
+    @ObservationIgnored var pageSaver: PageSaver?
     @ObservationIgnored var jump: (Int) -> Void = { _ in }
     @ObservationIgnored var turn: (TurnDirection) -> Void = { _ in }
     @ObservationIgnored var reclaimKeyboardFocus: () -> Void = {}
