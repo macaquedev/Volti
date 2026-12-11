@@ -69,15 +69,15 @@ struct SeekBar: View {
             HStack(spacing: 0) {
                 ForEach(0..<dotCount, id: \.self) { index in
                     Circle()
-                        .fill(Color.primary.opacity(0.85))
+                        .fill(Theme.chrome.seekDot)
                         .frame(width: Self.dotDiameter, height: Self.dotDiameter)
                     if index < dotCount - 1 { Spacer(minLength: 0) }
                 }
             }
             .padding(.horizontal, Self.trackInset)
             Circle()
-                .fill(.white)
-                .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+                .fill(Theme.chrome.seekThumb)
+                .shadow(color: Theme.shadow.opacity(0.25), radius: 3, y: 1)
                 .frame(width: Self.thumbDiameter, height: Self.thumbDiameter)
                 .offset(x: Self.trackInset + fraction * usable - Self.thumbDiameter / 2)
         }

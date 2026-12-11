@@ -5,9 +5,6 @@ private enum OverlayMetrics {
     static let spacing: CGFloat = 12
     static let pillHeight: CGFloat = 78
     static let circleDiameter: CGFloat = 71
-    static let unselectedFill = Color(white: 0.29)
-    static let selectedFill = Color(white: 0.94)
-    static let headerColour = Color(white: 0.2)
 }
 
 struct DisplayOptionsOverlay: View {
@@ -20,7 +17,7 @@ struct DisplayOptionsOverlay: View {
             let isLandscape = proxy.size.width > proxy.size.height
             ZStack {
                 Rectangle()
-                    .fill(.thinMaterial)
+                    .fill(Theme.overlay.backdrop)
                     .ignoresSafeArea()
                     .contentShape(Rectangle())
                     .onTapGesture { shell.showsDisplayOptions = false }
@@ -37,14 +34,14 @@ struct DisplayOptionsOverlay: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .environment(\.colorScheme, .light)
+        .overlaySurface()
         .transition(.opacity)
     }
 
     private func header(_ title: String) -> some View {
         Text(title)
             .font(.system(size: 17, weight: .semibold))
-            .foregroundStyle(OverlayMetrics.headerColour)
+            .foregroundStyle(Theme.overlay.header)
             .padding(.bottom, 10)
     }
 
@@ -55,7 +52,7 @@ struct DisplayOptionsOverlay: View {
                     label: mode.title, identifier: "displayOptions.mode.\(mode.rawValue)",
                     isSelected: settings.displayMode == mode, width: 98
                 ) { selected in
-                    DisplayModeGlyph(mode: mode, ink: selected ? .black : .white)
+                    DisplayModeGlyph(mode: mode, ink: selected ? Theme.overlay.selectedTileInk : Theme.overlay.tileInk)
                 } action: {
                     settings.displayMode = mode
                 }
@@ -68,7 +65,7 @@ struct DisplayOptionsOverlay: View {
         HStack(spacing: OverlayMetrics.spacing) {
             if isLandscape {
                 OptionPill(label: "Two-Up", identifier: "displayOptions.tile.two-up", isSelected: settings.twoUp, width: 98) { selected in
-                    TwoUpGlyph(ink: selected ? .black : .white)
+                    TwoUpGlyph(ink: selected ? Theme.overlay.selectedTileInk : Theme.overlay.tileInk)
                 } action: { settings.twoUp.toggle() }
                 OptionPill(label: "Scroll", identifier: "displayOptions.tile.scroll", isSelected: settings.landscapeScroll, width: 98) { _ in
                     Image(systemName: "arrow.up.and.down.text.horizontal").font(.system(size: 26, weight: .light))
@@ -76,7 +73,7 @@ struct DisplayOptionsOverlay: View {
                 sepiaPill(width: 98)
             } else {
                 OptionPill(label: "Half Page", identifier: "displayOptions.tile.half page", isSelected: settings.halfPageTurns, width: 154) { selected in
-                    HalfPageGlyph(ink: selected ? .black : .white)
+                    HalfPageGlyph(ink: selected ? Theme.overlay.selectedTileInk : Theme.overlay.tileInk)
                 } action: { settings.halfPageTurns.toggle() }
                 sepiaPill(width: 154)
             }
@@ -132,10 +129,10 @@ private struct OptionPill<Glyph: View>: View {
     var body: some View {
         Button(action: action) {
             glyph(isSelected)
-                .foregroundStyle(isSelected ? Color.black : Color.white)
+                .foregroundStyle(isSelected ? Theme.overlay.selectedTileInk : Theme.overlay.tileInk)
                 .frame(width: width, height: OverlayMetrics.pillHeight)
-                .background(isSelected ? OverlayMetrics.selectedFill : OverlayMetrics.unselectedFill, in: Capsule())
-                .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+                .background(isSelected ? Theme.overlay.selectedTile : Theme.overlay.tile, in: Capsule())
+                .shadow(color: Theme.shadow.opacity(0.12), radius: 4, y: 2)
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -155,10 +152,10 @@ private struct OptionCircle: View {
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: 26, weight: .light))
-            .foregroundStyle(isSelected ? Color.black : Color.white)
+            .foregroundStyle(isSelected ? Theme.overlay.selectedTileInk : Theme.overlay.tileInk)
             .frame(width: OverlayMetrics.circleDiameter, height: OverlayMetrics.circleDiameter)
-            .background(isSelected ? OverlayMetrics.selectedFill : OverlayMetrics.unselectedFill, in: Circle())
-            .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+            .background(isSelected ? Theme.overlay.selectedTile : Theme.overlay.tile, in: Circle())
+            .shadow(color: Theme.shadow.opacity(0.12), radius: 4, y: 2)
             .contentShape(Circle())
             .onTapGesture(perform: action)
             .onLongPressGesture { onLongPress?() }
@@ -172,7 +169,7 @@ private struct OptionCircle: View {
 
 private struct PageOutline: View {
     let ink: Color
-    var fill: Color = .gray.opacity(0.55)
+    var fill: Color = Theme.overlay.glyphShade.opacity(0.55)
     var width: CGFloat = 34
     var height: CGFloat = 46
 
@@ -192,8 +189,8 @@ private struct DisplayModeGlyph: View {
         ZStack {
             if mode != .standard {
                 HStack(spacing: 36) {
-                    Rectangle().fill(.gray.opacity(0.6)).frame(width: 5, height: 44)
-                    Rectangle().fill(.gray.opacity(0.6)).frame(width: 5, height: 44)
+                    Rectangle().fill(Theme.overlay.glyphShade.opacity(0.6)).frame(width: 5, height: 44)
+                    Rectangle().fill(Theme.overlay.glyphShade.opacity(0.6)).frame(width: 5, height: 44)
                 }
             }
             PageOutline(ink: ink)
@@ -219,7 +216,7 @@ private struct HalfPageGlyph: View {
         ZStack(alignment: .top) {
             PageOutline(ink: ink, fill: .clear)
             UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4)
-                .fill(.gray.opacity(0.75))
+                .fill(Theme.overlay.glyphShade.opacity(0.75))
                 .frame(width: 34, height: 23)
                 .overlay(alignment: .bottom) { Rectangle().fill(ink).frame(height: 1.8) }
             PageOutline(ink: ink, fill: .clear)

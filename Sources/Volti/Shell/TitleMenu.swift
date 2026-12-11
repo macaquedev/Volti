@@ -13,7 +13,7 @@ struct TitleMenu: View {
         Button { shell.showsScoreOptions = true } label: {
             Image(systemName: "chevron.down.circle")
                 .font(.system(size: 22, weight: .light))
-                .foregroundStyle(.primary)
+                .foregroundStyle(Theme.chrome.text)
                 .frame(width: 44, height: TitleBarMetrics.height)
                 .contentShape(Rectangle())
         }
@@ -81,7 +81,7 @@ struct TitleMenu: View {
             Button("Close", systemImage: "xmark") { run { tabs.close(model.id) } }
                 .accessibilityIdentifier("menu.scoreOptions.close")
         } label: {
-            TitleMenuRowLabel(title: "Delete…", symbol: "trash", tint: .red, showsChevron: true)
+            TitleMenuRowLabel(title: "Delete…", symbol: "trash", tint: Theme.status.destructive, showsChevron: true)
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier("menu.scoreOptions.delete")
@@ -97,7 +97,7 @@ struct TitleMenu: View {
     private func paletteIcon(_ symbol: String) -> some View {
         Image(systemName: symbol)
             .font(.system(size: 17))
-            .foregroundStyle(.primary)
+            .foregroundStyle(Theme.chrome.text)
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
     }
@@ -149,7 +149,7 @@ private struct TitleMenuRow: View {
 private struct TitleMenuRowLabel: View {
     let title: String
     let symbol: String
-    var tint: Color = .primary
+    var tint: Color = Theme.chrome.text
     var showsChevron = false
 
     var body: some View {
@@ -163,7 +163,7 @@ private struct TitleMenuRowLabel: View {
             if showsChevron {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Theme.chrome.text)
             }
         }
         .foregroundStyle(tint)
@@ -177,7 +177,7 @@ private struct TitleMenuRowLabel: View {
 private struct TitleMenuDivider: View {
     var body: some View {
         Rectangle()
-            .fill(Color.primary.opacity(0.12))
+            .fill(Theme.chrome.divider)
             .frame(height: 1 / UIScreen.main.scale)
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
@@ -198,13 +198,13 @@ private struct AddToSetlistSheet: View {
                 let count = library.items(in: setlist.id).count
                 Button { add(to: setlist) } label: {
                     HStack(spacing: 14) {
-                        Image(systemName: "music.note.list").foregroundStyle(Color.openScoreAccent).frame(width: 26)
+                        Image(systemName: "music.note.list").foregroundStyle(Theme.chrome.accent).frame(width: 26)
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(setlist.title).foregroundStyle(.primary)
-                            Text(count == 1 ? "1 Item" : "\(count) Items").font(.footnote).foregroundStyle(.secondary)
+                            Text(setlist.title).foregroundStyle(Theme.chrome.text)
+                            Text(count == 1 ? "1 Item" : "\(count) Items").font(.footnote).foregroundStyle(Theme.chrome.secondaryText)
                         }
                         Spacer()
-                        if contains(setlist) { Image(systemName: "checkmark").foregroundStyle(Color.openScoreAccent) }
+                        if contains(setlist) { Image(systemName: "checkmark").foregroundStyle(Theme.chrome.accent) }
                     }
                 }
                 .accessibilityIdentifier("addToSetlist.\(setlist.title)")

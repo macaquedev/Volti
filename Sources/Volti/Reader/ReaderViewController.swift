@@ -53,11 +53,11 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? .black : UIColor(white: 0.86, alpha: 1) }
+        view.backgroundColor = Theme.reader.backdropUIColor
         host.frame = view.bounds
         host.clipsToBounds = true
         view.addSubview(host)
-        sepiaOverlay.backgroundColor = UIColor(red: 0.96, green: 0.86, blue: 0.68, alpha: 1)
+        sepiaOverlay.backgroundColor = UIColor(Theme.reader.sepia)
         sepiaOverlay.layer.compositingFilter = "multiplyBlendMode"
         sepiaOverlay.isUserInteractionEnabled = false
         sepiaOverlay.isHidden = !options.sepia

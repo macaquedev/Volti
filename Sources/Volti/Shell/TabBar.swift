@@ -33,8 +33,8 @@ private struct TabChip: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .frame(maxWidth: 240)
-        .foregroundStyle(isActive ? Color.white : Color.primary)
-        .background(isActive ? AnyShapeStyle(Color.openScoreAccent) : AnyShapeStyle(.regularMaterial), in: Capsule())
+        .foregroundStyle(isActive ? Theme.chrome.activeTabText : Theme.chrome.text)
+        .background(isActive ? AnyShapeStyle(Theme.chrome.accent) : AnyShapeStyle(Theme.chrome.capsule), in: Capsule())
         .contentShape(Capsule())
         .onTapGesture { tabs.activate(model.id) }
         .accessibilityAddTraits(.isButton)

@@ -9,7 +9,7 @@ final class PageScrollView: UIScrollView {
         self.aspect = aspect
         self.fitsWholePage = fitsWholePage
         super.init(frame: frame)
-        backgroundColor = .white
+        backgroundColor = Theme.page.paperUIColor
         contentInsetAdjustmentBehavior = .never
         showsVerticalScrollIndicator = false
         showsHorizontalScrollIndicator = false

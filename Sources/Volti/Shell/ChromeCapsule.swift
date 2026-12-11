@@ -1,24 +1,16 @@
 import SwiftUI
 
-extension Color {
-    static let openScoreAccent = Color(red: 0.12, green: 0.64, blue: 0.78)
-    static let utilityBlue = Color(red: 0.31, green: 0.69, blue: 0.89)
-    static let panelBackground = Color(white: 0.12)
-    static let panelControl = Color(white: 0.17)
-    static let readerBackgroundLight = Color(white: 0.86)
-}
-
 struct ChromeCapsule: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 26.0, *) {
             content
                 .glassEffect(.regular, in: Capsule())
-                .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
+                .shadow(color: Theme.shadow.opacity(0.08), radius: 8, y: 2)
         } else {
             content
-                .background(.regularMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(.white.opacity(0.12)))
-                .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+                .background(Theme.chrome.capsule, in: Capsule())
+                .overlay(Capsule().strokeBorder(Theme.chrome.capsuleOutline))
+                .shadow(color: Theme.shadow.opacity(0.15), radius: 8, y: 2)
         }
     }
 }

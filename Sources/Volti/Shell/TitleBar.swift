@@ -43,7 +43,7 @@ private struct ChromeIcon: View {
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: TitleBarMetrics.iconSize, weight: .light))
-            .foregroundStyle(.primary)
+            .foregroundStyle(Theme.chrome.icon)
             .frame(width: TitleBarMetrics.buttonWidth, height: TitleBarMetrics.height)
             .contentShape(Rectangle())
     }
@@ -75,7 +75,7 @@ private struct ScoresButton: View {
     var body: some View {
         Button { shell.menu = shell.menu == .scores ? nil : .scores } label: {
             HalfNoteShape()
-                .stroke(.primary, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                .stroke(Theme.chrome.icon, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                 .frame(width: 17, height: 25)
                 .frame(width: TitleBarMetrics.buttonWidth, height: TitleBarMetrics.height)
                 .contentShape(Rectangle())
@@ -145,7 +145,7 @@ private struct CentreCapsule: View {
             Button { shell.showsDisplayOptions.toggle() } label: {
                 Image(systemName: "circle.grid.3x3.circle")
                     .font(.system(size: 22, weight: .light))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Theme.chrome.icon)
                     .frame(width: 44, height: TitleBarMetrics.height)
                     .contentShape(Rectangle())
             }
@@ -156,7 +156,7 @@ private struct CentreCapsule: View {
             if let model = tabs.active {
                 Text(verbatim: "\(model.title), p. \(model.currentPage + 1) of \(max(model.pageCount, 1))")
                     .font(.system(size: 17))
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(Theme.chrome.icon)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .frame(maxWidth: .infinity, alignment: .leading)

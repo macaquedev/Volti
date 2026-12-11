@@ -8,14 +8,6 @@ enum AnnotationToolbarMetrics {
     static let toolWidth: CGFloat = 44
 }
 
-extension Color {
-    static let annotationBlue = Color(red: 0.11, green: 0.6, blue: 0.86)
-    static let annotationBar = Color(white: 0.97)
-    static let annotationToolRow = Color(white: 0.937)
-    static let annotationSelection = Color(white: 0.83)
-    static let annotationHairline = Color(white: 0.78)
-}
-
 struct AnnotationToolbar: View {
     let reader: ReaderModel
     let annotations: AnnotationModel
@@ -36,14 +28,14 @@ struct AnnotationToolbar: View {
             }
         }
         .background(alignment: annotations.barAtBottom ? .bottom : .top) {
-            Color.annotationBar.ignoresSafeArea()
+            Theme.annotationBar.background.ignoresSafeArea()
         }
-        .environment(\.colorScheme, .light)
+        .annotationBarSurface()
         .offset(y: gripTranslation)
     }
 
     private var hairline: some View {
-        Rectangle().fill(Color.annotationHairline).frame(height: 0.5)
+        Rectangle().fill(Theme.annotationBar.hairline).frame(height: 0.5)
     }
 
     private var title: String {
@@ -55,7 +47,7 @@ struct AnnotationToolbar: View {
         ZStack {
             Text(title)
                 .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.black)
+                .foregroundStyle(Theme.annotationBar.icon)
                 .lineLimit(1)
                 .accessibilityIdentifier("annotation.title")
             HStack(spacing: 0) {
@@ -73,13 +65,13 @@ struct AnnotationToolbar: View {
             }
         }
         .frame(height: AnnotationToolbarMetrics.titleRowHeight)
-        .background(Color.annotationBar)
+        .background(Theme.annotationBar.background)
     }
 
     private var grip: some View {
         Image(systemName: "line.3.horizontal")
             .font(.system(size: 22, weight: .light))
-            .foregroundStyle(Color(white: 0.75))
+            .foregroundStyle(Theme.annotationBar.grip)
             .frame(width: 54, height: AnnotationToolbarMetrics.titleRowHeight)
             .contentShape(Rectangle())
             .gesture(
@@ -102,7 +94,7 @@ struct AnnotationToolbar: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 24, weight: .medium))
-                .foregroundStyle(.black)
+                .foregroundStyle(Theme.annotationBar.icon)
                 .frame(width: 57, height: AnnotationToolbarMetrics.titleRowHeight)
                 .contentShape(Rectangle())
         }
@@ -121,7 +113,7 @@ struct AnnotationToolbar: View {
                     Button { annotations.addPreset() } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 24, weight: .regular))
-                            .foregroundStyle(Color.annotationBlue)
+                            .foregroundStyle(Theme.annotationBar.accent)
                             .frame(width: AnnotationToolbarMetrics.presetWidth, height: AnnotationToolbarMetrics.toolRowHeight)
                             .contentShape(Rectangle())
                     }
@@ -162,11 +154,11 @@ struct AnnotationToolbar: View {
             }
         }
         .frame(height: AnnotationToolbarMetrics.toolRowHeight)
-        .background(Color.annotationToolRow)
+        .background(Theme.annotationBar.toolRow)
     }
 
     private var divider: some View {
-        Rectangle().fill(Color.annotationHairline).frame(width: 0.5, height: AnnotationToolbarMetrics.toolRowHeight)
+        Rectangle().fill(Theme.annotationBar.hairline).frame(width: 0.5, height: AnnotationToolbarMetrics.toolRowHeight)
     }
 
     private func toolButton(
@@ -175,9 +167,9 @@ struct AnnotationToolbar: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 22, weight: .regular))
-                .foregroundStyle(Color.annotationBlue)
+                .foregroundStyle(Theme.annotationBar.accent)
                 .frame(width: AnnotationToolbarMetrics.toolWidth, height: AnnotationToolbarMetrics.toolRowHeight)
-                .background(isSelected ? Color.annotationSelection : .clear)
+                .background(isSelected ? Theme.annotationBar.selection : .clear)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -195,7 +187,7 @@ private struct ClearLayerButton: View {
         Button { confirming = true } label: {
             Image(systemName: "trash")
                 .font(.system(size: 22, weight: .regular))
-                .foregroundStyle(Color.annotationBlue)
+                .foregroundStyle(Theme.annotationBar.accent)
                 .frame(width: AnnotationToolbarMetrics.toolWidth, height: AnnotationToolbarMetrics.toolRowHeight)
                 .contentShape(Rectangle())
         }
@@ -221,12 +213,12 @@ private struct PresetButton: View {
         } label: {
             PresetGlyph(preset: preset)
                 .frame(width: AnnotationToolbarMetrics.presetWidth, height: AnnotationToolbarMetrics.toolRowHeight)
-                .background(isSelected ? Color.annotationSelection : .clear)
+                .background(isSelected ? Theme.annotationBar.selection : .clear)
                 .overlay(alignment: .bottom) {
                     if isSelected {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(Color(white: 0.55))
+                            .foregroundStyle(Theme.annotationBar.presetMenuIndicator)
                             .padding(.bottom, 2)
                     }
                 }
@@ -254,7 +246,7 @@ struct PresetGlyph: View {
                 path.addLine(to: CGPoint(x: size.width * 0.82, y: size.height * 0.82))
                 let width = min(7, max(1.2, preset.width * 0.75))
                 if preset.colour.red > 0.9 && preset.colour.green > 0.9 && preset.colour.blue > 0.9 {
-                    context.stroke(path, with: .color(Color(white: 0.85)), style: StrokeStyle(lineWidth: width + 1, lineCap: .round))
+                    context.stroke(path, with: .color(Theme.annotationBar.lightInkHalo), style: StrokeStyle(lineWidth: width + 1, lineCap: .round))
                 }
                 context.stroke(path, with: .color(preset.colour.color.opacity(1)), style: StrokeStyle(lineWidth: width, lineCap: .round))
             }
@@ -339,7 +331,7 @@ private struct PresetEditor: View {
                                 Button { draft.stamp = stamp } label: {
                                     StampGlyph(stamp: stamp, colour: .primary)
                                         .frame(width: 40, height: 40)
-                                        .background(draft.stamp == stamp ? Color.annotationSelection : .clear, in: RoundedRectangle(cornerRadius: 8))
+                                        .background(draft.stamp == stamp ? Theme.annotationBar.selection : .clear, in: RoundedRectangle(cornerRadius: 8))
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(stamp.title)

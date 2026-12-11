@@ -32,7 +32,7 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
         for frame in geometry.frames {
             let view = UIImageView(frame: frame)
             view.contentMode = .scaleToFill
-            view.backgroundColor = .white
+            view.backgroundColor = Theme.page.paperUIColor
             host.addSubview(view)
             slots.append(view)
             let annotation = UIImageView(frame: frame)

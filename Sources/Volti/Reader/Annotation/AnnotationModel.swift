@@ -120,7 +120,7 @@ final class AnnotationModel {
             let isLive = isEditing && page == editingPage && layer.id == activeLayerID
             return content(of: layer, page: page, includingDrawing: !isLive)
         }
-        return AnnotationRenderer.image(of: contents, size: size, scale: scale, background: hidesPDF ? .white : nil)
+        return AnnotationRenderer.image(of: contents, size: size, scale: scale, background: hidesPDF ? Theme.page.paperUIColor : nil)
     }
 
     func hasAnnotations(on page: Int) -> Bool {

@@ -20,7 +20,7 @@ struct EmptyReaderView: View {
                 .accessibilityIdentifier("empty.openScores")
                 .padding(.top, 6)
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Theme.reader.text)
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
