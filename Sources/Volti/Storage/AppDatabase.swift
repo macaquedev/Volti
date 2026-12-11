@@ -36,6 +36,44 @@ enum AppDatabase {
             }
         }
 
+        migrator.registerMigration("v2-dropbox") { db in
+            try db.alter(table: "score") { t in
+                t.add(column: "dropboxAccountID", .text)
+                t.add(column: "dropboxFileID", .text)
+                t.add(column: "dropboxPath", .text)
+                t.add(column: "dropboxRev", .text)
+                t.add(column: "dropboxContentHash", .text)
+                t.add(column: "dropboxRemoteDeleted", .boolean).notNull().defaults(to: false)
+            }
+            try db.create(index: "score_dropboxOrigin", on: "score", columns: ["dropboxAccountID", "dropboxFileID"])
+            try db.create(table: "dropbox_sync_config") { t in
+                t.primaryKey("accountID", .text)
+                t.column("folderPath", .text).notNull()
+                t.column("folderDisplay", .text).notNull()
+                t.column("includeSubfolders", .boolean).notNull().defaults(to: true)
+                t.column("uploadLocalImports", .boolean).notNull().defaults(to: false)
+                t.column("cursor", .text)
+                t.column("lastSyncedAt", .datetime)
+            }
+            try db.create(table: "dropbox_remote_file") { t in
+                t.column("accountID", .text).notNull()
+                t.column("fileID", .text).notNull()
+                t.column("pathLower", .text).notNull()
+                t.column("pathDisplay", .text).notNull()
+                t.column("name", .text).notNull()
+                t.column("rev", .text).notNull()
+                t.column("size", .integer).notNull()
+                t.column("serverModified", .datetime).notNull()
+                t.column("contentHash", .text)
+                t.primaryKey(["accountID", "fileID"])
+            }
+            try db.create(table: "dropbox_dismissed") { t in
+                t.column("accountID", .text).notNull()
+                t.column("fileID", .text).notNull()
+                t.primaryKey(["accountID", "fileID"])
+            }
+        }
+
         return migrator
     }
 }

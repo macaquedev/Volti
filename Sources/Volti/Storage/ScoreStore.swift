@@ -41,7 +41,10 @@ actor ScoreStore {
                     try score.insert(db)
                 }
             }
-            for orphan in orphans { try orphan.delete(db) }
+            for orphan in orphans {
+                try DropboxDismissal.remember(orphan, in: db)
+                try orphan.delete(db)
+            }
         }
     }
 
@@ -78,7 +81,7 @@ actor ScoreStore {
         }
     }
 
-    private nonisolated func uniqueDestination(for filename: String) -> URL {
+    nonisolated func uniqueDestination(for filename: String) -> URL {
         let base = (filename as NSString).deletingPathExtension
         let ext = (filename as NSString).pathExtension
         var candidate = documentsURL.appendingPathComponent(filename)
@@ -107,7 +110,10 @@ actor ScoreStore {
 
     func delete(_ score: Score) throws {
         try? FileManager.default.removeItem(at: documentsURL.appendingPathComponent(score.filename))
-        try dbQueue.write { db in _ = try score.delete(db) }
+        try dbQueue.write { db in
+            try DropboxDismissal.remember(score, in: db)
+            _ = try score.delete(db)
+        }
     }
 
     nonisolated func fileURL(for score: Score) -> URL {

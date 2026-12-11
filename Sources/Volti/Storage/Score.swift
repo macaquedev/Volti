@@ -15,6 +15,12 @@ struct Score: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistab
     var sha256: String
     var fileSize: Int64
     var modifiedAt: Date
+    var dropboxAccountID: String? = nil
+    var dropboxFileID: String? = nil
+    var dropboxPath: String? = nil
+    var dropboxRev: String? = nil
+    var dropboxContentHash: String? = nil
+    var dropboxRemoteDeleted: Bool = false
 
     mutating func didInsert(_ inserted: InsertionSuccess) {
         id = inserted.rowID
