@@ -17,7 +17,10 @@ struct RootView: View {
             ReaderStage().modifier(DockedSidebarInset())
             ChromeLayer().chromeSurface()
             MenuOverlay()
-            if shell.showsDisplayOptions { DisplayOptionsOverlay() }
+            ZStack {
+                if shell.showsDisplayOptions { DisplayOptionsOverlay() }
+            }
+            .animation(Motion.displayOptions(opening: shell.showsDisplayOptions), value: shell.showsDisplayOptions)
         }
         .themedRoot(settings.interfaceStyle)
         .statusBarHidden(!settings.showStatusBar)
