@@ -145,7 +145,7 @@ private struct SettingsRootPage: View {
                         options: FlipScope.allCases.map { ($0, $0.title) },
                         selection: Binding(get: { flipScope }, set: { flipScope = $0; settings.flipBetweenScores = $0 != .off }))
                     SettingsPickerRow(
-                        title: "Page advance", symbol: "book",
+                        title: "Page advance", symbol: "rectangle.split.2x1",
                         options: PageAdvance.allCases.map { ($0, $0.title) }, selection: $pageAdvance)
                 }
                 SettingsGroup(header: "Appearance", tint: SettingsTint.appearance) {
