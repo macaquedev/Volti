@@ -1,0 +1,108 @@
+import CoreGraphics
+
+struct SpreadGeometry {
+    var content: CGSize
+    var frames: [CGRect]
+    var offset: CGPoint
+    var scrollsVertically: Bool
+}
+
+enum ScrollAnchor { case top, bottom }
+
+struct SpreadLayout {
+    static let standardAspect: CGFloat = 0.75
+    static let zoomedScale: CGFloat = 1.12
+
+    let container: CGSize
+    let options: ViewingOptions
+    let isHalfStep: Bool
+
+    var isLandscape: Bool { container.width > container.height }
+    var usesTwoUp: Bool { isLandscape && options.twoUp }
+    var usesHalfPage: Bool { !isLandscape && options.halfPageTurns }
+    var scrollsLandscape: Bool { isLandscape && options.landscapeScroll && !usesTwoUp }
+
+    func rules(pageCount: Int) -> PagingRules {
+        PagingRules(pageCount: pageCount, isTwoUp: usesTwoUp, isHalfPage: usesHalfPage)
+    }
+
+    func geometry(aspects: [CGFloat], anchor: ScrollAnchor = .top) -> SpreadGeometry {
+        if usesTwoUp { return twoUpGeometry(aspects) }
+        if usesHalfPage { return halfPageGeometry(aspects) }
+        return singleGeometry(aspects[0], anchor: anchor)
+    }
+
+    private func fitted(_ aspect: CGFloat, in box: CGSize) -> CGSize {
+        let width = min(box.width, box.height * aspect)
+        return CGSize(width: width, height: width / aspect)
+    }
+
+    private func pageSize(aspect: CGFloat, in box: CGSize) -> CGSize {
+        switch options.displayMode {
+        case .standard:
+            let sheet = fitted(Self.standardAspect, in: box)
+            return fitted(aspect, in: sheet)
+        case .bestFit:
+            return fitted(aspect, in: box)
+        case .zoomed:
+            let size = fitted(aspect, in: box)
+            return CGSize(width: size.width * Self.zoomedScale, height: size.height * Self.zoomedScale)
+        }
+    }
+
+    private func twoUpGeometry(_ aspects: [CGFloat]) -> SpreadGeometry {
+        let slot = CGSize(width: container.width / 2, height: container.height)
+        var frames: [CGRect] = []
+        for (index, aspect) in aspects.enumerated() {
+            let size = pageSize(aspect: aspect, in: slot)
+            let x = index == 0 ? slot.width - size.width : slot.width
+            frames.append(CGRect(x: x, y: (slot.height - size.height) / 2, width: size.width, height: size.height))
+        }
+        return centeredPair(frames)
+    }
+
+    private func halfPageGeometry(_ aspects: [CGFloat]) -> SpreadGeometry {
+        let height = container.height
+        var frames: [CGRect] = []
+        for (index, aspect) in aspects.enumerated() {
+            let width = min(container.width, height * aspect)
+            let size = CGSize(width: width, height: width / aspect)
+            frames.append(CGRect(x: (container.width - size.width) / 2, y: CGFloat(index) * height, width: size.width, height: size.height))
+        }
+        let content = CGSize(width: container.width, height: height * CGFloat(max(1, frames.count)))
+        let offset = CGPoint(x: 0, y: isHalfStep && frames.count > 1 ? height / 2 : 0)
+        return SpreadGeometry(content: content, frames: frames, offset: offset, scrollsVertically: false)
+    }
+
+    private func singleGeometry(_ aspect: CGFloat, anchor: ScrollAnchor) -> SpreadGeometry {
+        if scrollsLandscape {
+            let size = CGSize(width: container.width, height: container.width / aspect)
+            let content = CGSize(width: container.width, height: max(size.height, container.height))
+            let frame = CGRect(x: 0, y: (content.height - size.height) / 2, width: size.width, height: size.height)
+            let offset = CGPoint(x: 0, y: anchor == .bottom ? max(0, content.height - container.height) : 0)
+            return SpreadGeometry(content: content, frames: [frame], offset: offset, scrollsVertically: true)
+        }
+        return centeredSingle(pageSize(aspect: aspect, in: container))
+    }
+
+    private func centeredSingle(_ size: CGSize) -> SpreadGeometry {
+        let content = CGSize(width: max(container.width, size.width), height: max(container.height, size.height))
+        let frame = CGRect(
+            x: (content.width - size.width) / 2, y: (content.height - size.height) / 2,
+            width: size.width, height: size.height)
+        return SpreadGeometry(content: content, frames: [frame], offset: centeringOffset(content), scrollsVertically: false)
+    }
+
+    private func centeredPair(_ frames: [CGRect]) -> SpreadGeometry {
+        let union = frames.reduce(CGRect.null) { $0.union($1) }
+        let content = CGSize(width: max(container.width, union.width), height: max(container.height, union.height))
+        let delta = centeringOffset(content)
+        return SpreadGeometry(
+            content: content, frames: frames.map { $0.offsetBy(dx: delta.x, dy: delta.y) },
+            offset: delta, scrollsVertically: false)
+    }
+
+    private func centeringOffset(_ content: CGSize) -> CGPoint {
+        CGPoint(x: (content.width - container.width) / 2, y: (content.height - container.height) / 2)
+    }
+}

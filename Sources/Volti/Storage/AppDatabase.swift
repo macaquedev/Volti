@@ -74,6 +74,8 @@ enum AppDatabase {
             }
         }
 
+        CollectionsMigrations.register(in: &migrator)
+
         return migrator
     }
 }

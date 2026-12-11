@@ -1,0 +1,129 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct RootView: View {
+    @Environment(AppModel.self) private var app
+    @Environment(ShellModel.self) private var shell
+    @Environment(TabsModel.self) private var tabs
+    @Environment(ViewingSettings.self) private var settings
+    @Environment(FaceGestureEngine.self) private var faceEngine
+    @Environment(LibraryModel.self) private var library
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        @Bindable var shell = shell
+        ZStack {
+            Color.black.ignoresSafeArea()
+            ReaderStage()
+            ChromeLayer()
+            if shell.showsDisplayOptions { DisplayOptionsOverlay() }
+        }
+        .tint(.openScoreAccent)
+        .preferredColorScheme(preferredScheme)
+        .statusBarHidden(!settings.showStatusBar)
+        .persistentSystemOverlays(.hidden)
+        .task { await app.observeLibrary() }
+        .task { await app.rescan() }
+        .onChange(of: library.hasLoaded) { app.restoreLastScoreIfNeeded() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Task { await app.rescan() }
+                app.dropbox.appDidBecomeActive()
+            } else {
+                app.dropbox.appDidResignActive()
+            }
+            refreshReaderState()
+        }
+        .onChange(of: tabs.activeID) { refreshReaderState() }
+        .onChange(of: settings.keepAwake) { refreshReaderState() }
+        .onChange(of: shell.menu) { _, menu in if menu == nil { tabs.active?.reclaimKeyboardFocus() } }
+        .onAppear(perform: refreshReaderState)
+        .onOpenURL { url in Task { await app.open(externalURL: url) } }
+        .fileImporter(isPresented: $shell.showingImporter, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in
+            guard case .success(let urls) = result else { return }
+            Task { await app.importFiles(urls) }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            let names = app.store.copyIntoDocuments(urls)
+            Task { await app.importCopiedFiles(named: names) }
+            return !names.isEmpty
+        }
+        .sheet(item: $shell.sheet, onDismiss: { tabs.active?.reclaimKeyboardFocus() }) { sheet in
+            ShellSheetContent(sheet: sheet)
+        }
+        .alert("Error", isPresented: Binding(get: { app.errorMessage != nil }, set: { if !$0 { app.errorMessage = nil } })) {
+            Button("OK") { app.errorMessage = nil }
+        } message: {
+            Text(app.errorMessage ?? "")
+        }
+    }
+
+    private var preferredScheme: ColorScheme? {
+        switch settings.interfaceStyle {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    private func refreshReaderState() {
+        let isReading = tabs.active != nil && scenePhase == .active
+        faceEngine.setReaderVisible(isReading)
+        UIApplication.shared.isIdleTimerDisabled = isReading && settings.keepAwake
+    }
+}
+
+private struct ShellSheetContent: View {
+    let sheet: ShellSheet
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        switch sheet {
+        case .faceSettings:
+            NavigationStack { FaceGestureSettingsView() }
+        case .properties(let score):
+            PropertiesSheet(score: score)
+        case .placeholder(let name):
+            NavigationStack {
+                FeaturePlaceholderView(title: name, symbol: "hammer", message: "\(name) is not available yet.")
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            }
+        }
+    }
+}
+
+private struct ReaderStage: View {
+    @Environment(TabsModel.self) private var tabs
+    @Environment(ViewingSettings.self) private var settings
+
+    var body: some View {
+        if let model = tabs.active {
+            ReaderContent(model: model, options: settings.options, dimsPages: settings.pageDimming)
+                .id(model.id)
+                .ignoresSafeArea()
+        } else {
+            EmptyReaderView()
+        }
+    }
+}
+
+private struct ReaderContent: View {
+    let model: ReaderModel
+    let options: ViewingOptions
+    let dimsPages: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        Group {
+            if let renderer = model.renderer {
+                ReaderRepresentable(model: model, renderer: renderer, options: options)
+                    .brightness(dimsPages && colorScheme == .dark ? -0.12 : 0)
+            } else if model.isLoading {
+                ProgressView().tint(.white)
+            } else {
+                ContentUnavailableView("Cannot open this PDF", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(.white)
+            }
+        }
+    }
+}

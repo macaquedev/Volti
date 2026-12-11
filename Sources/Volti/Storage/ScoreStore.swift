@@ -1,6 +1,6 @@
 import Foundation
 import GRDB
-import PDFKit
+@preconcurrency import PDFKit
 
 actor ScoreStore {
     nonisolated let dbQueue: DatabaseQueue
@@ -13,38 +13,78 @@ actor ScoreStore {
 
     // MARK: Scanning
 
-    func rescan() throws {
+    private var activeRescan: Task<Void, Error>?
+
+    func rescan() async throws {
+        if let activeRescan { return try await activeRescan.value }
+        let task = Task { try await performRescan() }
+        activeRescan = task
+        defer { activeRescan = nil }
+        try await task.value
+    }
+
+    private func performRescan() async throws {
         let onDisk = try pdfFilesOnDisk()
-        let known = try dbQueue.read { try Score.fetchAll($0) }
+        let known = try await dbQueue.read { try Score.fetchAll($0) }
         let knownByName = Dictionary(known.map { ($0.filename, $0) }, uniquingKeysWith: { first, _ in first })
+        let diskNames = Set(onDisk.map(\.name))
+        var orphans = known.filter { !diskNames.contains($0.filename) }
 
         let changed = onDisk.filter { file in
             guard let existing = knownByName[file.name] else { return true }
             return existing.fileSize != file.size || abs(existing.modifiedAt.timeIntervalSince(file.modified)) > 0.01
         }
-        let scanned = changed.compactMap { try? ScannedFile(file: $0) }
-        let diskNames = Set(onDisk.map(\.name))
 
-        try dbQueue.write { db in
-            var orphans = known.filter { !diskNames.contains($0.filename) }
-            for scan in scanned {
-                if var existing = knownByName[scan.file.name] {
-                    existing.apply(scan)
-                    try existing.update(db)
-                } else if let index = orphans.firstIndex(where: { $0.sha256 == scan.sha256 }) {
-                    var renamed = orphans.remove(at: index)
-                    renamed.filename = scan.file.name
-                    renamed.apply(scan)
-                    try renamed.update(db)
-                } else {
-                    var score = Score(scan)
-                    try score.insert(db)
+        for batch in changed.chunked(into: Self.scanBatchSize) {
+            let scanned = await Self.scan(batch)
+            let current = orphans
+            orphans = try await dbQueue.write { db in
+                var remaining = current
+                for scan in scanned {
+                    if var existing = knownByName[scan.file.name] {
+                        existing.apply(scan)
+                        try existing.update(db)
+                    } else if let index = remaining.firstIndex(where: { $0.sha256 == scan.sha256 }) {
+                        var renamed = remaining.remove(at: index)
+                        renamed.filename = scan.file.name
+                        renamed.apply(scan)
+                        try renamed.update(db)
+                    } else {
+                        var score = Score(scan)
+                        try score.insert(db)
+                    }
+                }
+                return remaining
+            }
+        }
+        let stale = orphans
+        if !stale.isEmpty {
+            try await dbQueue.write { db in
+                for orphan in stale {
+                    try DropboxDismissal.remember(orphan, in: db)
+                    try orphan.delete(db)
                 }
             }
-            for orphan in orphans {
-                try DropboxDismissal.remember(orphan, in: db)
-                try orphan.delete(db)
+        }
+    }
+
+    private static let scanBatchSize = 12
+    private static let scanConcurrency = 4
+
+    private static func scan(_ files: [DiskFile]) async -> [ScannedFile] {
+        await withTaskGroup(of: ScannedFile?.self) { group in
+            var iterator = files.makeIterator()
+            var results: [ScannedFile] = []
+            func addNext() {
+                guard let file = iterator.next() else { return }
+                group.addTask { try? ScannedFile(file: file) }
             }
+            for _ in 0..<scanConcurrency { addNext() }
+            while let scanned = await group.next() {
+                if let scanned { results.append(scanned) }
+                addNext()
+            }
+            return results
         }
     }
 
@@ -69,14 +109,14 @@ actor ScoreStore {
         }
     }
 
-    func importFiles(_ urls: [URL]) throws -> [Score] {
+    func importFiles(_ urls: [URL]) async throws -> [Score] {
         let names = copyIntoDocuments(urls)
-        return try registerImported(filenames: names)
+        return try await registerImported(filenames: names)
     }
 
-    func registerImported(filenames: [String]) throws -> [Score] {
-        try rescan()
-        return try dbQueue.read { db in
+    func registerImported(filenames: [String]) async throws -> [Score] {
+        try await rescan()
+        return try await dbQueue.read { db in
             try Score.filter(filenames.contains(Column("filename"))).fetchAll(db)
         }
     }
@@ -133,6 +173,12 @@ actor ScoreStore {
                   let modified = values.contentModificationDate else { return nil }
             return DiskFile(url: url, size: Int64(size), modified: modified)
         }
+    }
+}
+
+private extension Array {
+    func chunked(into size: Int) -> [[Element]] {
+        stride(from: 0, to: count, by: size).map { Array(self[$0..<Swift.min($0 + size, count)]) }
     }
 }
 

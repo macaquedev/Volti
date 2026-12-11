@@ -1,0 +1,80 @@
+import Foundation
+import Observation
+
+@MainActor
+@Observable
+final class ViewingSettings {
+    private let defaults = UserDefaults.standard
+
+    var displayMode: DisplayMode { didSet { save(displayMode.rawValue, "displayMode") } }
+    var landscapeScroll: Bool { didSet { save(landscapeScroll, "landscapeScroll") } }
+    var twoUp: Bool { didSet { save(twoUp, "twoUp") } }
+    var halfPageTurns: Bool { didSet { save(halfPageTurns, "halfPageTurns") } }
+    var sepia: Bool { didSet { save(sepia, "sepia") } }
+    var performanceMode: Bool { didSet { save(performanceMode, "performanceMode") } }
+    var pageTransition: PageTransition { didSet { save(pageTransition.rawValue, "pageTransition") } }
+    var flipBetweenScores: Bool { didSet { save(flipBetweenScores, "flipBetweenScores") } }
+    var upNext: Bool { didSet { save(upNext, "upNext") } }
+    var keepAwake: Bool { didSet { save(keepAwake, "keepAwake") } }
+    var showStatusBar: Bool { didSet { save(showStatusBar, "showStatusBar") } }
+    var keepSeekBarVisible: Bool { didSet { save(keepSeekBarVisible, "keepSeekBarVisible") } }
+    var showIndexStrip: Bool { didSet { save(showIndexStrip, "showIndexStrip") } }
+    var showSectionHeaders: Bool { didSet { save(showSectionHeaders, "showSectionHeaders") } }
+    var interfaceStyle: InterfaceStyle { didSet { save(interfaceStyle.rawValue, "interfaceStyle") } }
+    var pageDimming: Bool { didSet { save(pageDimming, "pageDimming") } }
+    var showRecentItems: Int { didSet { save(showRecentItems, "showRecentItems") } }
+
+    init() {
+        let defaults = UserDefaults.standard
+        func flag(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
+        displayMode = defaults.string(forKey: "displayMode").flatMap(DisplayMode.init) ?? .standard
+        landscapeScroll = flag("landscapeScroll", true)
+        twoUp = flag("twoUp", false)
+        halfPageTurns = flag("halfPageTurns", false)
+        sepia = flag("sepia", false)
+        performanceMode = flag("performanceMode", false)
+        pageTransition = defaults.string(forKey: "pageTransition").flatMap(PageTransition.init) ?? .slide
+        flipBetweenScores = flag("flipBetweenScores", true)
+        upNext = flag("upNext", true)
+        keepAwake = flag("keepAwake", true)
+        showStatusBar = flag("showStatusBar", false)
+        keepSeekBarVisible = flag("keepSeekBarVisible", false)
+        showIndexStrip = flag("showIndexStrip", true)
+        showSectionHeaders = flag("showSectionHeaders", true)
+        interfaceStyle = defaults.string(forKey: "interfaceStyle").flatMap(InterfaceStyle.init) ?? .system
+        pageDimming = flag("pageDimming", true)
+        showRecentItems = defaults.object(forKey: "showRecentItems") as? Int ?? 5
+    }
+
+    var options: ViewingOptions {
+        ViewingOptions(
+            displayMode: displayMode, landscapeScroll: landscapeScroll, twoUp: twoUp,
+            halfPageTurns: halfPageTurns, sepia: sepia, pageTransition: pageTransition,
+            flipBetweenScores: flipBetweenScores)
+    }
+
+    func resetToDefaults() {
+        let domain = Bundle.main.bundleIdentifier ?? ""
+        defaults.removePersistentDomain(forName: domain)
+        let fresh = ViewingSettings()
+        displayMode = fresh.displayMode
+        landscapeScroll = fresh.landscapeScroll
+        twoUp = fresh.twoUp
+        halfPageTurns = fresh.halfPageTurns
+        sepia = fresh.sepia
+        performanceMode = fresh.performanceMode
+        pageTransition = fresh.pageTransition
+        flipBetweenScores = fresh.flipBetweenScores
+        upNext = fresh.upNext
+        keepAwake = fresh.keepAwake
+        showStatusBar = fresh.showStatusBar
+        keepSeekBarVisible = fresh.keepSeekBarVisible
+        showIndexStrip = fresh.showIndexStrip
+        showSectionHeaders = fresh.showSectionHeaders
+        interfaceStyle = fresh.interfaceStyle
+        pageDimming = fresh.pageDimming
+        showRecentItems = fresh.showRecentItems
+    }
+
+    private func save(_ value: Any, _ key: String) { defaults.set(value, forKey: key) }
+}

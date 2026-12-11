@@ -1,3 +1,4 @@
+import GRDB
 import Foundation
 import Observation
 
@@ -6,28 +7,52 @@ import Observation
 final class AppModel {
     let store: ScoreStore
     let dropbox: DropboxService
+    let collections: CollectionsStore
+    let library = LibraryModel()
+    let settings = ViewingSettings()
+    let shell = ShellModel()
+    let tabs: TabsModel
     let faceEngine = FaceGestureEngine()
-    var scoreToOpen: Score?
     var errorMessage: String?
+
+    @ObservationIgnored private var didRestoreLastScore = false
 
     init() {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let queue: DatabaseQueue
         do {
-            store = ScoreStore(dbQueue: try AppDatabase.makeShared(), documentsURL: documents)
-            dropbox = DropboxService(store: store)
+            queue = try AppDatabase.makeShared()
         } catch {
             fatalError("Cannot open database: \(error)")
         }
+        store = ScoreStore(dbQueue: queue, documentsURL: documents)
+        dropbox = DropboxService(store: store)
+        collections = CollectionsStore(dbQueue: queue)
+        tabs = TabsModel(store: store, shell: shell)
+        faceEngine.onTurn = { [weak tabs] direction in tabs?.active?.turn(direction) }
+    }
+
+    func observeLibrary() async {
+        await library.observe(store.dbQueue)
     }
 
     func rescan() async {
         do { try await store.rescan() } catch { errorMessage = error.localizedDescription }
     }
 
+    func restoreLastScoreIfNeeded() {
+        guard !didRestoreLastScore, library.hasLoaded else { return }
+        didRestoreLastScore = true
+        guard tabs.isEmpty,
+              let last = library.scores.filter({ $0.lastOpenedAt != nil }).max(by: { ($0.lastOpenedAt ?? .distantPast) < ($1.lastOpenedAt ?? .distantPast) })
+        else { return }
+        open(last, queue: library.scoresByTitle)
+    }
+
     func open(externalURL url: URL) async {
         guard url.isFileURL else { return }
         let imported = await importFiles([url])
-        if let first = imported.first { open(first) }
+        if let first = imported.first { open(first, queue: library.scoresByTitle) }
     }
 
     @discardableResult
@@ -46,11 +71,12 @@ final class AppModel {
     }
 
     func delete(_ score: Score) async {
+        tabs.forget(scoreID: score.id)
         do { try await store.delete(score) } catch { errorMessage = error.localizedDescription }
     }
 
-    func open(_ score: Score) {
-        scoreToOpen = score
-        Task { try? await store.markOpened(score) }
+    func open(_ score: Score, queue: [Score]? = nil, inNewTab: Bool = false) {
+        tabs.open(score, queue: queue ?? library.scoresByTitle, inNewTab: inNewTab)
+        shell.dismissMenu()
     }
 }

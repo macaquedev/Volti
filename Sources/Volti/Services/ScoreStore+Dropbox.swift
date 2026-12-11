@@ -42,7 +42,7 @@ extension ScoreStore {
 
     // MARK: Installing downloads
 
-    func installDownload(from temporary: URL, remote: DropboxEntry, accountID: String, policy: ConflictPolicy) throws -> Score? {
+    func installDownload(from temporary: URL, remote: DropboxEntry, accountID: String, policy: ConflictPolicy) async throws -> Score? {
         let target: String
         if let linked = try score(accountID: accountID, fileID: remote.id) {
             target = linked.filename
@@ -64,12 +64,12 @@ extension ScoreStore {
         } else {
             try FileManager.default.moveItem(at: temporary, to: destination)
         }
-        try rescan()
-        try dbQueue.write { db in
+        try await rescan()
+        try await dbQueue.write { db in
             try DropboxDismissal(accountID: accountID, fileID: remote.id).delete(db)
             try Self.linkOrigin(filename: target, accountID: accountID, remote: remote, in: db)
         }
-        return try dbQueue.read { db in try Score.filter(Column("filename") == target).fetchOne(db) }
+        return try await dbQueue.read { db in try Score.filter(Column("filename") == target).fetchOne(db) }
     }
 
     func linkOrigin(scoreID: Int64, accountID: String, remote: DropboxEntry) throws {
