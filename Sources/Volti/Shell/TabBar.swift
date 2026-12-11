@@ -1,0 +1,40 @@
+import SwiftUI
+
+struct TabBar: View {
+    @Environment(TabsModel.self) private var tabs
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(tabs.tabs) { tab in
+                    TabChip(model: tab, isActive: tab.id == tabs.activeID)
+                }
+            }
+            .padding(.horizontal, 12)
+        }
+        .scrollClipDisabled()
+    }
+}
+
+private struct TabChip: View {
+    let model: ReaderModel
+    let isActive: Bool
+    @Environment(TabsModel.self) private var tabs
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(model.title).lineLimit(1).font(.subheadline.weight(isActive ? .semibold : .regular))
+            Button("Close tab", systemImage: "xmark") { tabs.close(model.id) }
+                .labelStyle(.iconOnly)
+                .font(.caption.weight(.bold))
+                .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(maxWidth: 240)
+        .foregroundStyle(isActive ? Color.white : Color.primary)
+        .background(isActive ? AnyShapeStyle(Color.openScoreAccent) : AnyShapeStyle(.regularMaterial), in: Capsule())
+        .contentShape(Capsule())
+        .onTapGesture { tabs.activate(model.id) }
+    }
+}
