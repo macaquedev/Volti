@@ -1,95 +1,239 @@
 import SwiftUI
 
+private enum OverlayMetrics {
+    static let blockWidth: CGFloat = 320
+    static let spacing: CGFloat = 12
+    static let pillHeight: CGFloat = 78
+    static let circleDiameter: CGFloat = 71
+    static let unselectedFill = Color(white: 0.29)
+    static let selectedFill = Color(white: 0.94)
+    static let headerColour = Color(white: 0.2)
+}
+
 struct DisplayOptionsOverlay: View {
     @Environment(ShellModel.self) private var shell
     @Environment(ViewingSettings.self) private var settings
     @Environment(FaceGestureEngine.self) private var faceEngine
 
     var body: some View {
-        @Bindable var settings = settings
-        ZStack(alignment: .topLeading) {
-            Color.black.opacity(0.001)
-                .ignoresSafeArea()
-                .onTapGesture { shell.showsDisplayOptions = false }
-            VStack(alignment: .leading, spacing: 14) {
-                modePicker($settings.displayMode)
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(64), spacing: 10), count: 5), spacing: 12) {
-                    OptionTile(symbol: "arrow.up.and.down.text.horizontal", title: "Scroll", isOn: settings.landscapeScroll) {
-                        settings.landscapeScroll.toggle()
-                    }
-                    OptionTile(symbol: "square.split.2x1", title: "Two-Up", isOn: settings.twoUp) { settings.twoUp.toggle() }
-                    OptionTile(symbol: "rectangle.split.1x2", title: "Half Page", isOn: settings.halfPageTurns) {
-                        settings.halfPageTurns.toggle()
-                    }
-                    OptionTile(symbol: "arrow.turn.down.right", title: "Reflow", isOn: false) { shell.sheet = .placeholder("Reflow") }
-                    OptionTile(symbol: "sun.haze", title: "Sepia", isOn: settings.sepia) { settings.sepia.toggle() }
-                    OptionTile(symbol: "speedometer", title: "Performance", isOn: settings.performanceMode) {
-                        settings.performanceMode.toggle()
-                    }
-                    if FaceGestureEngine.isSupported {
-                        OptionTile(symbol: "face.smiling", title: "Face", isOn: faceEngine.settings.isEnabled) {
-                            faceEngine.update { $0.isEnabled.toggle() }
-                        } onLongPress: { shell.sheet = .faceSettings }
-                    }
-                    OptionTile(symbol: "dot.radiowaves.left.and.right", title: "Cue", isOn: false) { shell.sheet = .placeholder("Cue") }
-                    OptionTile(symbol: "sidebar.left", title: "Sidebar", isOn: false) { shell.sheet = .placeholder("Sidebar") }
-                    OptionTile(symbol: "tv", title: "External", isOn: false) { shell.sheet = .placeholder("External Display") }
+        GeometryReader { proxy in
+            let isLandscape = proxy.size.width > proxy.size.height
+            ZStack {
+                Rectangle()
+                    .fill(.thinMaterial)
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { shell.showsDisplayOptions = false }
+                    .accessibilityIdentifier("displayOptions.dismiss")
+                VStack(alignment: .leading, spacing: 0) {
+                    header("Display Mode")
+                    displayModeRow
+                    header("Options").padding(.top, 14)
+                    optionsRow(isLandscape: isLandscape)
+                    header("Navigation").padding(.top, 14)
+                    navigationRow
+                }
+                .frame(width: OverlayMetrics.blockWidth)
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height)
+        }
+        .environment(\.colorScheme, .light)
+        .transition(.opacity)
+    }
+
+    private func header(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 17, weight: .semibold))
+            .foregroundStyle(OverlayMetrics.headerColour)
+            .padding(.bottom, 10)
+    }
+
+    private var displayModeRow: some View {
+        HStack(spacing: OverlayMetrics.spacing) {
+            ForEach(DisplayMode.allCases) { mode in
+                OptionPill(
+                    label: mode.title, identifier: "displayOptions.mode.\(mode.rawValue)",
+                    isSelected: settings.displayMode == mode, width: 98
+                ) { selected in
+                    DisplayModeGlyph(mode: mode, ink: selected ? .black : .white)
+                } action: {
+                    settings.displayMode = mode
                 }
             }
-            .padding(16)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
-            .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(.white.opacity(0.12)))
-            .shadow(color: .black.opacity(0.3), radius: 14, y: 4)
-            .padding(.leading, 16)
-            .padding(.top, 64)
-            .transition(.scale(scale: 0.96, anchor: .topLeading).combined(with: .opacity))
         }
     }
 
-    private func modePicker(_ mode: Binding<DisplayMode>) -> some View {
-        HStack(spacing: 6) {
-            ForEach(DisplayMode.allCases) { item in
-                let isSelected = mode.wrappedValue == item
-                Button { mode.wrappedValue = item } label: {
-                    Label(item.title, systemImage: item.symbol)
-                        .font(.footnote.weight(.medium))
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        .foregroundStyle(isSelected ? Color.white : Color.primary)
-                        .background(isSelected ? Color.openScoreAccent : Color.clear, in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("displayOptions.mode.\(item.rawValue)")
+    @ViewBuilder
+    private func optionsRow(isLandscape: Bool) -> some View {
+        HStack(spacing: OverlayMetrics.spacing) {
+            if isLandscape {
+                OptionPill(label: "Two-Up", identifier: "displayOptions.tile.two-up", isSelected: settings.twoUp, width: 98) { selected in
+                    TwoUpGlyph(ink: selected ? .black : .white)
+                } action: { settings.twoUp.toggle() }
+                OptionPill(label: "Scroll", identifier: "displayOptions.tile.scroll", isSelected: settings.landscapeScroll, width: 98) { _ in
+                    Image(systemName: "arrow.up.and.down.text.horizontal").font(.system(size: 26, weight: .light))
+                } action: { settings.landscapeScroll.toggle() }
+                sepiaPill(width: 98)
+            } else {
+                OptionPill(label: "Half Page", identifier: "displayOptions.tile.half page", isSelected: settings.halfPageTurns, width: 154) { selected in
+                    HalfPageGlyph(ink: selected ? .black : .white)
+                } action: { settings.halfPageTurns.toggle() }
+                sepiaPill(width: 154)
             }
         }
-        .padding(3)
-        .background(.quaternary.opacity(0.6), in: Capsule())
+    }
+
+    private func sepiaPill(width: CGFloat) -> some View {
+        OptionPill(label: "Sepia", identifier: "displayOptions.tile.sepia", isSelected: settings.sepia, width: width) { _ in
+            Image(systemName: "sunrise").font(.system(size: 30, weight: .light))
+        } action: { settings.sepia.toggle() }
+    }
+
+    private var navigationRow: some View {
+        HStack(spacing: OverlayMetrics.spacing) {
+            OptionCircle(label: "Performance", symbol: "arrow.up.left.and.arrow.down.right", isSelected: settings.performanceMode) {
+                settings.performanceMode.toggle()
+                if settings.performanceMode {
+                    shell.showsDisplayOptions = false
+                    shell.controlsVisible = false
+                }
+            }
+            OptionCircle(label: "Cue", symbol: "circle.dashed", isSelected: false) {
+                shell.showsDisplayOptions = false
+                shell.sheet = .placeholder("Cue")
+            }
+            OptionCircle(label: "Devices", symbol: "dot.radiowaves.right", isSelected: false) {
+                shell.showsDisplayOptions = false
+                shell.sheet = .placeholder("Devices")
+            }
+            OptionCircle(label: "Face", symbol: "face.smiling", isSelected: faceEngine.settings.isEnabled) {
+                if FaceGestureEngine.isSupported {
+                    faceEngine.update { $0.isEnabled.toggle() }
+                } else {
+                    shell.showsDisplayOptions = false
+                    shell.sheet = .faceSettings
+                }
+            } onLongPress: {
+                shell.showsDisplayOptions = false
+                shell.sheet = .faceSettings
+            }
+        }
     }
 }
 
-private struct OptionTile: View {
+private struct OptionPill<Glyph: View>: View {
+    let label: String
+    let identifier: String
+    let isSelected: Bool
+    let width: CGFloat
+    @ViewBuilder let glyph: (Bool) -> Glyph
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            glyph(isSelected)
+                .foregroundStyle(isSelected ? Color.black : Color.white)
+                .frame(width: width, height: OverlayMetrics.pillHeight)
+                .background(isSelected ? OverlayMetrics.selectedFill : OverlayMetrics.unselectedFill, in: Capsule())
+                .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+private struct OptionCircle: View {
+    let label: String
     let symbol: String
-    let title: String
-    let isOn: Bool
+    let isSelected: Bool
     let action: () -> Void
     var onLongPress: (() -> Void)?
 
     var body: some View {
-        VStack(spacing: 4) {
-            Image(systemName: symbol)
-                .font(.system(size: 20))
-                .frame(width: 56, height: 46)
-                .foregroundStyle(isOn ? Color.white : Color.primary)
-                .background(isOn ? Color.openScoreAccent : Color.secondary.opacity(0.16), in: RoundedRectangle(cornerRadius: 12))
-            Text(title).font(.caption2).lineLimit(1)
+        Image(systemName: symbol)
+            .font(.system(size: 26, weight: .light))
+            .foregroundStyle(isSelected ? Color.black : Color.white)
+            .frame(width: OverlayMetrics.circleDiameter, height: OverlayMetrics.circleDiameter)
+            .background(isSelected ? OverlayMetrics.selectedFill : OverlayMetrics.unselectedFill, in: Circle())
+            .shadow(color: .black.opacity(0.12), radius: 4, y: 2)
+            .contentShape(Circle())
+            .onTapGesture(perform: action)
+            .onLongPressGesture { onLongPress?() }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAction { action() }
+            .accessibilityIdentifier("displayOptions.tile.\(label.lowercased())")
+    }
+}
+
+private struct PageOutline: View {
+    let ink: Color
+    var fill: Color = .gray.opacity(0.55)
+    var width: CGFloat = 34
+    var height: CGFloat = 46
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 4)
+            .fill(fill)
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(ink, lineWidth: 1.8))
+            .frame(width: width, height: height)
+    }
+}
+
+private struct DisplayModeGlyph: View {
+    let mode: DisplayMode
+    let ink: Color
+
+    var body: some View {
+        ZStack {
+            if mode != .standard {
+                HStack(spacing: 36) {
+                    Rectangle().fill(.gray.opacity(0.6)).frame(width: 5, height: 44)
+                    Rectangle().fill(.gray.opacity(0.6)).frame(width: 5, height: 44)
+                }
+            }
+            PageOutline(ink: ink)
+            Image(systemName: arrow)
+                .font(.system(size: 20, weight: .regular))
+                .foregroundStyle(ink)
         }
-        .frame(width: 64)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: action)
-        .onLongPressGesture { onLongPress?() }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(title)
-        .accessibilityIdentifier("displayOptions.tile.\(title.lowercased())")
-        .accessibilityAddTraits(isOn ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private var arrow: String {
+        switch mode {
+        case .standard: "arrow.up"
+        case .bestFit: "arrow.left.and.right"
+        case .zoomed: "arrow.down"
+        }
+    }
+}
+
+private struct HalfPageGlyph: View {
+    let ink: Color
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            PageOutline(ink: ink, fill: .clear)
+            UnevenRoundedRectangle(topLeadingRadius: 4, topTrailingRadius: 4)
+                .fill(.gray.opacity(0.75))
+                .frame(width: 34, height: 23)
+                .overlay(alignment: .bottom) { Rectangle().fill(ink).frame(height: 1.8) }
+            PageOutline(ink: ink, fill: .clear)
+        }
+    }
+}
+
+private struct TwoUpGlyph: View {
+    let ink: Color
+
+    var body: some View {
+        HStack(spacing: 3) {
+            PageOutline(ink: ink, width: 26, height: 36)
+            PageOutline(ink: ink, width: 26, height: 36)
+        }
     }
 }
