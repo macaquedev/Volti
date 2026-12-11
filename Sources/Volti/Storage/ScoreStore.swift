@@ -25,7 +25,7 @@ actor ScoreStore {
 
     private func performRescan() async throws {
         let onDisk = try pdfFilesOnDisk()
-        let known = try await dbQueue.read { try Score.fetchAll($0) }
+        let known = try await dbQueue.read { try Score.filter(Column("deletedAt") == nil).fetchAll($0) }
         let knownByName = Dictionary(known.map { ($0.filename, $0) }, uniquingKeysWith: { first, _ in first })
         let diskNames = Set(onDisk.map(\.name))
         var orphans = known.filter { !diskNames.contains($0.filename) }

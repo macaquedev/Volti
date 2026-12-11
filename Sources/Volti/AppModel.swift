@@ -77,7 +77,7 @@ final class AppModel {
 
     func delete(_ score: Score) async {
         tabs.forget(scoreID: score.id)
-        do { try await store.delete(score) } catch { report(error) }
+        do { try await store.moveToTrash(score) } catch { report(error) }
     }
 
     func open(_ score: Score, queue: [Score]? = nil, inNewTab: Bool = false) {
