@@ -9,10 +9,8 @@ struct TitleMenu: View {
     @State private var choosingSetlist = false
     @State private var confirmingDelete = false
 
-    @State private var isOpen = false
-
     var body: some View {
-        Button { isOpen = true } label: {
+        Button { shell.showsScoreOptions = true } label: {
             Image(systemName: "chevron.down.circle")
                 .font(.system(size: 22, weight: .light))
                 .foregroundStyle(.primary)
@@ -22,7 +20,7 @@ struct TitleMenu: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Score options")
         .accessibilityIdentifier("toolbar.scoreOptions")
-        .popover(isPresented: $isOpen, arrowEdge: .top) {
+        .popover(isPresented: Bindable(shell).showsScoreOptions, arrowEdge: .top) {
             panel
                 .presentationCompactAdaptation(.popover)
         }
@@ -105,12 +103,12 @@ struct TitleMenu: View {
     }
 
     private func run(_ action: @escaping () -> Void) {
-        isOpen = false
+        shell.showsScoreOptions = false
         action()
     }
 
     private func presentAfterDismiss(_ action: @escaping () -> Void) {
-        isOpen = false
+        shell.showsScoreOptions = false
         Task {
             try? await Task.sleep(for: .milliseconds(350))
             action()

@@ -32,6 +32,7 @@ final class ShellModel {
     }
     var sheet: ShellSheet? { didSet { routeLegacySheet() } }
     var readerRequest: ReaderRequest?
+    var showsScoreOptions = false
     var showingImporter = false
 
     @ObservationIgnored let scoresMenu = ScoresMenuState()
@@ -54,5 +55,8 @@ final class ShellModel {
 
     func present(_ target: ToolbarMenu) { menu = target }
 
-    func dismissMenu() { menu = nil }
+    func dismissMenu() {
+        menu = nil
+        showsScoreOptions = false
+    }
 }
