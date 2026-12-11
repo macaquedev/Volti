@@ -13,6 +13,7 @@ final class FaceGestureEngine {
     private(set) var level = 0.0
     private(set) var calibrationProgress: Double?
     private(set) var lastError: String?
+    private(set) var lastTrigger: FaceSide?
 
     @ObservationIgnored var onTurn: (TurnDirection) -> Void = { _ in }
     @ObservationIgnored private var detector = GestureDetector()
@@ -118,8 +119,19 @@ final class FaceGestureEngine {
         }
         let direction = detector.process(sample, at: time)
         level = detector.level
-        if let direction, isReaderVisible, settings.isEnabled, !isPreviewing {
+        guard let direction else { return }
+        flashTrigger(level >= 0 ? .right : .left)
+        guard direction == .next || settings.backwardNavigation else { return }
+        if isReaderVisible, settings.isEnabled, !isPreviewing {
             onTurn(direction)
+        }
+    }
+
+    private func flashTrigger(_ side: FaceSide) {
+        lastTrigger = side
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(450))
+            if self?.lastTrigger == side { self?.lastTrigger = nil }
         }
     }
 }

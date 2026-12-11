@@ -1,85 +1,116 @@
 import SwiftUI
 
+/// Settings ▸ Face Gestures page; keeps the camera running while visible so the indicator is live.
 struct FaceGestureSettingsView: View {
     @Environment(FaceGestureEngine.self) private var engine
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        Form {
+        SettingsScroll {
             if !FaceGestureEngine.isSupported {
-                Section { Text("This device has no TrueDepth camera.").foregroundStyle(.secondary) }
+                SettingsGroup { SettingsTextRow(text: "This iPad has no TrueDepth camera.") }
             }
-            Section {
-                Toggle("Turn pages with face gestures", isOn: binding(\.isEnabled))
-                Picker("Gesture", selection: Binding(get: { engine.settings.mode }, set: engine.selectMode)) {
-                    ForEach(FaceGestureMode.allCases) { Text($0.title).tag($0) }
+            SettingsGroup {
+                SettingsPickerRow(
+                    title: "Mode",
+                    options: [FaceGestureMode.mouth, .headTurn, .wink].map { ($0, $0.title) },
+                    selection: Binding(get: { engine.settings.mode }, set: engine.selectMode))
+            }
+            VStack(spacing: 14) {
+                SettingsGroup(header: "Calibration") {
+                    SettingsButtonRow(title: calibrationTitle) { engine.startCalibration() }
+                        .disabled(engine.calibrationProgress != nil)
+                    SettingsSliderRow(title: "Sensitivity (left)", value: sensitivity(.left))
+                    SettingsSliderRow(title: "Sensitivity (right)", value: sensitivity(.right))
+                    SettingsToggleRow(title: "Backward navigation", isOn: binding(\.backwardNavigation))
+                    SettingsToggleRow(title: "Invert", isOn: binding(\.swapDirections))
                 }
-                Toggle("Swap left and right", isOn: binding(\.swapDirections))
-            }
-            Section("Sensitivity") {
-                Slider(value: sensitivityBinding, in: 0...1)
-            }
-            Section("Live level") {
-                LevelMeter(level: engine.level)
-                    .frame(height: 24)
-                    .padding(.vertical, 4)
-            }
-            Section {
-                Button(engine.calibrationProgress == nil ? "Calibrate neutral face" : "Hold still") {
-                    engine.startCalibration()
-                }
-                .disabled(engine.calibrationProgress != nil)
-                if let progress = engine.calibrationProgress {
-                    ProgressView(value: progress)
-                }
-            } footer: {
-                Text("Look at the screen with a relaxed face for two seconds. Gestures trigger when the bar passes the marks, then must return to centre before the next turn.")
+                DetectionIndicator(level: engine.level, trigger: engine.lastTrigger, progress: engine.calibrationProgress)
+                    .padding(.horizontal, 2)
             }
             if let error = engine.lastError {
-                Section { Text(error).foregroundStyle(.red) }
+                SettingsGroup { SettingsTextRow(text: error) }
+            }
+            SettingsGroup(header: "About") {
+                HStack(spacing: 10) {
+                    Text("Tap these icons in the main view to toggle face gestures:")
+                        .font(.system(size: 17))
+                        .foregroundStyle(.white)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Image(systemName: "circle.grid.3x3.circle").font(.system(size: 22))
+                    Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
+                    Image(systemName: "face.smiling").font(.system(size: 22))
+                }
+                .foregroundStyle(Color(white: 0.75))
+                .padding(.horizontal, 20)
+                .padding(.vertical, 14)
             }
         }
-        .navigationTitle("Face gestures")
-        .navigationBarTitleDisplayMode(.inline)
         .onAppear { engine.setPreviewing(true) }
         .onDisappear { engine.setPreviewing(false) }
-        .toolbar {
-            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
-        }
+    }
+
+    private var calibrationTitle: String {
+        guard let progress = engine.calibrationProgress else { return "Calibrate\u{2026}" }
+        return "Hold still\u{2026} \(Int(progress * 100))%"
     }
 
     private func binding(_ keyPath: WritableKeyPath<FaceGestureSettings, Bool>) -> Binding<Bool> {
         Binding(get: { engine.settings[keyPath: keyPath] }, set: { value in engine.update { $0[keyPath: keyPath] = value } })
     }
 
-    private var sensitivityBinding: Binding<Double> {
+    private func sensitivity(_ side: FaceSide) -> Binding<Double> {
         Binding(
-            get: { engine.settings.sensitivity(for: engine.settings.mode) },
-            set: { value in engine.update { $0.sensitivities[$0.mode] = value } })
+            get: { engine.settings.sensitivity(for: engine.settings.mode, side: side) },
+            set: { value in
+                engine.update { settings in
+                    if side == .left {
+                        settings.leftSensitivities[settings.mode] = value
+                    } else {
+                        settings.rightSensitivities[settings.mode] = value
+                    }
+                }
+            })
     }
 }
 
-private struct LevelMeter: View {
+/// Outline circles at each end light when that side triggers; the centre pair follows the live signal.
+private struct DetectionIndicator: View {
     let level: Double
+    let trigger: FaceSide?
+    let progress: Double?
 
     var body: some View {
         GeometryReader { proxy in
-            let center = proxy.size.width / 2
-            let clamped = max(-1.5, min(1.5, level))
-            let barWidth = abs(clamped) / 1.5 * center
-            ZStack(alignment: .leading) {
-                Capsule().fill(.quaternary)
-                Rectangle()
-                    .fill(abs(level) >= 1 ? Color.green : Color.accentColor)
-                    .frame(width: barWidth)
-                    .offset(x: clamped >= 0 ? center : center - barWidth)
-                ForEach([-1.0, 1.0], id: \.self) { mark in
-                    Rectangle().fill(.primary).frame(width: 2)
-                        .offset(x: center + mark / 1.5 * center - 1)
+            let travel = max(0, proxy.size.width / 2 - 60)
+            let offset = CGFloat(max(-1.2, min(1.2, level))) * travel / 1.2
+            ZStack {
+                HStack {
+                    endCircle(lit: trigger == .left)
+                    Spacer()
+                    endCircle(lit: trigger == .right)
                 }
-                Rectangle().fill(.secondary).frame(width: 1).offset(x: center)
+                HStack(spacing: -6) {
+                    Circle().fill(Color(white: 0.3)).frame(width: 22, height: 22)
+                    Circle().fill(Color(white: 0.3)).frame(width: 22, height: 22)
+                }
+                .offset(x: offset)
+                .animation(.linear(duration: 0.08), value: offset)
+                .opacity(progress == nil ? 1 : 0.4)
             }
-            .clipShape(Capsule())
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
+        .frame(height: 26)
+        .accessibilityElement()
+        .accessibilityLabel(trigger.map { $0 == .left ? "Left gesture detected" : "Right gesture detected" } ?? "Face gesture level")
+        .accessibilityIdentifier("settings.faceIndicator")
+    }
+
+    private func endCircle(lit: Bool) -> some View {
+        Circle()
+            .strokeBorder(Color(white: 0.35), lineWidth: 1.5)
+            .background(Circle().fill(lit ? SettingsTint.general : Color.clear))
+            .frame(width: 22, height: 22)
+            .animation(.easeOut(duration: 0.15), value: lit)
     }
 }

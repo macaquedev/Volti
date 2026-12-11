@@ -18,7 +18,7 @@ struct GestureDetector {
     mutating func process(_ sample: FaceSample, at time: TimeInterval) -> TurnDirection? {
         let mode = settings.mode
         let deviation = sample.signal(for: mode) - settings.baseline(for: mode)
-        level = deviation / settings.threshold(for: mode)
+        level = deviation / settings.threshold(for: mode, side: deviation >= 0 ? .right : .left)
 
         if abs(level) < Self.rearmLevel { isArmed = true }
         guard isArmed, time >= cooldownUntil, abs(level) >= 1 else { return nil }
