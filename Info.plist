@@ -6,6 +6,15 @@
 	<string>Volti</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Volti uses the TrueDepth camera to turn pages with face gestures.</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.macaque.Volti.dropbox-auth</string>
+			<key>CFBundleURLSchemes</key>
+			<array><string>volti</string></array>
+		</dict>
+	</array>
 	<key>UIFileSharingEnabled</key>
 	<true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
