@@ -199,10 +199,9 @@ struct ScoreListView: View {
     private var viewActions: some View {
         @Bindable var state = state
         Section("Sorting") {
-            Picker("Sorting", selection: $state.sort) {
-                ForEach(ScoreSort.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+            ForEach(ScoreSort.allCases) { sort in
+                MenuChoice(title: sort.title, symbol: sort.symbol, value: sort, selection: $state.sort)
             }
-            .pickerStyle(.inline)
         }
         Section("Filters") {
             Button { shell.present(.filters) } label: {
@@ -210,13 +209,7 @@ struct ScoreListView: View {
             }
             .accessibilityIdentifier("menu.scores.filters")
         }
-        Section("Layout") {
-            Picker("Layout", selection: $state.layout) {
-                Label("List View", systemImage: "line.3.horizontal").tag(ScoreLayout.list)
-                Label("Grid View", systemImage: "square.grid.3x3").tag(ScoreLayout.grid)
-            }
-            .pickerStyle(.inline)
-        }
+        LayoutMenuSection(selection: $state.layout)
     }
 
     @ViewBuilder

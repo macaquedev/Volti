@@ -56,13 +56,7 @@ private struct CategoryListView: View {
         @Bindable var state = shell.scoresMenu
         VStack(spacing: 0) {
             SidebarTopBar(identifier: "scores", isEditing: nil) {
-                Section("Layout") {
-                    Picker("Layout", selection: $state.layout) {
-                        Label("List View", systemImage: "line.3.horizontal").tag(ScoreLayout.list)
-                        Label("Grid View", systemImage: "square.grid.3x3").tag(ScoreLayout.grid)
-                    }
-                    .pickerStyle(.inline)
-                }
+                LayoutMenuSection(selection: $state.layout)
             }
             List {
                 VStack(alignment: .leading, spacing: 16) {

@@ -25,6 +25,7 @@ struct SidebarTopBar<MoreMenu: View>: View {
                         .contentShape(Rectangle())
                 }
                 .menuOrder(.fixed)
+                .tint(Theme.panel.primaryText)
                 .accessibilityLabel(isEditing?.wrappedValue == true ? "Actions" : "More")
                 .accessibilityIdentifier("menu.\(identifier).more")
                 if let isEditing {
