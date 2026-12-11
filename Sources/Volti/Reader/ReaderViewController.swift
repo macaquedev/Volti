@@ -49,7 +49,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = .black
+        view.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? .black : UIColor(white: 0.86, alpha: 1) }
         host.frame = view.bounds
         host.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         host.clipsToBounds = true

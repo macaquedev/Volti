@@ -36,6 +36,8 @@ final class ReaderModel: Identifiable {
 
     var title: String { score.title }
 
+    func beginAnnotating() { onAnnotate() }
+
     var nextInQueue: Score? { neighbour(offset: 1) }
     var previousInQueue: Score? { neighbour(offset: -1) }
 

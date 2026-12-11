@@ -214,13 +214,14 @@ final class RemoteRouter {
         case "scores": shell.present(.scores)
         case "bookmarks": shell.present(.bookmarks)
         case "setlists": shell.present(.setlists)
+        case "services": shell.present(.services)
         case "search": shell.present(.search)
         case "metronome": shell.present(.audio)
         case "tools": shell.present(.tools)
         case "displayOptions": shell.showsDisplayOptions = true
         default:
             throw CommandError(
-                message: "openMenu needs one of scores|bookmarks|setlists|search|metronome|tools|displayOptions")
+                message: "openMenu needs one of scores|bookmarks|setlists|services|search|metronome|tools|displayOptions")
         }
     }
 
@@ -253,6 +254,7 @@ final class RemoteRouter {
         case .scores: "scores"
         case .bookmarks: "bookmarks"
         case .setlists: "setlists"
+        case .services: "services"
         case .search: "search"
         case .audio: "metronome"
         case .tools: "tools"
