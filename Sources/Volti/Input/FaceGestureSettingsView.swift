@@ -37,9 +37,9 @@ struct FaceGestureSettingsView: View {
                         .foregroundStyle(.white)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
-                    Image(systemName: "circle.grid.3x3.circle").font(.system(size: 22))
+                    Image(systemName: "circle.grid.3x3.circle").font(.system(size: 19))
                     Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
-                    Image(systemName: "face.smiling").font(.system(size: 22))
+                    Image(systemName: "face.smiling").font(.system(size: 19))
                 }
                 .foregroundStyle(Color(white: 0.75))
                 .padding(.horizontal, 20)

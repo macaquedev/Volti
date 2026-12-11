@@ -118,7 +118,10 @@ struct GesturesPage: View {
 
     var body: some View {
         SettingsScroll {
-            SettingsGroup(footer: "Gestures can't be remapped yet.") {
+            SettingsGroup {
+                SettingsLinkRow(title: "Face Gestures", symbol: "face.smiling", route: SettingsRoute.faceGestures)
+            }
+            SettingsGroup(header: "Touch", footer: "Touch gestures can't be remapped yet.") {
                 ForEach(gestures, id: \.0) { gesture in
                     SettingsButtonRow(title: gesture.0, value: gesture.1) {}
                 }
