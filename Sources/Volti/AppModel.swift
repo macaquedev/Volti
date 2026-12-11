@@ -32,12 +32,17 @@ final class AppModel {
         faceEngine.onTurn = { [weak tabs] direction in tabs?.active?.turn(direction) }
     }
 
+    private func report(_ error: Error) {
+        DebugLog.write("error: \(error.localizedDescription)")
+        errorMessage = error.localizedDescription
+    }
+
     func observeLibrary() async {
         await library.observe(store.dbQueue)
     }
 
     func rescan() async {
-        do { try await store.rescan() } catch { errorMessage = error.localizedDescription }
+        do { try await store.rescan() } catch { report(error) }
     }
 
     func restoreLastScoreIfNeeded() {
@@ -61,21 +66,22 @@ final class AppModel {
         do {
             return try await store.registerImported(filenames: filenames)
         } catch {
-            errorMessage = error.localizedDescription
+            report(error)
             return []
         }
     }
 
     func importCopiedFiles(named filenames: [String]) async {
-        do { _ = try await store.registerImported(filenames: filenames) } catch { errorMessage = error.localizedDescription }
+        do { _ = try await store.registerImported(filenames: filenames) } catch { report(error) }
     }
 
     func delete(_ score: Score) async {
         tabs.forget(scoreID: score.id)
-        do { try await store.delete(score) } catch { errorMessage = error.localizedDescription }
+        do { try await store.delete(score) } catch { report(error) }
     }
 
     func open(_ score: Score, queue: [Score]? = nil, inNewTab: Bool = false) {
+        DebugLog.write("open score \(score.title)")
         tabs.open(score, queue: queue ?? library.scoresByTitle, inNewTab: inNewTab)
         shell.dismissMenu()
     }

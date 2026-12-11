@@ -138,6 +138,7 @@ actor DropboxClient {
             request.setValue("Bearer \(try await validAccessToken())", forHTTPHeaderField: "Authorization")
             let (payload, response) = try await send(request)
             guard let response else { throw DropboxError.invalidResponse }
+            DebugLog.write("dropbox \(base.url?.path ?? "?") -> \(response.statusCode)")
             switch response.statusCode {
             case 200..<300:
                 return (payload, response)
