@@ -2,7 +2,7 @@ import Foundation
 import Observation
 
 enum BookmarksSegment: String, CaseIterable, Identifiable {
-    case bookmarks, flags, toc
+    case bookmarks, flags, indexes
 
     var id: String { rawValue }
 
@@ -10,7 +10,7 @@ enum BookmarksSegment: String, CaseIterable, Identifiable {
         switch self {
         case .bookmarks: "Bookmarks"
         case .flags: "Flags"
-        case .toc: "TOC"
+        case .indexes: "Indexes"
         }
     }
 
@@ -18,7 +18,7 @@ enum BookmarksSegment: String, CaseIterable, Identifiable {
         switch self {
         case .bookmarks: "book"
         case .flags: "flag"
-        case .toc: "list.bullet.rectangle"
+        case .indexes: "list.bullet.rectangle"
         }
     }
 
@@ -27,8 +27,17 @@ enum BookmarksSegment: String, CaseIterable, Identifiable {
     }
 }
 
+enum BookmarkSort: String, CaseIterable, Identifiable {
+    case page, title
+
+    var id: String { rawValue }
+    var title: String { self == .page ? "Page" : "Title" }
+    var symbol: String { self == .page ? "doc" : "a.circle" }
+}
+
 @MainActor
 @Observable
 final class BookmarksMenuState {
     var segment: BookmarksSegment = .bookmarks
+    var sort: BookmarkSort = .page
 }

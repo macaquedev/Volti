@@ -19,12 +19,14 @@ final class ThumbnailCache: @unchecked Sendable {
         cache.object(forKey: Self.cacheKey(key, size))
     }
 
-    func thumbnail(for url: URL, key: String, size: CGSize) async -> UIImage? {
+    func thumbnail(for url: URL, key: String, size: CGSize, page: Int = 0) async -> UIImage? {
         let cacheKey = Self.cacheKey(key, size)
         if let hit = cache.object(forKey: cacheKey) { return hit }
         let image: UIImage? = await withCheckedContinuation { continuation in
             queue.addOperation {
-                let image = PDFDocument(url: url)?.page(at: 0)?.thumbnail(of: size, for: .cropBox)
+                let document = PDFDocument(url: url)
+                let index = min(max(page, 0), max((document?.pageCount ?? 1) - 1, 0))
+                let image = document?.page(at: index)?.thumbnail(of: size, for: .cropBox)
                 continuation.resume(returning: image)
             }
         }

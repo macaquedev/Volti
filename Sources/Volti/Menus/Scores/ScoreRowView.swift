@@ -2,69 +2,87 @@ import SwiftUI
 
 struct ScoreRowView: View {
     let score: Score
+    let isEditing: Bool
+    let isSelected: Bool
     let onInfo: () -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 14) {
+            if isEditing { SelectionCircle(isSelected: isSelected) }
             VStack(alignment: .leading, spacing: 2) {
-                Text(score.title).font(.body).lineLimit(2)
+                Text(score.title)
+                    .font(.system(size: 17))
+                    .foregroundStyle(.white)
+                    .fixedSize(horizontal: false, vertical: true)
                 if let composer = score.composer, !composer.isEmpty {
-                    Text(composer).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+                    Text(composer)
+                        .font(.system(size: 13))
+                        .foregroundStyle(PanelPalette.secondaryText)
+                        .lineLimit(1)
                 }
             }
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer(minLength: 4)
-            Button(action: onInfo) {
-                Image(systemName: "info.circle").font(.title3)
+            if !isEditing {
+                InfoButton(identifier: "menu.scores.properties", action: onInfo)
             }
-            .buttonStyle(.borderless)
-            .accessibilityLabel("Properties")
-            .accessibilityIdentifier("menu.scores.properties")
         }
+        .padding(.vertical, 10)
+        .frame(minHeight: 52)
         .contentShape(Rectangle())
     }
 }
 
-struct OpenOnTap: ViewModifier {
-    let isEnabled: Bool
-    let action: () -> Void
+struct PageThumbnail: View {
+    let score: Score
+    var page: Int
+    let size: CGSize
+    @Environment(AppModel.self) private var app
+    @Environment(\.displayScale) private var displayScale
+    @State private var image: UIImage?
 
-    func body(content: Content) -> some View {
-        if isEnabled {
-            content.onTapGesture(perform: action)
-        } else {
-            content
+    var body: some View {
+        ZStack {
+            Rectangle().fill(Color.white.opacity(image == nil ? 0.08 : 1))
+            if let image {
+                Image(uiImage: image).resizable().scaledToFit()
+            }
         }
+        .frame(width: size.width, height: size.height)
+        .task(id: "\(score.sha256)-\(page)") { await load() }
+    }
+
+    private func load() async {
+        let pixels = CGSize(width: size.width * displayScale, height: size.height * displayScale)
+        let key = "\(score.sha256)-p\(page)"
+        if let hit = ThumbnailCache.shared.cachedThumbnail(key: key, size: pixels) {
+            image = hit
+            return
+        }
+        image = await ThumbnailCache.shared.thumbnail(for: app.store.fileURL(for: score), key: key, size: pixels, page: page)
     }
 }
 
 struct ScoreGridCell: View {
     let score: Score
-    @Environment(AppModel.self) private var app
-    @Environment(\.displayScale) private var displayScale
-    @State private var thumbnail: UIImage?
+    let isEditing: Bool
+    let isSelected: Bool
 
     var body: some View {
-        VStack(spacing: 4) {
-            Group {
-                if let thumbnail {
-                    Image(uiImage: thumbnail).resizable().scaledToFit()
-                } else {
-                    Rectangle().fill(.quaternary)
+        VStack(spacing: 6) {
+            PageThumbnail(score: score, page: score.coverPage, size: CGSize(width: 96, height: 128))
+                .clipShape(RoundedRectangle(cornerRadius: 3))
+                .shadow(color: .black.opacity(0.5), radius: 2)
+                .overlay(alignment: .bottomTrailing) {
+                    if isEditing { SelectionCircle(isSelected: isSelected).padding(4) }
                 }
-            }
-            .frame(height: 130)
-            .clipShape(RoundedRectangle(cornerRadius: 3))
-            .shadow(radius: 1.5)
-            Text(score.title).font(.caption).lineLimit(2).multilineTextAlignment(.center)
+            Text(score.title)
+                .font(.system(size: 13))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .frame(height: 34, alignment: .top)
         }
-        .task(id: score.sha256) {
-            let size = CGSize(width: 100 * displayScale, height: 130 * displayScale)
-            let key = score.sha256
-            if let hit = ThumbnailCache.shared.cachedThumbnail(key: key, size: size) {
-                thumbnail = hit
-                return
-            }
-            thumbnail = await ThumbnailCache.shared.thumbnail(for: app.store.fileURL(for: score), key: key, size: size)
-        }
+        .contentShape(Rectangle())
     }
 }

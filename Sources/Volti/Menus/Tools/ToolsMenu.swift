@@ -1,14 +1,8 @@
 import SwiftUI
 
-private struct ToolSection: Identifiable {
-    let title: String
-    let tools: [Tool]
-    var id: String { title }
-}
-
 private enum Tool: String, Identifiable {
     case annotate, links, buttons, rearrange, crop, share
-    case store, services, scan, templates
+    case services, scan, templates
     case piano, record, cue, devices, dashboard, sync, backup, support, settings
 
     var id: String { rawValue }
@@ -17,101 +11,126 @@ private enum Tool: String, Identifiable {
 
     var symbol: String {
         switch self {
-        case .annotate: "pencil.tip.crop.circle"
+        case .annotate: "scribble"
         case .links: "link"
         case .buttons: "arrow.up.circle"
         case .rearrange: "square.grid.3x3"
         case .crop: "crop"
         case .share: "square.and.arrow.up"
-        case .store: "bag"
         case .services: "cloud"
-        case .scan: "camera.viewfinder"
+        case .scan: "camera"
         case .templates: "doc.badge.plus"
         case .piano: "pianokeys"
         case .record: "mic"
         case .cue: "circle.dashed"
         case .devices: "dot.radiowaves.forward"
-        case .dashboard: "chart.bar"
+        case .dashboard: "gauge.with.dots.needle.33percent"
         case .sync: "arrow.triangle.2.circlepath"
-        case .backup: "clock.arrow.circlepath"
+        case .backup: "clock"
         case .support: "questionmark.diamond"
         case .settings: "switch.2"
         }
     }
 
-    var detail: String {
+    var needsScore: Bool {
         switch self {
-        case .annotate: "Drawing, stamps and text arrive with the annotation phase."
-        case .links: "Jump links between pages arrive with the editing phase."
-        case .buttons: "On-page action buttons arrive with the editing phase."
-        case .rearrange: "Page rearranging arrives with the editing phase."
-        case .crop: "Cropping and de-skewing arrive with the editing phase."
-        case .store: "Volti has no store; add scores through Files or Services."
-        case .scan: "Scanning to PDF arrives with the editing phase."
-        case .templates: "Blank staff-paper templates arrive with the editing phase."
-        case .piano: "The on-screen piano arrives with the audio phase."
-        case .record: "Recording arrives with the audio phase."
-        case .cue: "Device-to-device cues arrive with the extras phase."
-        case .devices: "Page turner, AirPods and MIDI setup arrive with the extras phase."
-        case .dashboard: "Practice analytics and goals arrive with the extras phase."
-        case .sync: "Sync is unavailable with a free Apple developer account."
-        case .backup: "Backups and CSV metadata arrive with the extras phase."
-        case .support: "Support and library statistics arrive later."
-        case .share, .services, .settings: ""
+        case .annotate, .links, .buttons, .rearrange, .crop, .share: true
+        default: false
         }
     }
 }
 
+private struct ToolSection: Identifiable {
+    let title: String
+    let tools: [Tool]
+    var id: String { title }
+}
+
 private let toolSections = [
     ToolSection(title: "Edit This Score", tools: [.annotate, .links, .buttons, .rearrange, .crop, .share]),
-    ToolSection(title: "Add Scores", tools: [.store, .services, .scan, .templates]),
+    ToolSection(title: "Add Scores", tools: [.services, .scan, .templates]),
     ToolSection(title: "More", tools: [.piano, .record, .cue, .devices, .dashboard, .sync, .backup, .support, .settings]),
 ]
 
 struct ToolsMenu: View {
     @Environment(AppModel.self) private var app
+    @Environment(ShellModel.self) private var shell
     @Environment(TabsModel.self) private var tabs
 
     var body: some View {
-        NavigationStack {
-            List {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                SidebarTitle(title: "Tools")
+                    .padding(.top, 58)
+                    .padding(.bottom, 14)
                 ForEach(toolSections) { section in
-                    Section(section.title) {
-                        ForEach(section.tools) { tool in
-                            row(tool).accessibilityIdentifier("menu.tools.\(tool.rawValue)")
-                        }
+                    PanelSectionHeader(title: section.title, size: 17)
+                        .padding(.leading, 12)
+                        .padding(.top, 10)
+                        .padding(.bottom, 8)
+                    ForEach(section.tools) { tool in
+                        row(tool).accessibilityIdentifier("menu.tools.\(tool.rawValue)")
                     }
+                    .padding(.bottom, 0)
+                    Color.clear.frame(height: 12)
                 }
             }
-            .navigationTitle("Tools")
-            .navigationBarTitleDisplayMode(.large)
-            .servicesDestinations(app.dropbox)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 30)
         }
+        .scrollIndicators(.hidden)
     }
 
     @ViewBuilder
     private func row(_ tool: Tool) -> some View {
-        switch tool {
-        case .share:
-            if let score = tabs.active?.score {
-                ShareLink(item: app.store.fileURL(for: score)) { toolLabel(tool) }
-            } else {
-                toolLabel(tool).foregroundStyle(.tertiary)
-            }
-        case .services:
-            NavigationLink(value: ServicesRoute()) { toolLabel(tool) }
-        case .settings:
-            NavigationLink { SettingsRoot() } label: { toolLabel(tool) }
-        default:
-            NavigationLink {
-                FeaturePlaceholderView(title: tool.title, symbol: tool.symbol, message: tool.detail)
-            } label: { toolLabel(tool) }
+        let isAvailable = !tool.needsScore || tabs.active != nil
+        if tool == .share, let score = tabs.active?.score {
+            ShareLink(item: app.store.fileURL(for: score)) { label(tool, isAvailable: true) }
+                .buttonStyle(.plain)
+        } else {
+            Button { perform(tool) } label: { label(tool, isAvailable: isAvailable) }
+                .buttonStyle(.plain)
+                .disabled(!isAvailable)
         }
     }
 
-    private func toolLabel(_ tool: Tool) -> some View {
-        Label { Text(tool.title) } icon: {
-            Image(systemName: tool.symbol).foregroundStyle(Color.openScoreAccent)
+    private func label(_ tool: Tool, isAvailable: Bool) -> some View {
+        HStack(spacing: 16) {
+            Image(systemName: tool.symbol)
+                .font(.system(size: 24))
+                .foregroundStyle(PanelPalette.accent)
+                .frame(width: 32)
+            Text(tool.title)
+                .font(.system(size: 17))
+                .foregroundStyle(.white)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 12)
+        .frame(height: 44)
+        .contentShape(Rectangle())
+        .opacity(isAvailable ? 1 : 0.4)
+    }
+
+    private func perform(_ tool: Tool) {
+        switch tool {
+        case .annotate: shell.request(.annotate)
+        case .services: shell.present(.services)
+        case .backup: shell.present(.backups)
+        case .settings: shell.present(.settings(.root))
+        case .share: break
+        case .links: shell.present(.tool(.links))
+        case .buttons: shell.present(.tool(.buttons))
+        case .rearrange: shell.present(.tool(.rearrange))
+        case .crop: shell.present(.tool(.crop))
+        case .scan: shell.present(.tool(.scan))
+        case .templates: shell.present(.tool(.templates))
+        case .piano: shell.present(.tool(.piano))
+        case .record: shell.present(.tool(.record))
+        case .cue: shell.present(.tool(.cue))
+        case .devices: shell.present(.tool(.devices))
+        case .dashboard: shell.present(.tool(.dashboard))
+        case .sync: shell.present(.tool(.sync))
+        case .support: shell.present(.tool(.support))
         }
     }
 }

@@ -11,7 +11,15 @@ enum SetlistSort: String, CaseIterable, Identifiable {
         switch self {
         case .manual: "Manual"
         case .alphabetical: "Alphabetical"
-        case .fresh: "Fresh (least recently played)"
+        case .fresh: "Fresh"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .manual: "hand.draw"
+        case .alphabetical: "a.circle"
+        case .fresh: "leaf"
         }
     }
 }
