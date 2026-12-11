@@ -37,11 +37,11 @@ final class ViewingSettings {
         flipBetweenScores = flag("flipBetweenScores", true)
         upNext = flag("upNext", true)
         keepAwake = flag("keepAwake", true)
-        showStatusBar = flag("showStatusBar", false)
+        showStatusBar = flag("showStatusBar", true)
         keepSeekBarVisible = flag("keepSeekBarVisible", false)
         showIndexStrip = flag("showIndexStrip", true)
         showSectionHeaders = flag("showSectionHeaders", true)
-        interfaceStyle = defaults.string(forKey: "interfaceStyle").flatMap(InterfaceStyle.init) ?? .system
+        interfaceStyle = defaults.string(forKey: "interfaceStyle").flatMap(InterfaceStyle.init) ?? .light
         pageDimming = flag("pageDimming", true)
         showRecentItems = defaults.object(forKey: "showRecentItems") as? Int ?? 5
     }

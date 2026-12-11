@@ -13,7 +13,7 @@ struct RootView: View {
     var body: some View {
         @Bindable var shell = shell
         ZStack {
-            Color.black.ignoresSafeArea()
+            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .black : UIColor(white: 0.86, alpha: 1) }).ignoresSafeArea()
             ReaderStage().modifier(DockedSidebarInset())
             ChromeLayer()
             MenuOverlay()
