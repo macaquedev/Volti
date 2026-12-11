@@ -65,8 +65,36 @@ struct SidebarTitle: View {
 
 struct SegmentItem<ID: Hashable>: Identifiable {
     let id: ID
-    let symbol: String
+    let image: Image
     let label: String
+
+    init(id: ID, symbol: String, label: String) {
+        self.init(id: id, image: Image(systemName: symbol), label: label)
+    }
+
+    init(id: ID, image: Image, label: String) {
+        self.id = id
+        self.image = image
+        self.label = label
+    }
+}
+
+extension Image {
+    /// forScore's Tags glyph: two side-by-side rings that overlap, which SF Symbols lacks.
+    static let overlappingRings: Image = {
+        let size = CGSize(width: 24, height: 16)
+        let lineWidth: CGFloat = 1.6
+        let diameter = size.height - lineWidth
+        let rendered = UIGraphicsImageRenderer(size: size).image { _ in
+            for x in [lineWidth / 2, size.width - lineWidth / 2 - diameter] {
+                let ring = UIBezierPath(ovalIn: CGRect(x: x, y: lineWidth / 2, width: diameter, height: diameter))
+                ring.lineWidth = lineWidth
+                UIColor.black.setStroke()
+                ring.stroke()
+            }
+        }
+        return Image(uiImage: rendered.withRenderingMode(.alwaysTemplate))
+    }()
 }
 
 /// Centred icon-only capsule; the selection is a filled pill.
@@ -76,14 +104,14 @@ struct IconSegmentBar<ID: Hashable>: View {
     var selectedFill: Color = PanelPalette.accent
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             ForEach(items) { item in
                 let isSelected = item.id == selection
                 Button { selection = item.id } label: {
-                    Image(systemName: item.symbol)
-                        .font(.system(size: 19, weight: .regular))
+                    item.image
+                        .font(.system(size: 18, weight: .regular))
                         .foregroundStyle(.white)
-                        .frame(width: 56, height: 40)
+                        .frame(width: 44, height: 32)
                         .background(isSelected ? selectedFill : Color.clear, in: Capsule())
                         .contentShape(Capsule())
                 }
@@ -93,8 +121,9 @@ struct IconSegmentBar<ID: Hashable>: View {
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
             }
         }
-        .padding(4)
+        .padding(3)
         .background(Color(white: 0.12), in: Capsule())
+        .overlay(Capsule().strokeBorder(.white.opacity(0.08)))
         .frame(maxWidth: .infinity)
     }
 }

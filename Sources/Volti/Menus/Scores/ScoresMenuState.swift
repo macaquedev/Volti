@@ -47,7 +47,11 @@ enum ScoresSegment: String, CaseIterable, Identifiable {
     }
 
     static var items: [SegmentItem<ScoresSegment>] {
-        allCases.map { SegmentItem(id: $0, symbol: $0.symbol, label: $0.title) }
+        allCases.map { segment in
+            segment == .tags
+                ? SegmentItem(id: segment, image: .overlappingRings, label: segment.title)
+                : SegmentItem(id: segment, symbol: segment.symbol, label: segment.title)
+        }
     }
 }
 
