@@ -83,7 +83,7 @@ final class TabsModel {
         model.attach(storage: ReaderStorage(dbQueue: store.dbQueue))
         model.onToggleControls = { [shell] in shell.toggleControls() }
         model.onShowDisplayOptions = { [shell] in shell.showsDisplayOptions = true }
-        model.onAnnotate = { [shell] in shell.sheet = .placeholder("Annotate") }
+        model.onAnnotate = { [shell] in shell.dismissMenu() }
         model.onFlip = { [weak self, weak model] direction in
             guard let self, let model else { return false }
             return flip(direction, from: model)

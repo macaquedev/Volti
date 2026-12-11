@@ -5,8 +5,13 @@ struct ChromeLayer: View {
     @Environment(TabsModel.self) private var tabs
     @Environment(ViewingSettings.self) private var settings
 
+    private var editingAnnotations: AnnotationModel? {
+        guard let annotations = tabs.active?.annotations, annotations.isEditing else { return nil }
+        return annotations
+    }
+
     private var showsReadingChrome: Bool {
-        guard !shell.showsDisplayOptions else { return false }
+        guard !shell.showsDisplayOptions, editingAnnotations == nil else { return false }
         if tabs.isEmpty { return true }
         return shell.controlsVisible && !settings.performanceMode
     }
@@ -33,6 +38,18 @@ struct ChromeLayer: View {
                     SeekBar(model: model).transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
+            if let annotations = editingAnnotations, let reader = tabs.active {
+                VStack(spacing: 0) {
+                    if annotations.barAtBottom { Spacer(minLength: 0).allowsHitTesting(false) }
+                    AnnotationToolbar(reader: reader, annotations: annotations)
+                    if !annotations.barAtBottom { Spacer(minLength: 0).allowsHitTesting(false) }
+                }
+                .transition(.move(edge: annotations.barAtBottom ? .bottom : .top))
+                if annotations.showsLayers {
+                    LayersPanel(reader: reader, annotations: annotations)
+                        .transition(.opacity)
+                }
+            }
             if showsUtilityPanel {
                 MetronomePanel()
                     .padding(.top, TitleBarMetrics.topInset + TitleBarMetrics.height + 9)
@@ -41,6 +58,7 @@ struct ChromeLayer: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: showsReadingChrome)
+        .animation(.easeInOut(duration: 0.2), value: editingAnnotations == nil)
         .animation(.easeOut(duration: 0.18), value: showsUtilityPanel)
     }
 }

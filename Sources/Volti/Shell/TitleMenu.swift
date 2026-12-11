@@ -45,6 +45,8 @@ struct TitleMenu: View {
                 Menu {
                     Button("Delete Score…", systemImage: "trash", role: .destructive) { confirmingDelete = true }
                         .accessibilityIdentifier("menu.scoreOptions.deleteScore")
+                    Button("Delete Annotations", systemImage: "scribble", role: .destructive) { model.deleteAllAnnotations() }
+                        .accessibilityIdentifier("menu.scoreOptions.deleteAnnotations")
                     Button("Close", systemImage: "xmark") { tabs.close(model.id) }
                         .accessibilityIdentifier("menu.scoreOptions.close")
                 } label: {

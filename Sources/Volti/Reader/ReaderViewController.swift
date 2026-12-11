@@ -28,6 +28,10 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private var laidOutSize: CGSize = .zero
     private var pendingTap: Task<Void, Never>?
     private var suppressTapsUntil: TimeInterval = 0
+    private var readerGestures: [UIGestureRecognizer] = []
+    private var contentInsets: UIEdgeInsets = .zero
+    private var editor: AnnotationEditorView?
+    private var annotations: AnnotationModel? { model.annotations }
 
     init(model: ReaderModel, renderer: PageRenderer, options: ViewingOptions) {
         self.model = model
@@ -51,7 +55,6 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         super.viewDidLoad()
         view.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? .black : UIColor(white: 0.86, alpha: 1) }
         host.frame = view.bounds
-        host.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         host.clipsToBounds = true
         view.addSubview(host)
         sepiaOverlay.backgroundColor = UIColor(red: 0.96, green: 0.86, blue: 0.68, alpha: 1)
@@ -62,6 +65,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         sepiaOverlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(sepiaOverlay)
         installGestures()
+        annotations?.onContentChange = { [weak self] in self?.refreshAnnotations() }
+        annotations?.onSessionChange = { [weak self] in self?.syncAnnotationSession() }
+        annotations?.onToolChange = { [weak self] in self?.editor?.applyTool() }
         NotificationCenter.default.addObserver(
             self, selector: #selector(reclaimFocus), name: UIApplication.didBecomeActiveNotification, object: nil)
     }
@@ -73,9 +79,11 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        guard view.bounds.size != laidOutSize, view.bounds.width > 0 else { return }
+        let frame = view.bounds.inset(by: contentInsets)
+        guard frame.size != laidOutSize || host.frame != frame, frame.width > 0, frame.height > 0 else { return }
+        host.frame = frame
         let wasAtBottom = canvas?.isAtBottom == true && canvas?.geometry.scrollsVertically == true
-        laidOutSize = view.bounds.size
+        laidOutSize = frame.size
         show(position, direction: nil, anchor: wasAtBottom ? .bottom : .top)
     }
 
@@ -90,7 +98,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     // MARK: Layout helpers
 
     private func layout(half: Bool) -> SpreadLayout {
-        SpreadLayout(container: view.bounds.size, options: options, isHalfStep: half)
+        SpreadLayout(container: host.bounds.size, options: options, isHalfStep: half)
     }
 
     private var rules: PagingRules { layout(half: false).rules(pageCount: renderer.pageCount) }
@@ -128,9 +136,11 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         renderToken.cancel()
         renderToken = RenderToken()
         populate(newCanvas, zoom: 1)
+        newCanvas.isEditingAnnotations = annotations?.isEditing == true
         transition(to: newCanvas, direction: direction)
         model.positionDidChange(target)
         prefetchNeighbours()
+        if annotations?.isEditing == true { editingPageDidAppear() }
     }
 
     private func populate(_ target: PageCanvas, zoom: CGFloat) {
@@ -150,6 +160,99 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
                 if let full = await renderer.image(index: page, pixelSize: size, token: token) { slot?.image = full }
             }
         }
+        refreshAnnotations(on: target, zoom: zoom)
+    }
+
+    // MARK: Annotations
+
+    private var screenScale: CGFloat { view.window?.screen.scale ?? traitCollection.displayScale }
+
+    private func refreshAnnotations() {
+        guard let canvas else { return }
+        refreshAnnotations(on: canvas, zoom: canvas.zoomScale)
+    }
+
+    private func refreshAnnotations(on target: PageCanvas, zoom: CGFloat) {
+        guard let annotations else { return }
+        let scale = min(screenScale * zoom, screenScale * 3)
+        for (overlay, page) in zip(target.annotationSlots, target.pages) {
+            overlay.image = annotations.overlayImage(page: page, size: overlay.bounds.size, scale: scale)
+        }
+    }
+
+    private var annotationInsets: UIEdgeInsets {
+        let safe = view.window?.safeAreaInsets ?? view.safeAreaInsets
+        guard let annotations, annotations.isEditing else { return .zero }
+        let bar = AnnotationToolbarMetrics.height
+        return annotations.barAtBottom
+            ? UIEdgeInsets(top: 0, left: 0, bottom: safe.bottom + bar, right: 0)
+            : UIEdgeInsets(top: safe.top + bar, left: 0, bottom: 0, right: 0)
+    }
+
+    private func syncAnnotationSession() {
+        let isEditing = annotations?.isEditing == true
+        readerGestures.forEach { $0.isEnabled = !isEditing }
+        canvas?.isEditingAnnotations = isEditing
+        if !isEditing { removeEditor() }
+        let insets = annotationInsets
+        if insets != contentInsets {
+            contentInsets = insets
+            removeEditor()
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+        } else if isEditing {
+            editingPageDidAppear()
+        } else {
+            refreshAnnotations()
+        }
+    }
+
+    private func editingPageDidAppear() {
+        guard let annotations, annotations.isEditing else { return }
+        if annotations.editingPage != position.page {
+            annotations.moveEditing(to: position.page)
+            return
+        }
+        rebuildEditor()
+    }
+
+    private func removeEditor() {
+        editor?.removeFromSuperview()
+        editor = nil
+    }
+
+    private func rebuildEditor() {
+        removeEditor()
+        guard let annotations, let canvas, let layerID = annotations.activeLayerID,
+              let slot = canvas.pages.firstIndex(of: annotations.editingPage) else { return }
+        canvas.undoManager?.removeAllActions()
+        let editor = AnnotationEditorView(
+            frame: canvas.slots[slot].frame, model: annotations, page: annotations.editingPage, layerID: layerID)
+        editor.promptForText = { [weak self] initial, allowsDelete, completion in
+            self?.presentTextPrompt(initial: initial, allowsDelete: allowsDelete, completion: completion)
+        }
+        canvas.addEditingOverlay(editor, onSlot: slot)
+        self.editor = editor
+        refreshAnnotations()
+    }
+
+    private func presentTextPrompt(
+        initial: String, allowsDelete: Bool, completion: @escaping (AnnotationEditorView.TextPromptResult) -> Void
+    ) {
+        let alert = UIAlertController(title: allowsDelete ? "Edit Text" : "Add Text", message: nil, preferredStyle: .alert)
+        alert.addTextField { field in
+            field.text = initial
+            field.placeholder = "Text"
+            field.autocapitalizationType = .sentences
+        }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completion(.cancel) })
+        if allowsDelete {
+            alert.addAction(UIAlertAction(title: "Delete", style: .destructive) { _ in completion(.delete) })
+        }
+        alert.addAction(UIAlertAction(title: "Done", style: .default) { [weak alert] _ in
+            completion(.text(alert?.textFields?.first?.text ?? ""))
+        })
+        present(alert, animated: true)
     }
 
     private func transition(to newCanvas: PageCanvas, direction: TurnDirection?) {
@@ -248,16 +351,19 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.delegate = self
         view.addGestureRecognizer(tap)
+        readerGestures.append(tap)
 
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
         doubleTap.numberOfTapsRequired = 2
         doubleTap.delegate = self
         view.addGestureRecognizer(doubleTap)
+        readerGestures.append(doubleTap)
 
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
         hold.minimumPressDuration = 0.6
         hold.delegate = self
         view.addGestureRecognizer(hold)
+        readerGestures.append(hold)
 
         for (direction, selector) in [
             (UISwipeGestureRecognizer.Direction.left, #selector(handleSwipeLeft)),
@@ -267,6 +373,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             swipe.direction = direction
             swipe.delegate = self
             view.addGestureRecognizer(swipe)
+            readerGestures.append(swipe)
         }
     }
 
@@ -313,7 +420,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     }
 
     @objc private func handleHold(_ recognizer: UILongPressGestureRecognizer) {
-        if recognizer.state == .began { model.onAnnotate() }
+        if recognizer.state == .began { model.beginAnnotating() }
     }
 
     private func perform(_ zone: TapZone) {

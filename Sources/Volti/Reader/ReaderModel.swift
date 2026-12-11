@@ -15,6 +15,7 @@ final class ReaderModel: Identifiable {
     var queue: [Score] = []
     private(set) var flaggedPages: Set<Int> = []
     @ObservationIgnored private(set) var storage: ReaderStorage?
+    @ObservationIgnored private(set) var annotations: AnnotationModel?
 
     @ObservationIgnored var pageSaver: PageSaver?
     @ObservationIgnored var jump: (Int) -> Void = { _ in }
@@ -38,11 +39,18 @@ final class ReaderModel: Identifiable {
 
     var title: String { score.title }
 
-    func beginAnnotating() { onAnnotate() }
+    func beginAnnotating() {
+        guard let annotations, renderer != nil else { return }
+        onAnnotate()
+        annotations.beginEditing(page: currentPage)
+    }
+
+    func deleteAllAnnotations() { annotations?.deleteAll() }
 
     func attach(storage: ReaderStorage) {
         self.storage = storage
         guard let scoreID = score.id else { return }
+        annotations = AnnotationModel(scoreID: scoreID, store: AnnotationStore(dbQueue: storage.dbQueue))
         Task { flaggedPages = (try? await storage.flaggedPages(scoreID: scoreID)) ?? [] }
     }
 
