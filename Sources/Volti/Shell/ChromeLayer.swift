@@ -69,7 +69,7 @@ private struct MetronomeBeatFlash: View {
 
     var body: some View {
         Rectangle()
-            .strokeBorder(Color.utilityBlue, lineWidth: audio.lastBeatWasDownbeat ? 14 : 8)
+            .strokeBorder(Theme.utility.accent, lineWidth: audio.lastBeatWasDownbeat ? 14 : 8)
             .ignoresSafeArea()
             .opacity(opacity)
             .allowsHitTesting(false)

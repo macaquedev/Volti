@@ -24,12 +24,12 @@ struct TunerTab: View {
             noteDisplay
 
             Rectangle()
-                .fill(Color(white: 0.32))
+                .fill(Theme.utility.meterTrack)
                 .frame(width: 1, height: 121)
                 .position(x: Needle.pivot.x, y: 388)
 
             Capsule()
-                .fill(isInTune ? Color.green : Color.utilityBlue)
+                .fill(isInTune ? Theme.utility.inTune : Theme.utility.accent)
                 .frame(width: 4, height: Needle.length)
                 .offset(y: -Needle.length / 2)
                 .rotationEffect(.degrees(angle), anchor: .center)
@@ -40,7 +40,7 @@ struct TunerTab: View {
 
             Text(centsText)
                 .font(.system(size: 15))
-                .foregroundStyle(Color(white: 0.55))
+                .foregroundStyle(Theme.utility.captionText)
                 .position(PolarPoint.point(centre: Needle.pivot, radius: Needle.length + 18, degrees: angle))
                 .animation(.easeOut(duration: 0.12), value: angle)
                 .accessibilityIdentifier("menu.metronome.tuner.cents")
@@ -52,7 +52,7 @@ struct TunerTab: View {
                 Text(message)
                     .font(.footnote)
                     .multilineTextAlignment(.center)
-                    .foregroundStyle(Color(white: 0.6))
+                    .foregroundStyle(Theme.utility.hintText)
                     .frame(width: 240)
                     .position(x: UtilityPanelMetrics.size.width / 2, y: 330)
             }
@@ -70,7 +70,7 @@ struct TunerTab: View {
 
     private var noteDisplay: some View {
         let reading = audio.reading
-        let ink = Color(white: 0.5)
+        let ink = Theme.utility.mutedText
         return ZStack(alignment: .topLeading) {
             Text(reading?.letter ?? "–")
                 .font(.system(size: 150, weight: .regular))
@@ -107,7 +107,7 @@ struct TunerTab: View {
                 Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 13, weight: .bold))
                 Image(systemName: "mic").font(.system(size: 24))
             }
-            .foregroundStyle(.white)
+            .foregroundStyle(Theme.utility.text)
             .frame(width: 44, height: 44)
             .contentShape(Rectangle())
         }

@@ -37,7 +37,7 @@ struct PitchTab: View {
             Text(PitchName.sharps[audio.pitchNote])
                 .font(.system(size: 20, weight: .medium))
                 .frame(width: 56, height: 35)
-                .background(Color.panelControl, in: Capsule())
+                .background(Theme.utility.control, in: Capsule())
                 .position(x: UtilityPanelMetrics.margin + 30, y: 97)
                 .accessibilityIdentifier("menu.metronome.pitch.note")
 
@@ -61,9 +61,9 @@ struct PitchTab: View {
                 .accessibilityIdentifier("menu.metronome.pitch.octaveDown")
             Button { audio.pitchOctave = 4 } label: {
                 ZStack {
-                    Image(systemName: "circle").font(.system(size: 24, weight: .regular)).foregroundStyle(.white)
+                    Image(systemName: "circle").font(.system(size: 24, weight: .regular)).foregroundStyle(Theme.utility.text)
                     if audio.pitchOctave != 4 {
-                        Text(verbatim: "\(audio.pitchOctave)").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                        Text(verbatim: "\(audio.pitchOctave)").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.utility.text)
                     }
                 }
             }
@@ -75,16 +75,16 @@ struct PitchTab: View {
                 .accessibilityIdentifier("menu.metronome.pitch.octaveUp")
         }
         .font(.system(size: 20))
-        .foregroundStyle(Color(white: 0.5))
+        .foregroundStyle(Theme.utility.mutedText)
         .buttonStyle(.plain)
         .frame(width: 114, height: 35)
-        .background(Color.panelControl, in: Capsule())
+        .background(Theme.utility.control, in: Capsule())
     }
 
     private var wheel: some View {
         ZStack {
             Circle()
-                .fill(Color(white: 0.19))
+                .fill(Theme.utility.dial)
                 .frame(width: PitchWheel.radius * 2, height: PitchWheel.radius * 2)
                 .contentShape(Circle())
                 .gesture(
@@ -108,7 +108,7 @@ struct PitchTab: View {
             }
 
             TeardropShape(hubRadius: PitchWheel.hubRadius, tipDistance: PitchWheel.tipDistance)
-                .fill(Color(white: 0.1))
+                .fill(Theme.utility.pointer)
                 .frame(width: PitchWheel.tipDistance * 2, height: PitchWheel.tipDistance * 2)
                 .rotationEffect(.degrees(Double(audio.pitchNote) * 30))
                 .animation(.spring(duration: 0.3), value: audio.pitchNote)
@@ -118,7 +118,7 @@ struct PitchTab: View {
             Button { audio.togglePitch() } label: {
                 Image(systemName: "speaker.wave.3.fill")
                     .font(.system(size: 34))
-                    .foregroundStyle(audio.isPlayingTone ? Color.utilityBlue : .white)
+                    .foregroundStyle(audio.isPlayingTone ? Theme.utility.accent : Theme.utility.text)
                     .symbolEffect(.variableColor.iterative, isActive: audio.isPlayingTone)
                     .frame(width: PitchWheel.hubRadius * 2, height: PitchWheel.hubRadius * 2)
                     .contentShape(Circle())
@@ -166,9 +166,9 @@ struct PitchTab: View {
         } label: {
             Image(systemName: "gearshape")
                 .font(.system(size: 24))
-                .foregroundStyle(.white)
+                .foregroundStyle(Theme.utility.text)
                 .frame(width: 46, height: 46)
-                .background(Color.panelControl, in: Circle())
+                .background(Theme.utility.control, in: Circle())
         }
         .accessibilityLabel("Pitch settings")
         .accessibilityIdentifier("menu.metronome.pitch.settings")

@@ -59,7 +59,7 @@ struct MetronomeTab: View {
     private var wheel: some View {
         ZStack {
             RingShape()
-                .fill(Color(white: 0.2), style: FillStyle(eoFill: true))
+                .fill(Theme.utility.ring, style: FillStyle(eoFill: true))
                 .frame(width: Wheel.outerRadius * 2, height: Wheel.outerRadius * 2)
                 .contentShape(RingShape(), eoFill: true)
                 .gesture(jogGesture)
@@ -74,7 +74,7 @@ struct MetronomeTab: View {
 
             Button { audio.tap() } label: {
                 Circle()
-                    .fill(flash ? Color(white: audio.lastBeatWasDownbeat ? 0.4 : 0.3) : Color(white: 0.145))
+                    .fill(flash ? (audio.lastBeatWasDownbeat ? Theme.utility.downbeatFlash : Theme.utility.beatFlash) : Theme.utility.beatIdle)
                     .frame(width: Wheel.innerRadius * 2, height: Wheel.innerRadius * 2)
                     .overlay(Text("Tap").font(.system(size: 17)))
                     .contentShape(Circle())
@@ -87,13 +87,13 @@ struct MetronomeTab: View {
             stepButton(symbol: "minus", angle: Wheel.minusAngle, delta: -1, identifier: "menu.metronome.minus")
 
             Circle()
-                .fill(.black)
+                .fill(Theme.utility.knob)
                 .frame(width: Wheel.knobRadius * 2, height: Wheel.knobRadius * 2)
                 .overlay(
-                    Capsule().fill(.white.opacity(0.85))
+                    Capsule().fill(Theme.utility.knobIndicator)
                         .frame(width: 38, height: 2.5)
                         .rotationEffect(.degrees(audio.knobAngle + 69)))
-                .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
+                .shadow(color: Theme.shadow.opacity(0.4), radius: 3, y: 1)
                 .position(PolarPoint.point(centre: Wheel.centre, radius: Wheel.trackRadius, degrees: audio.knobAngle))
                 .allowsHitTesting(false)
         }
@@ -215,7 +215,7 @@ private struct Readout: View {
             Text(value).font(.system(size: 34, weight: .bold)).monospacedDigit()
             Text(caption).font(.system(size: 14, weight: .medium))
         }
-        .foregroundStyle(.white)
+        .foregroundStyle(Theme.utility.text)
         .frame(width: 80, alignment: alignment == .leading ? .leading : .trailing)
         .contentShape(Rectangle())
     }
@@ -231,10 +231,10 @@ private struct PillButton: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(isOn ? Color.black : Color.white)
+                .foregroundStyle(isOn ? Theme.utility.toggleOnText : Theme.utility.text)
                 .padding(.horizontal, 14)
                 .frame(height: 25)
-                .background(isOn ? Color.white : Color.panelControl, in: Capsule())
+                .background(isOn ? Theme.utility.toggleOn : Theme.utility.control, in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isOn ? .isSelected : [])

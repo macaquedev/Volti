@@ -21,11 +21,11 @@ struct MetronomePanel: View {
                 .padding(.top, 14)
         }
         .frame(width: UtilityPanelMetrics.size.width, height: UtilityPanelMetrics.size.height)
-        .background(Color.panelBackground)
+        .background(Theme.utility.background)
         .clipShape(RoundedRectangle(cornerRadius: UtilityPanelMetrics.cornerRadius, style: .continuous))
-        .shadow(color: .black.opacity(0.3), radius: 18, y: 6)
-        .foregroundStyle(.white)
-        .environment(\.colorScheme, .dark)
+        .shadow(color: Theme.shadow.opacity(0.3), radius: 18, y: 6)
+        .foregroundStyle(Theme.utility.text)
+        .panelSurface()
         .accessibilityIdentifier("menu.metronome.panel")
     }
 }
@@ -39,10 +39,10 @@ private struct UtilityTabs: View {
                 Button { selection = utility } label: {
                     Text(utility.title)
                         .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Theme.utility.text)
                         .padding(.horizontal, 10)
                         .frame(height: 33)
-                        .background(selection == utility ? Color.utilityBlue : .clear, in: Capsule())
+                        .background(selection == utility ? Theme.utility.accent : .clear, in: Capsule())
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -51,8 +51,8 @@ private struct UtilityTabs: View {
             }
         }
         .padding(2)
-        .background(Color.black.opacity(0.35), in: Capsule())
-        .overlay(Capsule().strokeBorder(Color(white: 0.24), lineWidth: 1))
+        .background(Theme.utility.switcherBackground, in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.utility.switcherOutline, lineWidth: 1))
         .accessibilityIdentifier("menu.metronome.tabs")
     }
 }
@@ -73,7 +73,7 @@ struct PanelSegmented<Value: Hashable & Identifiable>: View {
                         .font(.system(size: 16, weight: .medium))
                         .frame(maxWidth: .infinity)
                         .frame(height: 30)
-                        .background(selection == item ? Color(white: 0.39) : .clear, in: Capsule())
+                        .background(selection == item ? Theme.utility.segmentSelection : .clear, in: Capsule())
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
@@ -82,7 +82,7 @@ struct PanelSegmented<Value: Hashable & Identifiable>: View {
             }
         }
         .padding(3)
-        .background(Color.panelControl, in: Capsule())
+        .background(Theme.utility.control, in: Capsule())
     }
 }
 
@@ -100,7 +100,7 @@ struct PanelStepper: View {
             .disabled(!canDecrement)
             .accessibilityLabel("Decrease")
             .accessibilityIdentifier("\(identifier).decrement")
-            Rectangle().fill(Color(white: 0.3)).frame(width: 1, height: 18)
+            Rectangle().fill(Theme.utility.divider).frame(width: 1, height: 18)
             Button { change(1) } label: {
                 Image(systemName: "plus").frame(width: 46, height: 34).contentShape(Rectangle())
             }
@@ -110,8 +110,8 @@ struct PanelStepper: View {
         }
         .font(.system(size: 18, weight: .medium))
         .buttonStyle(.plain)
-        .foregroundStyle(.white)
-        .background(Color.panelControl, in: Capsule())
+        .foregroundStyle(Theme.utility.text)
+        .background(Theme.utility.control, in: Capsule())
     }
 }
 
