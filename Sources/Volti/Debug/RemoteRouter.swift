@@ -95,6 +95,7 @@ final class RemoteRouter {
             "menu": app.shell.menu.map(Self.name(of:)) ?? NSNull(),
             "displayOptions": app.shell.showsDisplayOptions,
             "sheet": app.shell.sheet?.id ?? NSNull(),
+            "panel": app.shell.panels.panel?.id ?? NSNull(),
             "controlsVisible": app.shell.controlsVisible,
             "orientation": orientation.map(Self.name(of:)) ?? "unknown",
             "window": ["w": window.bounds.width, "h": window.bounds.height],
@@ -228,6 +229,7 @@ final class RemoteRouter {
         app.shell.dismissMenu()
         app.shell.showsDisplayOptions = false
         app.shell.sheet = nil
+        app.shell.panels.panel = nil
     }
 
     private func openScore(_ title: String?) throws -> Reply {
