@@ -302,7 +302,7 @@ struct DashboardTool: View {
                     }
                     .frame(minHeight: 40)
                     .contentShape(Rectangle())
-                    .onTapGesture { app.open(score) }
+                    .rowAction { app.open(score) }
                 }
             }
             .padding(.horizontal, 28)

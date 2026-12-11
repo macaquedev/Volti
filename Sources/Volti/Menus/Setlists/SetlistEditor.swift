@@ -73,7 +73,7 @@ struct SetlistEditor: View {
                         if let composer = score.composer { Text(composer).font(.footnote).foregroundStyle(.secondary) }
                     }
                     .contentShape(Rectangle())
-                    .onTapGesture { add([score]) }
+                    .rowAction { add([score]) }
                 }
             } header: {
                 HStack {

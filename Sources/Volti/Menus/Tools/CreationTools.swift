@@ -309,7 +309,7 @@ struct RearrangeTool: View {
             Text("\(page.source + 1)").font(.system(size: 13)).foregroundStyle(Theme.panel.secondaryText)
         }
         .opacity(dragging == page ? 0.4 : 1)
-        .onTapGesture { rotate(page) }
+        .rowAction { rotate(page) }
         .contextMenu {
             Button("Rotate", systemImage: "rotate.right") { rotate(page) }
             Button("Duplicate", systemImage: "plus.square.on.square") {

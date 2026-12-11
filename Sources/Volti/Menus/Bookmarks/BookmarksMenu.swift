@@ -85,10 +85,9 @@ struct BookmarksMenu: View {
         }
         .padding(.vertical, 8)
         .contentShape(Rectangle())
-        .onTapGesture {
+        .rowAction {
             if isEditing { toggle(bookmark.id) } else { jump(to: bookmark.startPage) }
         }
-        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("menu.bookmarks.row.\(bookmark.title)")
         .panelListRow(insetLeading: 20)
         .padding(.trailing, 20)
@@ -109,10 +108,9 @@ struct BookmarksMenu: View {
         }
         .frame(minHeight: 52)
         .contentShape(Rectangle())
-        .onTapGesture {
+        .rowAction {
             if isEditing { toggle(flag.id) } else { jump(to: flag.page) }
         }
-        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("menu.bookmarks.flag.\(flag.page + 1)")
         .panelListRow(insetLeading: 20)
         .padding(.trailing, 20)
@@ -132,8 +130,7 @@ struct BookmarksMenu: View {
         }
         .frame(minHeight: 52)
         .contentShape(Rectangle())
-        .onTapGesture { jump(to: entry.page) }
-        .accessibilityAddTraits(.isButton)
+        .rowAction { jump(to: entry.page) }
         .accessibilityIdentifier("menu.bookmarks.toc.\(entry.page + 1)")
         .panelListRow(insetLeading: 20)
         .padding(.trailing, 20)

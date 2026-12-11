@@ -118,8 +118,7 @@ struct SetlistContentsView: View {
         }
         .padding(.vertical, 10)
         .contentShape(Rectangle())
-        .onTapGesture { activate(item, score: score) }
-        .accessibilityAddTraits(.isButton)
+        .rowAction { activate(item, score: score) }
         .accessibilityIdentifier("menu.setlist.row.\(score?.title ?? item.placeholderTitle ?? "missing")")
         .swipeActions(edge: .trailing) {
             Button("Remove", systemImage: "minus.circle", role: .destructive) { remove([item]) }

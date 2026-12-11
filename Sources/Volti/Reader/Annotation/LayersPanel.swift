@@ -180,7 +180,7 @@ private struct LayerRow: View {
         }
         .padding(.vertical, LayersMetrics.rowPadding)
         .contentShape(Rectangle())
-        .onTapGesture { annotations.select(layer) }
+        .rowAction { annotations.select(layer) }
         .onAppear { name = layer.name }
         .onChange(of: layer.name) { _, updated in name = updated }
         .accessibilityIdentifier("annotation.layers.row.\(layer.name)")

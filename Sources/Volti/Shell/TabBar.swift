@@ -36,8 +36,7 @@ private struct TabChip: View {
         .foregroundStyle(isActive ? Theme.chrome.activeTabText : Theme.chrome.text)
         .background(isActive ? AnyShapeStyle(Theme.chrome.accent) : AnyShapeStyle(Theme.chrome.capsule), in: Capsule())
         .contentShape(Capsule())
-        .onTapGesture { tabs.activate(model.id) }
-        .accessibilityAddTraits(.isButton)
+        .rowAction { tabs.activate(model.id) }
         .accessibilityIdentifier("tab.chip")
     }
 }

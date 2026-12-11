@@ -177,8 +177,7 @@ private struct SetlistsListView: View {
         }
         .padding(.vertical, 6)
         .contentShape(Rectangle())
-        .onTapGesture { activate(setlist) }
-        .accessibilityAddTraits(.isButton)
+        .rowAction { activate(setlist) }
         .accessibilityIdentifier("menu.setlists.row.\(setlist.title)")
         .swipeActions(edge: .trailing) {
             Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [setlist] }
@@ -279,7 +278,7 @@ struct SetlistInfoSheet: View {
             if parentID == id { Image(systemName: "checkmark").foregroundStyle(Theme.chrome.accent) }
         }
         .contentShape(Rectangle())
-        .onTapGesture { parentID = id }
+        .rowAction { parentID = id }
     }
 
     private func save() {

@@ -183,8 +183,7 @@ private struct SearchResultsList: View {
             .foregroundStyle(Theme.panel.primaryText)
             .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
             .contentShape(Rectangle())
-            .onTapGesture { app.open(score, queue: queue) }
-            .accessibilityAddTraits(.isButton)
+            .rowAction { app.open(score, queue: queue) }
             .accessibilityIdentifier("menu.search.row.\(score.title)")
             .panelListRow()
     }
@@ -206,8 +205,7 @@ private struct SearchResultsList: View {
         }
         .frame(minHeight: 56)
         .contentShape(Rectangle())
-        .onTapGesture(perform: hit.action)
-        .accessibilityAddTraits(.isButton)
+        .rowAction(hit.action)
         .accessibilityIdentifier("menu.search.hit.\(hit.id)")
         .panelListRow()
     }

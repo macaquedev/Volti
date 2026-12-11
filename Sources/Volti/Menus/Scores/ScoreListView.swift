@@ -133,8 +133,7 @@ struct ScoreListView: View {
         return ScoreRowView(score: score, isEditing: isEditing, isSelected: isSelected) {
             shell.showMetadata(for: [score])
         }
-        .onTapGesture { activate(score) }
-        .accessibilityAddTraits(.isButton)
+        .rowAction { activate(score) }
         .accessibilityIdentifier("menu.scores.row.\(score.title)")
         .panelListRow(insetLeading: 20)
         .padding(.trailing, 30)
@@ -167,8 +166,7 @@ struct ScoreListView: View {
                         score: score, isEditing: isEditing,
                         isSelected: score.id.map(selection.contains) ?? false
                     )
-                    .onTapGesture { activate(score) }
-                    .accessibilityAddTraits(.isButton)
+                    .rowAction { activate(score) }
                     .accessibilityIdentifier("menu.scores.cell.\(score.title)")
                     .contextMenu { contextMenu(for: score) }
                 }

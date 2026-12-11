@@ -397,7 +397,7 @@ private struct SetlistMembershipPane: View {
                     }
                     .frame(minHeight: 52)
                     .contentShape(Rectangle())
-                    .onTapGesture { editor.setlistMembership[id] = !isMember }
+                    .rowAction { editor.setlistMembership[id] = !isMember }
                     .accessibilityAddTraits(isMember ? [.isButton, .isSelected] : .isButton)
                     .accessibilityIdentifier("menu.metadata.setlist.\(setlist.title)")
                     .panelListRow()

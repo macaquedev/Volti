@@ -78,11 +78,10 @@ struct DocumentSearchResults: View {
         }
         .padding(.vertical, 12)
         .contentShape(Rectangle())
-        .onTapGesture {
+        .rowAction {
             model.jump(match.page)
             shell.dismissMenu()
         }
-        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("menu.search.match.\(match.id)")
         .panelListRow()
     }
