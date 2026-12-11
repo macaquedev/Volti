@@ -1,0 +1,1 @@
+ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="05ac", TAG+="systemd", ENV{SYSTEMD_USER_WANTS}+="volti-refresh.service"
