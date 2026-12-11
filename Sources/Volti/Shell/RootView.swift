@@ -13,15 +13,13 @@ struct RootView: View {
     var body: some View {
         @Bindable var shell = shell
         ZStack {
-            Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? .black : UIColor(white: 0.86, alpha: 1) }).ignoresSafeArea()
+            Theme.reader.backdrop.ignoresSafeArea()
             ReaderStage().modifier(DockedSidebarInset())
-            ChromeLayer()
+            ChromeLayer().chromeSurface()
             MenuOverlay()
             if shell.showsDisplayOptions { DisplayOptionsOverlay() }
         }
-        .recordsWindowColorScheme()
-        .tint(.openScoreAccent)
-        .preferredColorScheme(preferredScheme)
+        .themedRoot(settings.interfaceStyle)
         .statusBarHidden(!settings.showStatusBar)
         .persistentSystemOverlays(.hidden)
         .task { await app.observeLibrary() }
@@ -65,14 +63,6 @@ struct RootView: View {
             Button("OK") { app.errorMessage = nil }
         } message: {
             Text(app.errorMessage ?? "")
-        }
-    }
-
-    private var preferredScheme: ColorScheme? {
-        switch settings.interfaceStyle {
-        case .system: nil
-        case .light: .light
-        case .dark: .dark
         }
     }
 
@@ -129,10 +119,10 @@ private struct ReaderContent: View {
                 ReaderRepresentable(model: model, renderer: renderer, options: options)
                     .brightness(dimsPages && colorScheme == .dark ? -0.12 : 0)
             } else if model.isLoading {
-                ProgressView().tint(.white)
+                ProgressView().tint(Theme.reader.text)
             } else {
                 ContentUnavailableView("Cannot open this PDF", systemImage: "exclamationmark.triangle")
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Theme.reader.text)
             }
         }
     }
