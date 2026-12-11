@@ -14,8 +14,9 @@ struct RootView: View {
         @Bindable var shell = shell
         ZStack {
             Color.black.ignoresSafeArea()
-            ReaderStage()
+            ReaderStage().modifier(DockedSidebarInset())
             ChromeLayer()
+            MenuOverlay()
             if shell.showsDisplayOptions { DisplayOptionsOverlay() }
         }
         .tint(.openScoreAccent)
