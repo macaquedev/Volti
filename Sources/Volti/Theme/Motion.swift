@@ -5,7 +5,9 @@ import UIKit
 // `nil` means forScore changes the state with no animation.
 enum Motion {
     // Reader chrome
-    static let chrome: Animation = .easeInOut(duration: 0.2)
+    static let chromeDuration: TimeInterval = 0.2
+    static let chrome: Animation = .easeInOut(duration: chromeDuration)
+    static let chromeCurve: UIView.AnimationOptions = .curveEaseInOut
     static let annotateEnter: Animation = .easeInOut(duration: 0.15)
     static let annotateExit: Animation? = nil
     static let utilityPanelOpen: Animation? = nil

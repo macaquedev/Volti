@@ -97,11 +97,14 @@ private struct ShellSheetContent: View {
 
 private struct ReaderStage: View {
     @Environment(TabsModel.self) private var tabs
+    @Environment(ShellModel.self) private var shell
     @Environment(ViewingSettings.self) private var settings
 
     var body: some View {
         if let model = tabs.active {
-            ReaderContent(model: model, options: settings.options, dimsPages: settings.pageDimming)
+            ReaderContent(
+                model: model, options: settings.options, dimsPages: settings.pageDimming,
+                reservesTitleBar: shell.controlsVisible && !settings.performanceMode)
                 .id(model.id)
                 .ignoresSafeArea()
         } else {
@@ -114,12 +117,13 @@ private struct ReaderContent: View {
     let model: ReaderModel
     let options: ViewingOptions
     let dimsPages: Bool
+    let reservesTitleBar: Bool
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         Group {
             if let renderer = model.renderer {
-                ReaderRepresentable(model: model, renderer: renderer, options: options)
+                ReaderRepresentable(model: model, renderer: renderer, options: options, reservesTitleBar: reservesTitleBar)
                     .brightness(dimsPages && colorScheme == .dark ? -0.12 : 0)
             } else if model.isLoading {
                 ProgressView().tint(Theme.reader.text)

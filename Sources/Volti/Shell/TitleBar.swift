@@ -6,6 +6,7 @@ enum TitleBarMetrics {
     static let capsuleSpacing: CGFloat = 12
     static let edgeInset: CGFloat = 10
     static let topInset: CGFloat = 8
+    static let readerClearance: CGFloat = topInset + height + 2
     static let iconSize: CGFloat = 22
 }
 

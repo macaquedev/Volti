@@ -29,7 +29,8 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private var pendingTap: Task<Void, Never>?
     private var suppressTapsUntil: TimeInterval = 0
     private var readerGestures: [UIGestureRecognizer] = []
-    private var contentInsets: UIEdgeInsets = .zero
+    private var reservesTitleBar = false
+    private var resizeGhost: PageCanvas?
     private var editor: AnnotationEditorView?
     private var annotations: AnnotationModel? { model.annotations }
 
@@ -79,12 +80,103 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        refit(animated: false)
+    }
+
+    func apply(reservesTitleBar reserves: Bool, animated: Bool) {
+        guard reserves != reservesTitleBar else { return }
+        reservesTitleBar = reserves
+        guard isViewLoaded, laidOutSize != .zero else { return }
+        refit(animated: animated && annotations?.isEditing != true)
+    }
+
+    private var safeAreaInsets: UIEdgeInsets { view.window?.safeAreaInsets ?? view.safeAreaInsets }
+
+    private var contentInsets: UIEdgeInsets {
+        if let annotations, annotations.isEditing {
+            let bar = AnnotationToolbarMetrics.height
+            return annotations.barAtBottom
+                ? UIEdgeInsets(top: 0, left: 0, bottom: safeAreaInsets.bottom + bar, right: 0)
+                : UIEdgeInsets(top: safeAreaInsets.top + bar, left: 0, bottom: 0, right: 0)
+        }
+        guard reservesTitleBar else { return .zero }
+        return UIEdgeInsets(top: safeAreaInsets.top + TitleBarMetrics.readerClearance, left: 0, bottom: 0, right: 0)
+    }
+
+    private func refit(animated: Bool) {
         let frame = view.bounds.inset(by: contentInsets)
         guard frame.size != laidOutSize || host.frame != frame, frame.width > 0, frame.height > 0 else { return }
+        let old = canvas
+        let oldFrame = host.frame
+        let wasAtBottom = old?.isAtBottom == true && old?.geometry.scrollsVertically == true
         host.frame = frame
-        let wasAtBottom = canvas?.isAtBottom == true && canvas?.geometry.scrollsVertically == true
         laidOutSize = frame.size
         show(position, direction: nil, anchor: wasAtBottom ? .bottom : .top)
+        guard let old, let canvas, old !== canvas else { return }
+        carryScroll(from: old, framed: oldFrame, to: canvas)
+        if animated { morph(old, framed: oldFrame, into: canvas) }
+    }
+
+    private func carryScroll(from old: PageCanvas, framed oldFrame: CGRect, to new: PageCanvas) {
+        let midScroll = new.geometry.scrollsVertically && !old.isAtTop && !old.isAtBottom
+        guard old.isZoomed || midScroll else { return }
+        if old.isZoomed { new.setZoomScale(old.zoomScale, animated: false) }
+        let scale = new.geometry.content.width / max(1, old.geometry.content.width)
+        let shift = CGPoint(x: oldFrame.minX - host.frame.minX, y: oldFrame.minY - host.frame.minY)
+        let maxX = max(0, new.contentSize.width - new.bounds.width)
+        let maxY = max(0, new.contentSize.height - new.bounds.height)
+        new.contentOffset = CGPoint(
+            x: min(maxX, max(0, old.contentOffset.x * scale - shift.x)),
+            y: min(maxY, max(0, old.contentOffset.y * scale - shift.y)))
+        if old.isZoomed { populate(new, zoom: new.zoomScale) }
+    }
+
+    private func pageRect(of target: PageCanvas) -> CGRect {
+        target.slots.map { $0.convert($0.bounds, to: host) }.reduce(CGRect.null) { $0.union($1) }
+    }
+
+    private func morph(_ ghost: PageCanvas, framed oldFrame: CGRect, into target: PageCanvas) {
+        ghost.frame = oldFrame.offsetBy(dx: -host.frame.minX, dy: -host.frame.minY)
+        host.addSubview(ghost)
+        target.isHidden = true
+        resizeGhost = ghost
+        let from = pageRect(of: ghost)
+        let to = pageRect(of: target)
+        guard !from.isEmpty, !to.isEmpty else { return settleResize() }
+        let scale = to.width / from.width
+        let centre = ghost.center
+        let destination = CGPoint(
+            x: to.midX - scale * (from.midX - centre.x),
+            y: to.midY - scale * (from.midY - centre.y))
+        host.clipsToBounds = false
+        UIView.animate(withDuration: Motion.chromeDuration, delay: 0, options: [Motion.chromeCurve]) {
+            ghost.center = destination
+            ghost.transform = CGAffineTransform(scaleX: scale, y: scale)
+        } completion: { [weak self] _ in
+            self?.host.clipsToBounds = true
+            self?.revealWhenSharp(target, replacing: ghost)
+        }
+    }
+
+    private func revealWhenSharp(_ target: PageCanvas, replacing ghost: PageCanvas, attempts: Int = 20) {
+        guard ghost === resizeGhost else { return }
+        let sharp = zip(target.slots, target.pages).allSatisfy { slot, page in
+            renderer.cachedImage(index: page, pixelSize: pixelSize(slot.bounds.size, zoom: target.zoomScale)) != nil
+        }
+        guard sharp || attempts == 0 else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self] in
+                self?.revealWhenSharp(target, replacing: ghost, attempts: attempts - 1)
+            }
+            return
+        }
+        settleResize()
+    }
+
+    private func settleResize() {
+        resizeGhost?.removeFromSuperview()
+        resizeGhost = nil
+        host.clipsToBounds = true
+        canvas?.isHidden = false
     }
 
     func apply(options newOptions: ViewingOptions) {
@@ -180,23 +272,12 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         }
     }
 
-    private var annotationInsets: UIEdgeInsets {
-        let safe = view.window?.safeAreaInsets ?? view.safeAreaInsets
-        guard let annotations, annotations.isEditing else { return .zero }
-        let bar = AnnotationToolbarMetrics.height
-        return annotations.barAtBottom
-            ? UIEdgeInsets(top: 0, left: 0, bottom: safe.bottom + bar, right: 0)
-            : UIEdgeInsets(top: safe.top + bar, left: 0, bottom: 0, right: 0)
-    }
-
     private func syncAnnotationSession() {
         let isEditing = annotations?.isEditing == true
         readerGestures.forEach { $0.isEnabled = !isEditing }
         canvas?.isEditingAnnotations = isEditing
         if !isEditing { removeEditor() }
-        let insets = annotationInsets
-        if insets != contentInsets {
-            contentInsets = insets
+        if view.bounds.inset(by: contentInsets) != host.frame {
             removeEditor()
             view.setNeedsLayout()
             view.layoutIfNeeded()
@@ -256,6 +337,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     }
 
     private func transition(to newCanvas: PageCanvas, direction: TurnDirection?) {
+        if resizeGhost != nil { settleResize() }
         let old = canvas
         canvas = newCanvas
         newCanvas.frame = host.bounds
