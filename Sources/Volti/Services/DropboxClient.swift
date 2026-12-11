@@ -61,6 +61,12 @@ actor DropboxClient {
         return entry
     }
 
+    func createFolder(path: String) async throws {
+        struct Body: Encodable { let path: String; let autorename: Bool }
+        struct Created: Decodable {}
+        let _: Created = try await rpc("files/create_folder_v2", Body(path: path, autorename: true))
+    }
+
     // MARK: Transfers
 
     func download(fileID: String, to destination: URL, progress: @escaping @Sendable (Double) -> Void) async throws -> DropboxEntry {
