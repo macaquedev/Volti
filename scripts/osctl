@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Drive a debug build of Volti on a USB-connected iPad (see DESIGN.md, "Debug remote control").
+
+Examples:
+  osctl state
+  osctl screenshot out.png
+  osctl tree [--all]
+  osctl tap --label Tools | --identifier toolbar.tools | X Y
+  osctl swipe left
+  osctl key next
+  osctl action openMenu tools
+  osctl log -n 30
+"""
+import argparse
+import base64
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+PORT = 7878
+HOST = "127.0.0.1"
+FORWARD_PIDFILE = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "osctl-iproxy.pid")
+
+
+def port_open():
+    with socket.socket() as probe:
+        probe.settimeout(0.5)
+        return probe.connect_ex((HOST, PORT)) == 0
+
+
+def start_forward():
+    iproxy = shutil.which("iproxy")
+    if not iproxy:
+        sys.exit("osctl: iproxy not found (install libimobiledevice)")
+    process = subprocess.Popen(
+        [iproxy, f"{PORT}:{PORT}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True
+    )
+    with open(FORWARD_PIDFILE, "w") as handle:
+        handle.write(str(process.pid))
+    for _ in range(20):
+        if port_open():
+            return
+        time.sleep(0.1)
+    sys.exit("osctl: iproxy did not open the local port; is the iPad connected and unlocked?")
+
+
+def stop_forward():
+    try:
+        with open(FORWARD_PIDFILE) as handle:
+            os.kill(int(handle.read()), 15)
+    except (OSError, ValueError):
+        pass
+
+
+def ensure_forward():
+    if not port_open():
+        start_forward()
+
+
+def request(payload, timeout=30):
+    ensure_forward()
+    for attempt in range(2):
+        try:
+            with socket.create_connection((HOST, PORT), timeout=5) as conn:
+                conn.settimeout(timeout)
+                conn.sendall(json.dumps(payload).encode() + b"\n")
+                chunks = []
+                while True:
+                    chunk = conn.recv(1 << 20)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    if chunk.endswith(b"\n"):
+                        break
+                data = b"".join(chunks)
+                if not data:
+                    raise ConnectionError("empty reply")
+                return json.loads(data)
+        except (OSError, ValueError):
+            if attempt == 0:
+                stop_forward()  # restart our forward once in case it went stale
+                time.sleep(0.3)
+                start_forward()
+    sys.exit("osctl: no answer from the app. Is a debug build (VOLTI_REMOTE) running in the foreground?")
+
+
+def emit(reply):
+    print(json.dumps(reply, indent=2, ensure_ascii=False))
+    if not reply.get("ok"):
+        sys.exit(1)
+
+
+def cmd_screenshot(args):
+    reply = request({"cmd": "screenshot", "scale": args.scale})
+    if reply.get("ok"):
+        with open(args.output, "wb") as handle:
+            handle.write(base64.b64decode(reply.pop("png")))
+        reply["file"] = os.path.abspath(args.output)
+    emit(reply)
+
+
+def cmd_tree(args):
+    reply = request({"cmd": "tree"})
+    if reply.get("ok") and not args.json:
+        for node in reply["nodes"]:
+            frame = node["frame"]
+            ident = node.get("identifier", "")
+            traits = ",".join(node["traits"])
+            print(
+                f'[{frame["x"]:.0f},{frame["y"]:.0f} {frame["w"]:.0f}x{frame["h"]:.0f}] '
+                f'label={node.get("label", "")!r} id={ident!r} traits={traits} type={node["type"]}'
+            )
+        print(f'{reply["count"]} elements')
+        return
+    emit(reply)
+
+
+def cmd_tap(args):
+    payload = {"cmd": "tap"}
+    if args.label:
+        payload["label"] = args.label
+    elif args.identifier:
+        payload["identifier"] = args.identifier
+    elif len(args.xy) == 2:
+        payload["x"], payload["y"] = args.xy
+    else:
+        sys.exit("osctl tap: give --label, --identifier, or X Y")
+    emit(request(payload))
+
+
+def cmd_doubletap(args):
+    emit(request({"cmd": "doubletap", "x": args.x}))
+
+
+def cmd_swipe(args):
+    emit(request({"cmd": "swipe", "direction": args.direction}))
+
+
+def cmd_key(args):
+    emit(request({"cmd": "key", "name": args.name}))
+
+
+def cmd_action(args):
+    parsed = []
+    for value in args.args:
+        try:
+            parsed.append(int(value))
+        except ValueError:
+            parsed.append(value)
+    emit(request({"cmd": "action", "name": args.name, "args": parsed}))
+
+
+def cmd_state(_):
+    emit(request({"cmd": "state"}))
+
+
+def cmd_log(args):
+    reply = request({"cmd": "log", "n": args.n})
+    if reply.get("ok"):
+        print("\n".join(reply["lines"]))
+    else:
+        emit(reply)
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog="osctl", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    shot = sub.add_parser("screenshot", help="save a PNG of the key window")
+    shot.add_argument("output")
+    shot.add_argument("--scale", type=float, default=1.0, help="pixels per point (default 1)")
+    shot.set_defaults(run=cmd_screenshot)
+
+    tree = sub.add_parser("tree", help="list accessibility elements with frames (window points)")
+    tree.add_argument("--json", action="store_true", help="raw JSON instead of one line per element")
+    tree.set_defaults(run=cmd_tree)
+
+    tap = sub.add_parser("tap", help="tap an element by label/identifier, or a point")
+    tap.add_argument("--label")
+    tap.add_argument("--identifier")
+    tap.add_argument("xy", nargs="*", type=float, help="X Y in window points")
+    tap.set_defaults(run=cmd_tap)
+
+    double = sub.add_parser("doubletap", help="double-tap the reader at window x (default centre)")
+    double.add_argument("x", nargs="?", type=float)
+    double.set_defaults(run=cmd_doubletap)
+
+    swipe = sub.add_parser("swipe", help="swipe the reader; left = next page")
+    swipe.add_argument("direction", choices=["left", "right"])
+    swipe.set_defaults(run=cmd_swipe)
+
+    key = sub.add_parser("key", help="send a pedal/keyboard command")
+    key.add_argument("name", choices=["next", "prev"])
+    key.set_defaults(run=cmd_key)
+
+    action = sub.add_parser("action", help="app-level hook: openMenu, dismissMenu, openScore, goToPage, resetUI, listScores")
+    action.add_argument("name")
+    action.add_argument("args", nargs="*")
+    action.set_defaults(run=cmd_action)
+
+    state = sub.add_parser("state", help="score, page, menu, orientation, tab count")
+    state.set_defaults(run=cmd_state)
+
+    log = sub.add_parser("log", help="tail the in-app log")
+    log.add_argument("-n", type=int, default=50)
+    log.set_defaults(run=cmd_log)
+    return parser
+
+
+if __name__ == "__main__":
+    arguments = build_parser().parse_args()
+    arguments.run(arguments)
