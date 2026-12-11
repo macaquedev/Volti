@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Usage: shot <name>  → saves iPad screenshot to the scratch shots dir and prints its path
+out="${SHOTS:-/tmp/claude-1000/s/370078103505/scratchpad/shots}/$1.png"
+timeout 30 pymobiledevice3 developer dvt screenshot --tunnel '' "$out" >/dev/null 2>&1 && echo "$out"
