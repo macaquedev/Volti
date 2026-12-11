@@ -126,12 +126,12 @@ private struct AnnotateButton: View {
 
 private struct UtilityButton: View {
     @Environment(ShellModel.self) private var shell
-    @AppStorage(AudioUtility.storageKey) private var utility = AudioUtility.metronome
+    @Environment(AudioToolsModel.self) private var audio
 
     var body: some View {
-        Button { shell.menu = shell.menu == .audio ? nil : .audio } label: { ChromeIcon(symbol: utility.symbol) }
+        Button { shell.menu = shell.menu == .audio ? nil : .audio } label: { ChromeIcon(symbol: audio.utility.symbol) }
             .buttonStyle(.plain)
-            .accessibilityLabel(utility.title)
+            .accessibilityLabel(audio.utility.title)
             .accessibilityIdentifier("toolbar.metronome")
     }
 }

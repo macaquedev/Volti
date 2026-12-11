@@ -13,6 +13,7 @@ final class AppModel {
     let shell = ShellModel()
     let tabs: TabsModel
     let faceEngine = FaceGestureEngine()
+    let audio = AudioToolsModel()
     var errorMessage: String?
 
     @ObservationIgnored private var didRestoreLastScore = false
@@ -30,6 +31,7 @@ final class AppModel {
         collections = CollectionsStore(dbQueue: queue)
         tabs = TabsModel(store: store, shell: shell)
         faceEngine.onTurn = { [weak tabs] direction in tabs?.active?.turn(direction) }
+        audio.onAutoturn = { [weak tabs] in tabs?.active?.turn(.next) }
     }
 
     private func report(_ error: Error) {

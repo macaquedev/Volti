@@ -13,6 +13,7 @@ struct VoltiApp: App {
                 .environment(app.shell)
                 .environment(app.tabs)
                 .environment(app.faceEngine)
+                .environment(app.audio)
                 #if VOLTI_REMOTE
                 .task { RemoteControl.start(app: app) }
                 #endif
