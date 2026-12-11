@@ -7,6 +7,6 @@ cd "$(dirname "$0")/.."
 sleep 5
 xtool dev build -c release --ipa
 scripts/stamp-sdk xtool/Volti.ipa
-pymobiledevice3 developer dvt kill-by-name Volti --tunnel "" >/dev/null 2>&1 || true
+scripts/close-app
 xtool install --usb xtool/Volti.ipa
 notify-send "Volti" "Re-signed and installed on iPad" 2>/dev/null || true
