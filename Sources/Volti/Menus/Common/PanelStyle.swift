@@ -248,3 +248,12 @@ struct CardHeader<Leading: View, Trailing: View>: View {
         .frame(height: 76, alignment: .top)
     }
 }
+
+extension View {
+    /// A page pushed inside a card's NavigationStack: card-coloured, with the system bar hidden.
+    func cardPage() -> some View {
+        frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(PanelPalette.card)
+            .toolbar(.hidden, for: .navigationBar)
+    }
+}
