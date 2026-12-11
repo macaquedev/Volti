@@ -93,7 +93,7 @@ struct LayersPanel: View {
 
     private var pdfRow: some View {
         HStack(spacing: 20) {
-            PageThumbnail(reader: reader, page: annotations.editingPage)
+            LayerPageThumbnail(reader: reader, page: annotations.editingPage)
             Text("PDF").font(.system(size: 18, weight: .medium)).foregroundStyle(.white)
             Spacer()
             Button { annotations.hidesPDF.toggle() } label: {
@@ -234,7 +234,7 @@ private struct LayerThumbnail: View {
     }
 }
 
-private struct PageThumbnail: View {
+private struct LayerPageThumbnail: View {
     let reader: ReaderModel
     let page: Int
     @State private var image: UIImage?

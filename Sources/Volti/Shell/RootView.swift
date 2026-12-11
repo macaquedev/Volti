@@ -14,8 +14,9 @@ struct RootView: View {
         @Bindable var shell = shell
         ZStack {
             Color.black.ignoresSafeArea()
-            ReaderStage()
+            ReaderStage().modifier(DockedSidebarInset())
             ChromeLayer()
+            MenuOverlay()
             if shell.showsDisplayOptions { DisplayOptionsOverlay() }
         }
         .tint(.openScoreAccent)
@@ -37,6 +38,14 @@ struct RootView: View {
         .onChange(of: tabs.activeID) { refreshReaderState() }
         .onChange(of: settings.keepAwake) { refreshReaderState() }
         .onChange(of: shell.menu) { _, menu in if menu == nil { tabs.active?.reclaimKeyboardFocus() } }
+        .onChange(of: shell.readerRequest) { _, request in
+            guard let request else { return }
+            shell.readerRequest = nil
+            switch request {
+            case .annotate: tabs.active?.beginAnnotating()
+            case .metronome: shell.menu = .audio
+            }
+        }
         .onAppear(perform: refreshReaderState)
         .onOpenURL { url in Task { await app.open(externalURL: url) } }
         .fileImporter(isPresented: $shell.showingImporter, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in

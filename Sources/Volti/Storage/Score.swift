@@ -21,10 +21,56 @@ struct Score: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistab
     var dropboxRev: String? = nil
     var dropboxContentHash: String? = nil
     var dropboxRemoteDeleted: Bool = false
+    var genres: String? = nil
+    var tags: String? = nil
+    var labels: String? = nil
+    var reference: String? = nil
+    var rating: Int = 0
+    var difficulty: Int = 0
+    var durationSeconds: Int? = nil
+    var tempo: Int? = nil
+    var musicalKey: String? = nil
+    var coverPage: Int = 0
+    var audioFilename: String? = nil
+    var midiProgram: Int? = nil
+    var midiChannel: Int? = nil
+    var deletedAt: Date? = nil
 
     mutating func didInsert(_ inserted: InsertionSuccess) {
         id = inserted.rowID
     }
 
     var sortableTitle: String { SortKey.title(title) }
+}
+
+extension Score {
+    var isDeleted: Bool { deletedAt != nil }
+
+    var composerList: [String] {
+        guard let name = composer?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return [] }
+        return [name]
+    }
+    var genreList: [String] { Self.values(in: genres) }
+    var tagList: [String] { Self.values(in: tags) }
+    var labelList: [String] { Self.values(in: labels) }
+
+    static func values(in field: String?) -> [String] {
+        (field ?? "")
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+    }
+
+    var fileSizeText: String { ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file) }
+}
+
+struct PageFlag: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistableRecord {
+    static let databaseTableName = "pageFlag"
+
+    var id: Int64?
+    var scoreID: Int64
+    var page: Int
+    var createdAt: Date
+
+    mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }

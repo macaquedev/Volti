@@ -46,16 +46,23 @@ enum InterfaceStyle: String, CaseIterable, Identifiable {
 }
 
 enum ScoreSort: String, CaseIterable, Identifiable {
-    case title, composer, recentlyOpened, dateAdded
+    case title, newest, tempo
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
         case .title: "Title"
-        case .composer: "Composer"
-        case .recentlyOpened: "Recently Played"
-        case .dateAdded: "Date Added"
+        case .newest: "Newest"
+        case .tempo: "Tempo"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .title: "a.circle"
+        case .newest: "doc.badge.plus"
+        case .tempo: "metronome"
         }
     }
 }

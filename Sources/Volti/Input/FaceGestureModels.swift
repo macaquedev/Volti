@@ -15,7 +15,7 @@ enum FaceGestureMode: String, Codable, CaseIterable, Identifiable, Sendable {
         switch self {
         case .headTurn: "Head turn"
         case .wink: "Wink"
-        case .mouth: "Mouth left / right"
+        case .mouth: "Mouth movement"
         }
     }
 
@@ -50,19 +50,53 @@ struct FaceSample: Sendable {
     }
 }
 
+enum FaceSide: Sendable {
+    case left, right
+}
+
 struct FaceGestureSettings: Codable, Equatable, Sendable {
     var isEnabled = false
     var mode: FaceGestureMode = .headTurn
     var sensitivities: [FaceGestureMode: Double] = [:]
+    var leftSensitivities: [FaceGestureMode: Double] = [:]
+    var rightSensitivities: [FaceGestureMode: Double] = [:]
     var baselines: [FaceGestureMode: Double] = [:]
     var swapDirections = false
+    var backwardNavigation = true
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        isEnabled = try container.decodeIfPresent(Bool.self, forKey: .isEnabled) ?? false
+        mode = try container.decodeIfPresent(FaceGestureMode.self, forKey: .mode) ?? .headTurn
+        sensitivities = try container.decodeIfPresent([FaceGestureMode: Double].self, forKey: .sensitivities) ?? [:]
+        leftSensitivities = try container.decodeIfPresent([FaceGestureMode: Double].self, forKey: .leftSensitivities) ?? [:]
+        rightSensitivities = try container.decodeIfPresent([FaceGestureMode: Double].self, forKey: .rightSensitivities) ?? [:]
+        baselines = try container.decodeIfPresent([FaceGestureMode: Double].self, forKey: .baselines) ?? [:]
+        swapDirections = try container.decodeIfPresent(Bool.self, forKey: .swapDirections) ?? false
+        backwardNavigation = try container.decodeIfPresent(Bool.self, forKey: .backwardNavigation) ?? true
+    }
 
     func sensitivity(for mode: FaceGestureMode) -> Double { sensitivities[mode] ?? 0.5 }
+
+    func sensitivity(for mode: FaceGestureMode, side: FaceSide) -> Double {
+        let perSide = side == .left ? leftSensitivities[mode] : rightSensitivities[mode]
+        return perSide ?? sensitivity(for: mode)
+    }
 
     func baseline(for mode: FaceGestureMode) -> Double { baselines[mode] ?? 0 }
 
     func threshold(for mode: FaceGestureMode) -> Double {
+        threshold(for: mode, sensitivity: sensitivity(for: mode))
+    }
+
+    func threshold(for mode: FaceGestureMode, side: FaceSide) -> Double {
+        threshold(for: mode, sensitivity: sensitivity(for: mode, side: side))
+    }
+
+    private func threshold(for mode: FaceGestureMode, sensitivity: Double) -> Double {
         let range = mode.thresholdRange
-        return range.least + (range.most - range.least) * sensitivity(for: mode)
+        return range.least + (range.most - range.least) * sensitivity
     }
 }

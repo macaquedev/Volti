@@ -75,6 +75,7 @@ enum AppDatabase {
         }
 
         CollectionsMigrations.register(in: &migrator)
+        MetadataMigrations.register(in: &migrator)
         ReaderMigrations.register(in: &migrator)
 
         return migrator

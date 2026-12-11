@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 
 enum ToolbarMenu: Hashable {
-    case scores, bookmarks, setlists, services, search, audio, tools
+    case scores, bookmarks, setlists, search, audio, tools
 }
 
 enum ShellSheet: Identifiable {
@@ -30,19 +30,22 @@ final class ShellModel {
     var showsDisplayOptions = false {
         didSet { DebugLog.write("displayOptions \(showsDisplayOptions ? "open" : "closed")") }
     }
-    var sheet: ShellSheet?
+    var sheet: ShellSheet? { didSet { routeLegacySheet() } }
+    var readerRequest: ReaderRequest?
     var showingImporter = false
 
     @ObservationIgnored let scoresMenu = ScoresMenuState()
     @ObservationIgnored let bookmarksMenu = BookmarksMenuState()
     @ObservationIgnored let setlistsMenu = SetlistsMenuState()
+    @ObservationIgnored let panelState = PanelState()
 
     func toggleControls() {
         withAnimation(.easeInOut(duration: 0.2)) { controlsVisible.toggle() }
     }
 
     func isPresented(_ target: ToolbarMenu) -> Binding<Bool> {
-        Binding(
+        if presentsOutsidePopover(target) { return .constant(false) }
+        return Binding(
             get: { self.menu == target },
             set: { presented in
                 if presented { self.menu = target } else if self.menu == target { self.menu = nil }

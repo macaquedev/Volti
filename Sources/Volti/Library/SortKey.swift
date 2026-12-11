@@ -5,6 +5,7 @@ enum SortKey {
 
     static func title(_ title: String) -> String {
         let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard UserDefaults.standard.object(forKey: SettingsKeys.ignoreArticles) as? Bool ?? true else { return trimmed }
         let lowered = trimmed.lowercased()
         for article in leadingArticles where lowered.hasPrefix(article) && lowered.count > article.count {
             return String(trimmed.dropFirst(article.count))

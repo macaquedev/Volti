@@ -95,16 +95,16 @@ private struct ScoresButton: View {
 }
 
 private struct ServicesButton: View {
-    @Environment(AppModel.self) private var app
+    @Environment(ShellModel.self) private var shell
 
     var body: some View {
-        MenuButton(menu: .services, symbol: "cloud", label: "Services", identifier: "toolbar.services") {
-            NavigationStack {
-                ServicesView(service: app.dropbox)
-                    .navigationTitle("Services")
-                    .servicesDestinations(app.dropbox)
-            }
-        }
+        Button {
+            shell.dismissMenu()
+            shell.panels.panel = .services
+        } label: { ChromeIcon(symbol: "cloud") }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Services")
+            .accessibilityIdentifier("toolbar.services")
     }
 }
 

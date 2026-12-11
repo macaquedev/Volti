@@ -3,12 +3,35 @@ import SwiftUI
 struct DropboxAccountSettingsView: View {
     let service: DropboxService
     let account: DropboxAccount
+    let onBack: () -> Void
+    @Environment(ShellModel.self) private var shell
     @State private var choosingFolder = false
 
     private var config: DropboxSyncConfig? { service.syncConfigs[account.id] }
     private var removed: [Score] { service.removedScores.filter { $0.dropboxAccountID == account.id } }
 
     var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Text(account.displayName).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                HStack {
+                    CircleIconButton(symbol: "chevron.left", label: "Back", action: onBack)
+                        .accessibilityIdentifier("menu.services.back")
+                    Spacer()
+                    CircleIconButton(symbol: "xmark", label: "Close", action: shell.dismissPanel)
+                }
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 64)
+            form
+        }
+        .sheet(isPresented: $choosingFolder) {
+            DropboxFolderPicker(service: service, account: account, onChoose: choose) { choosingFolder = false }
+        }
+        .task { await service.reloadState() }
+    }
+
+    private var form: some View {
         Form {
             Section {
                 Button("Check for Updates Now", systemImage: "arrow.triangle.2.circlepath") {
@@ -56,19 +79,9 @@ struct DropboxAccountSettingsView: View {
                 }
             }
         }
-        .navigationTitle("\(account.displayName)")
-        .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $choosingFolder) { folderPicker }
-        .task { await service.reloadState() }
-    }
-
-    private var folderPicker: some View {
-        NavigationStack {
-            let root = DropboxFolder(account: account, path: "", title: "Dropbox")
-            DropboxBrowserView(service: service, folder: root, onChoose: choose)
-                .navigationDestination(for: DropboxFolder.self) { DropboxBrowserView(service: service, folder: $0, onChoose: choose) }
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { choosingFolder = false } } }
-        }
+        .scrollContentBackground(.hidden)
+        .tint(PanelPalette.accent)
+        .frame(maxWidth: 640)
     }
 
     private func choose(_ folder: DropboxFolder) {

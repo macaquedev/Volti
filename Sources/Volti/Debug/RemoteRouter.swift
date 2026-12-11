@@ -95,6 +95,7 @@ final class RemoteRouter {
             "menu": app.shell.menu.map(Self.name(of:)) ?? NSNull(),
             "displayOptions": app.shell.showsDisplayOptions,
             "sheet": app.shell.sheet?.id ?? NSNull(),
+            "panel": app.shell.panels.panel?.id ?? NSNull(),
             "controlsVisible": app.shell.controlsVisible,
             "orientation": orientation.map(Self.name(of:)) ?? "unknown",
             "window": ["w": window.bounds.width, "h": window.bounds.height],
@@ -214,7 +215,7 @@ final class RemoteRouter {
         case "scores": shell.present(.scores)
         case "bookmarks": shell.present(.bookmarks)
         case "setlists": shell.present(.setlists)
-        case "services": shell.present(.services)
+        case "services": shell.dismissMenu(); shell.panels.panel = .services
         case "search": shell.present(.search)
         case "metronome": shell.present(.audio)
         case "tools": shell.present(.tools)
@@ -229,6 +230,7 @@ final class RemoteRouter {
         app.shell.dismissMenu()
         app.shell.showsDisplayOptions = false
         app.shell.sheet = nil
+        app.shell.panels.panel = nil
     }
 
     private func openScore(_ title: String?) throws -> Reply {
@@ -254,7 +256,6 @@ final class RemoteRouter {
         case .scores: "scores"
         case .bookmarks: "bookmarks"
         case .setlists: "setlists"
-        case .services: "services"
         case .search: "search"
         case .audio: "metronome"
         case .tools: "tools"

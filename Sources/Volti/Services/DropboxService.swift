@@ -153,6 +153,17 @@ final class DropboxService {
         }
     }
 
+    func createFolder(named name: String, in parentPath: String, account: DropboxAccount) async -> Bool {
+        guard let client = client(for: account) else { return false }
+        do {
+            try await client.createFolder(path: "\(parentPath)/\(name)")
+            return true
+        } catch {
+            noteFailure(error, account: account)
+            return false
+        }
+    }
+
     func stopTransfers() {
         transfers.cancelAll()
     }

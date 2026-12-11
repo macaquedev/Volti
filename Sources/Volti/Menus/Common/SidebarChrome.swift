@@ -1,0 +1,204 @@
+import SwiftUI
+
+/// Back button (when pushed) plus the ⋯ / Edit capsule pinned to the sidebar's top-right.
+struct SidebarTopBar<MoreMenu: View>: View {
+    let identifier: String
+    var onBack: (() -> Void)?
+    var isEditing: Binding<Bool>?
+    @ViewBuilder let moreMenu: () -> MoreMenu
+
+    var body: some View {
+        HStack {
+            if let onBack {
+                CircleIconButton(symbol: "chevron.left", label: "Back", fill: Color(white: 0.12), action: onBack)
+                    .accessibilityIdentifier("menu.\(identifier).back")
+            }
+            Spacer()
+            HStack(spacing: 0) {
+                Menu {
+                    moreMenu()
+                } label: {
+                    Image(systemName: isEditing?.wrappedValue == true ? "checkmark.circle" : "ellipsis.circle")
+                        .font(.system(size: 22, weight: .regular))
+                        .foregroundStyle(.white)
+                        .frame(width: 52, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .menuOrder(.fixed)
+                .accessibilityLabel(isEditing?.wrappedValue == true ? "Actions" : "More")
+                .accessibilityIdentifier("menu.\(identifier).more")
+                if let isEditing {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.2)) { isEditing.wrappedValue.toggle() }
+                    } label: {
+                        Image(systemName: "list.bullet")
+                            .font(.system(size: 21, weight: .medium))
+                            .foregroundStyle(isEditing.wrappedValue ? Color.red : Color.white)
+                            .frame(width: 52, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isEditing.wrappedValue ? "Done" : "Edit")
+                    .accessibilityIdentifier("menu.editMode")
+                }
+            }
+            .padding(.horizontal, 6)
+            .background(Color(white: 0.12), in: Capsule())
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 52)
+    }
+}
+
+struct SidebarTitle: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 34, weight: .bold))
+            .foregroundStyle(.white)
+            .lineLimit(2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct SegmentItem<ID: Hashable>: Identifiable {
+    let id: ID
+    let symbol: String
+    let label: String
+}
+
+/// Centred icon-only capsule; the selection is a filled pill.
+struct IconSegmentBar<ID: Hashable>: View {
+    let items: [SegmentItem<ID>]
+    @Binding var selection: ID
+    var selectedFill: Color = PanelPalette.accent
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(items) { item in
+                let isSelected = item.id == selection
+                Button { selection = item.id } label: {
+                    Image(systemName: item.symbol)
+                        .font(.system(size: 19, weight: .regular))
+                        .foregroundStyle(.white)
+                        .frame(width: 56, height: 40)
+                        .background(isSelected ? selectedFill : Color.clear, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.label)
+                .accessibilityIdentifier("segment.\(item.label.lowercased())")
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(Color(white: 0.12), in: Capsule())
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// Bottom-right floating controls: menu-specific capsule, sidebar dock toggle and resize grip.
+struct SidebarBottomBar<Leading: View>: View {
+    @ViewBuilder let leading: () -> Leading
+    @Environment(ShellModel.self) private var shell
+
+    var body: some View {
+        let panels = shell.panels
+        HStack(spacing: 14) {
+            Spacer(minLength: 0)
+            leading()
+            Button {
+                withAnimation(.easeOut(duration: 0.25)) { panels.sidebarDocked.toggle() }
+            } label: {
+                Image(systemName: "sidebar.left")
+                    .font(.system(size: 21))
+                    .foregroundStyle(.white)
+                    .frame(width: 50, height: 50)
+                    .glassCircle()
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(panels.sidebarDocked ? "Overlay sidebar" : "Dock sidebar")
+            .accessibilityIdentifier("menu.sidebarToggle")
+            ResizeGrip()
+        }
+        .padding(.leading, 12)
+        .padding(.bottom, 6)
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+/// Icon buttons sharing one glass capsule, as in the Scores and Bookmarks toolbars.
+struct GlassButtonGroup<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 4) { content() }
+            .padding(.horizontal, 8)
+            .frame(height: 50)
+            .glassCapsule()
+    }
+}
+
+struct GlassIcon: View {
+    let symbol: String
+    let label: String
+    let identifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 21))
+                .foregroundStyle(.white)
+                .frame(width: 46, height: 46)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+struct GlassCircleButton: View {
+    let symbol: String
+    let label: String
+    let identifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 21))
+                .foregroundStyle(.white)
+                .frame(width: 50, height: 50)
+                .glassCircle()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+private struct ResizeGrip: View {
+    @Environment(ShellModel.self) private var shell
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(0..<3, id: \.self) { _ in
+                Capsule().fill(Color(white: 0.42)).frame(width: 2, height: 30)
+            }
+        }
+        .frame(width: 30, height: 50)
+        .contentShape(Rectangle())
+        .gesture(
+            DragGesture(coordinateSpace: .global).onChanged { value in
+                let width = value.location.x + 20
+                shell.panels.sidebarWidth = min(PanelState.maximumSidebarWidth, max(PanelState.minimumSidebarWidth, width))
+            }
+        )
+        .accessibilityLabel("Resize sidebar")
+        .accessibilityIdentifier("menu.resizeGrip")
+    }
+}

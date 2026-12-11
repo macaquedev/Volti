@@ -1,174 +1,297 @@
 import SwiftUI
 
 struct ScoreListView: View {
+    let title: String
     let scores: [Score]
-    var fixedSort: ScoreSort?
+    var recentOnly = false
+    var showsSegments = false
+    var onBack: (() -> Void)?
 
     @Environment(AppModel.self) private var app
     @Environment(ShellModel.self) private var shell
+    @Environment(LibraryModel.self) private var library
     @Environment(ViewingSettings.self) private var settings
-    @State private var editMode: EditMode = .inactive
-    @State private var selection = Set<Score.ID>()
+    @State private var isEditing = false
+    @State private var selection = Set<Int64>()
     @State private var query = ""
     @State private var derived = ScoreListDerived()
     @State private var pendingDelete: [Score] = []
-    @State private var comingSoon: String?
-    @State private var infoScore: Score?
 
     private var state: ScoresMenuState { shell.scoresMenu }
-    private var sort: ScoreSort { fixedSort ?? state.sort }
-    private var showsGrid: Bool { state.isGrid && !editMode.isEditing }
-    private var selectedScores: [Score] { derived.visible.filter { selection.contains($0.id) } }
+    private var filter: ScoreFilter { shell.panels.scoreFilter }
+    private var showsGrid: Bool { state.layout == .grid }
+    private var flipQueue: [Score] { FlipScope.current == .always ? derived.visible : [] }
+    private var selectedScores: [Score] { derived.visible.filter { $0.id.map(selection.contains) ?? false } }
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            SidebarTopBar(identifier: "scores", onBack: onBack, isEditing: $isEditing) {
+                if isEditing { editActions } else { viewActions }
+            }
             if showsGrid { grid } else { list }
         }
-        .overlay { if derived.visible.isEmpty { emptyState } }
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find")
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                ellipsisMenu
-                EditModeButton(editMode: $editMode)
-            }
-        }
-        .environment(\.editMode, $editMode)
+        .overlay(alignment: .bottom) { bottomBar }
+        .toolbar(.hidden, for: .navigationBar)
         .onAppear(perform: recompute)
         .onChange(of: scores) { recompute() }
         .onChange(of: query) { recompute() }
-        .onChange(of: sort) { recompute() }
+        .onChange(of: state.sort) { recompute() }
+        .onChange(of: filter) { recompute() }
         .onChange(of: settings.showSectionHeaders) { recompute() }
-        .onChange(of: editMode) { if !editMode.isEditing { selection = [] } }
+        .onChange(of: isEditing) { if !isEditing { selection = [] } }
         .confirmationDialog(
-            pendingDelete.count == 1 ? "Delete \(pendingDelete[0].title)?" : "Delete \(pendingDelete.count) scores?",
+            pendingDelete.count == 1 ? "Delete \(pendingDelete[0].title)?" : "Delete \(pendingDelete.count) items?",
             isPresented: Binding(get: { !pendingDelete.isEmpty }, set: { if !$0 { pendingDelete = [] } }),
             titleVisibility: .visible
         ) {
-            Button("Delete PDF", role: .destructive) {
+            Button("Delete", role: .destructive) {
                 let doomed = pendingDelete
                 pendingDelete = []
                 selection = []
-                Task { for score in doomed { await app.delete(score) } }
+                Task { await app.moveToTrash(doomed) }
             }
         } message: {
-            Text("The file is removed from Files as well.")
+            Text("Deleted items stay in Recently Deleted (Tools ▸ Backup) for 7 days.")
         }
-        .comingSoonAlert($comingSoon)
-        .sheet(item: $infoScore) { PropertiesSheet(score: $0) }
     }
 
     private func recompute() {
-        derived = .make(scores: scores, sort: sort, query: query, groupsByLetter: settings.showSectionHeaders)
+        derived = .make(
+            scores: scores, sort: state.sort, recentOnly: recentOnly, query: query, filter: filter,
+            groupsByLetter: settings.showSectionHeaders)
     }
+
+    // MARK: Header
+
+    private var header: some View {
+        @Bindable var state = state
+        return VStack(alignment: .leading, spacing: 16) {
+            SidebarTitle(title: title)
+            FindField(text: $query, identifier: "menu.scores.find")
+            if showsSegments {
+                IconSegmentBar(items: ScoresSegment.items, selection: $state.segment)
+            }
+        }
+        .padding(.top, 4)
+        .padding(.bottom, 10)
+    }
+
+    // MARK: List
 
     private var list: some View {
         ScrollViewReader { proxy in
-            List(selection: $selection) {
+            List {
+                header
+                    .listRowSeparator(.hidden)
+                    .panelListRow(insetLeading: 20)
+                    .padding(.trailing, 20)
                 if derived.sections.isEmpty {
                     ForEach(derived.visible) { row($0) }
                 } else {
                     ForEach(derived.sections) { section in
-                        Section(section.letter) {
+                        Section {
                             ForEach(section.rows) { row($0) }
+                        } header: {
+                            PanelSectionHeader(title: section.letter)
+                                .padding(.leading, 20)
+                                .padding(.top, 14)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(PanelPalette.sidebar)
+                                .listRowInsets(EdgeInsets())
                         }
                         .id(section.letter)
                     }
                 }
+                if derived.visible.isEmpty { emptyRow }
+                Color.clear.frame(height: 72).listRowSeparator(.hidden).panelListRow()
             }
-            .listStyle(.plain)
+            .darkPanelList()
             .overlay(alignment: .trailing) {
-                if settings.showIndexStrip, !derived.sections.isEmpty {
+                if settings.showIndexStrip, !derived.sections.isEmpty, query.isEmpty {
                     AlphabetIndexStrip(letters: derived.sections.map(\.letter)) { letter in
                         proxy.scrollTo(letter, anchor: .top)
                     }
-                    .padding(.vertical, 8)
+                    .padding(.trailing, 4)
+                    .padding(.vertical, 120)
                 }
             }
         }
     }
 
-    private var grid: some View {
-        ScrollView {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 12)], spacing: 14) {
-                ForEach(derived.visible) { score in
-                    ScoreGridCell(score: score)
-                        .onTapGesture { app.open(score, queue: derived.visible) }
-                        .accessibilityAddTraits(.isButton)
-                        .accessibilityIdentifier("menu.scores.cell.\(score.title)")
-                        .contextMenu { contextMenu(for: score) }
-                }
-            }
-            .padding(16)
-        }
+    private var emptyRow: some View {
+        Text(query.isEmpty ? (filter.isActive ? "No scores match the filters." : "No scores") : "No results for \u{201C}\(query)\u{201D}")
+            .font(.system(size: 17))
+            .foregroundStyle(PanelPalette.secondaryText)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.vertical, 30)
+            .listRowSeparator(.hidden)
+            .panelListRow()
     }
 
     private func row(_ score: Score) -> some View {
-        ScoreRowView(score: score) { infoScore = score }
-            .modifier(OpenOnTap(isEnabled: !editMode.isEditing) { app.open(score, queue: derived.visible) })
-            .accessibilityIdentifier("menu.scores.row.\(score.title)")
-            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [score] }
-                ShareLink(item: app.store.fileURL(for: score)) { Label("Share", systemImage: "square.and.arrow.up") }
-                    .tint(.blue)
-            }
-            .contextMenu { contextMenu(for: score) }
+        let isSelected = score.id.map(selection.contains) ?? false
+        return ScoreRowView(score: score, isEditing: isEditing, isSelected: isSelected) {
+            shell.showMetadata(for: [score])
+        }
+        .onTapGesture { activate(score) }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("menu.scores.row.\(score.title)")
+        .panelListRow(insetLeading: 20)
+        .padding(.trailing, 30)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [score] }
+                .disabled(Restrictions.preventsDeleting)
+            ShareLink(item: app.store.fileURL(for: score)) { Label("Share", systemImage: "square.and.arrow.up") }
+                .tint(.blue)
+        }
+        .contextMenu { contextMenu(for: score) }
     }
+
+    private func activate(_ score: Score) {
+        guard isEditing else {
+            app.open(score, queue: flipQueue)
+            return
+        }
+        guard let id = score.id else { return }
+        if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+    }
+
+    // MARK: Grid
+
+    private var grid: some View {
+        ScrollView {
+            header.padding(.horizontal, 20)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 108), spacing: 14)], spacing: 18) {
+                ForEach(derived.visible) { score in
+                    ScoreGridCell(
+                        score: score, isEditing: isEditing,
+                        isSelected: score.id.map(selection.contains) ?? false
+                    )
+                    .onTapGesture { activate(score) }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityIdentifier("menu.scores.cell.\(score.title)")
+                    .contextMenu { contextMenu(for: score) }
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.bottom, 90)
+        }
+    }
+
+    // MARK: Menus
 
     @ViewBuilder
     private func contextMenu(for score: Score) -> some View {
-        Button("Open", systemImage: "doc") { app.open(score, queue: derived.visible) }
+        Button("Open", systemImage: "doc") { app.open(score, queue: flipQueue) }
         Button("Open in New Tab", systemImage: "plus.square.on.square") {
-            app.open(score, queue: derived.visible, inNewTab: true)
+            app.open(score, queue: flipQueue, inNewTab: true)
         }
-        Button("Properties", systemImage: "info.circle") { infoScore = score }
+        Button("Info", systemImage: "info.circle") { shell.showMetadata(for: [score]) }
+        Menu("Add to Setlist", systemImage: "music.note.list") {
+            ForEach(library.setlists.filter { !$0.isFolder }) { setlist in
+                Button(setlist.title) { add([score], to: setlist) }
+            }
+        }
         ShareLink(item: app.store.fileURL(for: score))
         Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [score] }
-    }
-
-    @ViewBuilder
-    private var ellipsisMenu: some View {
-        Menu {
-            if editMode.isEditing { editActions } else { viewActions }
-        } label: {
-            Image(systemName: "ellipsis.circle")
-        }
-        .accessibilityIdentifier("menu.scores.more")
+                .disabled(Restrictions.preventsDeleting)
     }
 
     @ViewBuilder
     private var viewActions: some View {
         @Bindable var state = state
-        if fixedSort == nil {
-            Picker("Sort", selection: $state.sort) {
-                ForEach(ScoreSort.allCases) { Label($0.title, systemImage: "arrow.up.arrow.down") .tag($0) }
+        Section("Sorting") {
+            Picker("Sorting", selection: $state.sort) {
+                ForEach(ScoreSort.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
             }
+            .pickerStyle(.inline)
         }
-        Picker("View", selection: $state.isGrid) {
-            Label("List", systemImage: "list.bullet").tag(false)
-            Label("Grid", systemImage: "square.grid.2x2").tag(true)
+        Section("Filters") {
+            Button { shell.present(.filters) } label: {
+                Label(filter.isActive ? "Filters (On)" : "Filters", systemImage: "line.3.horizontal.decrease.circle")
+            }
+            .accessibilityIdentifier("menu.scores.filters")
         }
-        Divider()
-        Button("Import…", systemImage: "square.and.arrow.down") { shell.showingImporter = true }
+        Section("Layout") {
+            Picker("Layout", selection: $state.layout) {
+                Label("List View", systemImage: "line.3.horizontal").tag(ScoreLayout.list)
+                Label("Grid View", systemImage: "square.grid.3x3").tag(ScoreLayout.grid)
+            }
+            .pickerStyle(.inline)
+        }
     }
 
     @ViewBuilder
     private var editActions: some View {
-        let hasSelection = !selection.isEmpty
-        Button("Select All") { selection = Set(derived.visible.map(\.id)) }
-        Button("Select None") { selection = [] }
-        ShareLink(items: selectedScores.map { app.store.fileURL(for: $0) }) { Label("Share", systemImage: "square.and.arrow.up") }
-            .disabled(!hasSelection)
-        Button("Edit", systemImage: "pencil") { comingSoon = "Edit" }.disabled(!hasSelection)
-        Button("Copy", systemImage: "doc.on.doc") { comingSoon = "Copy" }.disabled(!hasSelection)
-        Button("Fetch", systemImage: "arrow.down.circle") { comingSoon = "Fetch" }.disabled(!hasSelection)
-        Button("Merge", systemImage: "arrow.triangle.merge") { comingSoon = "Merge" }.disabled(selection.count < 2)
-        Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = selectedScores }.disabled(!hasSelection)
+        let chosen = selectedScores
+        Section {
+            Button("Select All", systemImage: "checkmark.circle") { selection = Set(derived.visible.compactMap(\.id)) }
+            Button("Select None", systemImage: "circle") { selection = [] }
+        }
+        Section {
+            ShareLink(items: chosen.map { app.store.fileURL(for: $0) }) {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
+            .disabled(chosen.isEmpty)
+            Button("Edit", systemImage: "pencil") { shell.showMetadata(for: chosen) }
+                .disabled(chosen.isEmpty)
+            Button("Copy", systemImage: "doc.on.doc") { Task { await app.duplicate(chosen) } }
+                .disabled(chosen.isEmpty)
+            Button("Fetch", systemImage: "arrow.down.doc") { Task { await app.fetchEmbeddedMetadata(chosen) } }
+                .disabled(chosen.isEmpty)
+            Button("Merge", systemImage: "arrow.triangle.merge") {
+                Task {
+                    await app.merge(chosen)
+                    isEditing = false
+                }
+            }
+            .disabled(chosen.count < 2)
+            Menu("Add to Setlist", systemImage: "music.note.list") {
+                ForEach(library.setlists.filter { !$0.isFolder }) { setlist in
+                    Button(setlist.title) { add(chosen, to: setlist) }
+                }
+            }
+            .disabled(chosen.isEmpty)
+        }
+        Section {
+            Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = chosen }
+                .disabled(chosen.isEmpty || Restrictions.preventsDeleting)
+        }
     }
 
-    private var emptyState: some View {
-        ContentUnavailableView(
-            query.isEmpty ? "No Scores" : "No Results",
-            systemImage: "music.note.list",
-            description: Text(query.isEmpty ? "Import PDFs or add them through the Files app." : "Nothing matches \"\(query)\"."))
+    private var bottomBar: some View { ScoresBottomBar() }
+
+    private func add(_ scores: [Score], to setlist: Setlist) {
+        guard let setlistID = setlist.id else { return }
+        let collections = app.collections
+        let ids = scores.compactMap(\.id)
+        Task { try? await collections.append(scoreIDs: ids, to: setlistID) }
+    }
+}
+
+struct ScoresBottomBar: View {
+    @Environment(ShellModel.self) private var shell
+
+    var body: some View {
+        SidebarBottomBar {
+            GlassButtonGroup {
+                GlassIcon(symbol: "tray.and.arrow.down", label: "Import", identifier: "menu.scores.import") {
+                    shell.showingImporter = true
+                }
+                Menu {
+                    Section("Libraries") {
+                        Button("Library", systemImage: "checkmark") {}
+                    }
+                    Button("Recently Deleted", systemImage: "trash") { shell.present(.backups) }
+                } label: {
+                    Image(systemName: "books.vertical")
+                        .font(.system(size: 21))
+                        .foregroundStyle(.white)
+                        .frame(width: 46, height: 46)
+                }
+                .accessibilityLabel("Libraries")
+                .accessibilityIdentifier("menu.scores.libraries")
+            }
+        }
     }
 }

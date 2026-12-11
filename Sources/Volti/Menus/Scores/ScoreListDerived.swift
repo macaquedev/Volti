@@ -4,29 +4,38 @@ struct ScoreListDerived {
     var visible: [Score] = []
     var sections: [IndexedSection<Score>] = []
 
-    static func make(scores: [Score], sort: ScoreSort, query: String, groupsByLetter: Bool) -> ScoreListDerived {
+    static func make(
+        scores: [Score], sort: ScoreSort, recentOnly: Bool, query: String, filter: ScoreFilter, groupsByLetter: Bool
+    ) -> ScoreListDerived {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filtered = trimmed.isEmpty ? scores : scores.filter {
-            $0.title.localizedCaseInsensitiveContains(trimmed)
-                || ($0.composer?.localizedCaseInsensitiveContains(trimmed) ?? false)
+        let filtered = scores.filter { score in
+            filter.matches(score)
+                && (trimmed.isEmpty
+                    || score.title.localizedCaseInsensitiveContains(trimmed)
+                    || (score.composer?.localizedCaseInsensitiveContains(trimmed) ?? false))
         }
         let ordered: [Score]
-        switch sort {
-        case .title:
-            ordered = filtered
-        case .composer:
-            ordered = filtered.sorted { lhs, rhs in
-                let left = lhs.composer ?? "\u{10FFFF}", right = rhs.composer ?? "\u{10FFFF}"
-                let order = left.localizedStandardCompare(right)
-                return order == .orderedSame ? lhs.sortableTitle.localizedStandardCompare(rhs.sortableTitle) == .orderedAscending : order == .orderedAscending
-            }
-        case .recentlyOpened:
+        if recentOnly {
             ordered = filtered.filter { $0.lastOpenedAt != nil }
                 .sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) }
-        case .dateAdded:
-            ordered = filtered.sorted { $0.addedAt > $1.addedAt }
+        } else {
+            switch sort {
+            case .title:
+                ordered = filtered
+            case .newest:
+                ordered = filtered.sorted { $0.addedAt > $1.addedAt }
+            case .tempo:
+                ordered = filtered.sorted { lhs, rhs in
+                    switch (lhs.tempo, rhs.tempo) {
+                    case let (left?, right?): left == right ? lhs.sortableTitle < rhs.sortableTitle : left < right
+                    case (.some, nil): true
+                    case (nil, .some): false
+                    case (nil, nil): lhs.sortableTitle.localizedStandardCompare(rhs.sortableTitle) == .orderedAscending
+                    }
+                }
+            }
         }
-        let sections = sort == .title && trimmed.isEmpty && groupsByLetter ? SectionBuilder.sections(from: ordered) : []
-        return ScoreListDerived(visible: ordered, sections: sections)
+        let grouped = !recentOnly && sort == .title && groupsByLetter
+        return ScoreListDerived(visible: ordered, sections: grouped ? SectionBuilder.sections(from: ordered) : [])
     }
 }

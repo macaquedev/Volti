@@ -2,71 +2,120 @@ import SwiftUI
 
 struct SearchPanel: View {
     @Environment(ShellModel.self) private var shell
+    @Environment(TabsModel.self) private var tabs
     @State private var query = ""
+    @State private var documentQuery: String?
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Find", text: $query)
-                        .focused($isFocused)
-                        .accessibilityIdentifier("menu.search.field")
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    if !query.isEmpty {
-                        Button("Clear", systemImage: "xmark.circle.fill") { query = "" }
-                            .labelStyle(.iconOnly).foregroundStyle(.secondary)
-                            .accessibilityIdentifier("menu.search.clear")
-                    }
-                }
-                .padding(10)
-                .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 10))
-                .padding(.horizontal, 16).padding(.vertical, 8)
-                SearchResultsList(query: query)
+        VStack(spacing: 0) {
+            header
+            if let documentQuery, let model = tabs.active {
+                DocumentSearchResults(model: model, query: documentQuery)
+            } else {
+                FindField(text: $query, prompt: "", identifier: "menu.search.field", focus: $isFocused)
+                    .padding(.horizontal, 8)
+                    .padding(.bottom, 14)
+                SearchResultsList(query: query) { documentQuery = query }
             }
-            .navigationTitle("Search")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    NavigationLink { SearchSettingsView() } label: { Image(systemName: "gearshape") }
-                        .accessibilityLabel("Search settings")
-                        .accessibilityIdentifier("menu.search.settings")
+        }
+        .background(Color.black.ignoresSafeArea())
+        .environment(\.colorScheme, .dark)
+        .onAppear { isFocused = true }
+    }
+
+    private var header: some View {
+        ZStack {
+            Text(documentQuery.map { "\u{2018}\($0)\u{2019}" } ?? "Search")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(.white)
+            HStack(spacing: 12) {
+                if documentQuery != nil {
+                    CircleIconButton(symbol: "chevron.left", label: "Back") { documentQuery = nil }
+                        .accessibilityIdentifier("menu.search.back")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Close", systemImage: "xmark") { shell.dismissMenu() }.labelStyle(.iconOnly)
-                        .accessibilityIdentifier("menu.search.close")
-                }
+                Spacer()
+                SearchScopeMenu()
+                CircleIconButton(symbol: "xmark", label: "Close") { shell.dismissMenu() }
+                    .accessibilityIdentifier("menu.search.close")
             }
-            .onAppear { isFocused = true }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 60)
+    }
+}
+
+enum SearchCategory: String, CaseIterable, Identifiable {
+    case scores, composers, genres, tags, labels, setlists, bookmarks, actions
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+
+    var symbol: String {
+        switch self {
+        case .scores: "doc"
+        case .composers: "signature"
+        case .genres: "theatermasks"
+        case .tags: "circle.grid.2x1"
+        case .labels: "tag"
+        case .setlists: "music.note.list"
+        case .bookmarks: "book"
+        case .actions: "bolt"
         }
     }
+
+    var storageKey: String { "search.include.\(rawValue)" }
+
+    var isIncluded: Bool { UserDefaults.standard.object(forKey: storageKey) as? Bool ?? true }
+}
+
+private struct SearchScopeMenu: View {
+    @State private var revision = 0
+
+    var body: some View {
+        Menu {
+            Section("Search Results") {
+                ForEach(SearchCategory.allCases) { category in
+                    Toggle(isOn: Binding(
+                        get: { _ = revision; return category.isIncluded },
+                        set: { UserDefaults.standard.set($0, forKey: category.storageKey); revision += 1 })
+                    ) {
+                        Label(category.title, systemImage: category.symbol)
+                    }
+                }
+            }
+        } label: {
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .background(PanelPalette.control, in: Circle())
+                .overlay(Circle().strokeBorder(.white.opacity(0.08)))
+        }
+        .menuActionDismissBehavior(.disabled)
+        .accessibilityLabel("Search options")
+        .accessibilityIdentifier("menu.search.settings")
+    }
+}
+
+private struct SearchHit: Identifiable {
+    let id: String
+    let symbol: String
+    let title: String
+    let subtitle: String?
+    let action: () -> Void
 }
 
 private struct SearchResultsList: View {
     let query: String
+    let onFindInDocument: () -> Void
     @Environment(AppModel.self) private var app
     @Environment(LibraryModel.self) private var library
     @Environment(ShellModel.self) private var shell
+    @Environment(TabsModel.self) private var tabs
     @Environment(ViewingSettings.self) private var settings
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
-
-    private func matches(_ text: String?) -> Bool { text?.localizedCaseInsensitiveContains(trimmed) ?? false }
-
-    private var items: [Score] { library.scoresByTitle.filter { matches($0.title) || matches($0.composer) } }
-
-    private var composers: [String] {
-        Set(library.scores.compactMap(\.composer)).filter { matches($0) }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-    }
-
-    private var setlists: [Setlist] { library.setlists.filter { !$0.isFolder && matches($0.title) } }
-    private var bookmarks: [PageBookmark] { library.bookmarks.filter { matches($0.title) } }
-
-    private var actions: [SearchAction] {
-        SearchAction.all.filter { matches($0.title) }
-    }
 
     private var recent: [Score] {
         Array(library.scores.filter { $0.lastOpenedAt != nil }
@@ -78,145 +127,192 @@ private struct SearchResultsList: View {
         List {
             if trimmed.isEmpty {
                 if !recent.isEmpty {
-                    Section("Recently Played") { ForEach(recent) { scoreRow($0, queue: recent) } }
+                    section("Recently Played") {
+                        ForEach(recent) { plainRow($0, queue: recent) }
+                    }
                 }
-                Section("Scores") { ForEach(library.scoresByTitle) { scoreRow($0, queue: library.scoresByTitle) } }
+                section("All Scores") {
+                    ForEach(library.scoresByTitle) { plainRow($0, queue: library.scoresByTitle) }
+                }
             } else {
-                if !items.isEmpty { Section("Items") { ForEach(items) { scoreRow($0, queue: items) } } }
-                if !composers.isEmpty {
-                    Section("Composers") {
-                        ForEach(composers, id: \.self) { composer in
-                            Label(composer, systemImage: "person.crop.rectangle")
-                                .contentShape(Rectangle())
-                                .onTapGesture { showComposer(composer) }
-                        }
+                if tabs.active != nil {
+                    section("This Document") {
+                        hitRow(SearchHit(
+                            id: "document", symbol: "doc.text.magnifyingglass",
+                            title: "Find \u{2018}\(trimmed)\u{2019} in the current document\u{2026}", subtitle: nil,
+                            action: onFindInDocument))
+                        .listRowSeparator(.hidden)
+                        .accessibilityIdentifier("menu.search.findInDocument")
                     }
                 }
-                if !setlists.isEmpty {
-                    Section("Setlists") {
-                        ForEach(setlists) { setlist in
-                            Label(setlist.title, systemImage: "music.note.list")
-                                .contentShape(Rectangle())
-                                .onTapGesture { showSetlist(setlist) }
-                        }
-                    }
-                }
-                if !actions.isEmpty {
-                    Section("Actions") {
-                        ForEach(actions) { action in
-                            Label(action.title, systemImage: action.symbol)
-                                .contentShape(Rectangle())
-                                .onTapGesture { perform(action) }
-                        }
-                    }
-                }
-                if !bookmarks.isEmpty {
-                    Section("Bookmarks") {
-                        ForEach(bookmarks) { bookmark in
-                            VStack(alignment: .leading) {
-                                Text(bookmark.title)
-                                Text(library.score(id: bookmark.scoreID)?.title ?? "").font(.footnote).foregroundStyle(.secondary)
-                            }
-                            .contentShape(Rectangle())
-                            .onTapGesture { open(bookmark) }
-                        }
+                let hits = results
+                section("Search Results") {
+                    ForEach(hits) { hitRow($0) }
+                    if hits.isEmpty {
+                        Text("No results")
+                            .font(.system(size: 17))
+                            .foregroundStyle(PanelPalette.secondaryText)
+                            .listRowSeparator(.hidden)
+                            .panelListRow()
                     }
                 }
             }
         }
-        .listStyle(.plain)
-        .overlay {
-            if !trimmed.isEmpty && items.isEmpty && composers.isEmpty && setlists.isEmpty && actions.isEmpty && bookmarks.isEmpty {
-                ContentUnavailableView.search(text: trimmed)
-            }
+        .darkPanelList()
+        .contentMargins(.horizontal, 85, for: .scrollContent)
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        Section {
+            content()
+        } header: {
+            PanelSectionHeader(title: title)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
+                .background(Color.black)
+                .listRowInsets(EdgeInsets())
         }
     }
 
-    private func scoreRow(_ score: Score, queue: [Score]) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(score.title).lineLimit(1)
-            if let composer = score.composer, !composer.isEmpty {
-                Text(composer).font(.footnote).foregroundStyle(.secondary)
+    private func plainRow(_ score: Score, queue: [Score]) -> some View {
+        Text(score.title)
+            .font(.system(size: 17))
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { app.open(score, queue: queue) }
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("menu.search.row.\(score.title)")
+            .panelListRow()
+    }
+
+    private func hitRow(_ hit: SearchHit) -> some View {
+        HStack(spacing: 18) {
+            Image(systemName: hit.symbol)
+                .font(.system(size: 26, weight: .light))
+                .foregroundStyle(PanelPalette.accent)
+                .frame(width: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(hit.title).font(.system(size: 17)).foregroundStyle(.white)
+                if let subtitle = hit.subtitle {
+                    Text(subtitle).font(.system(size: 15)).foregroundStyle(PanelPalette.secondaryText)
+                }
             }
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+            Spacer(minLength: 0)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(minHeight: 56)
         .contentShape(Rectangle())
-        .onTapGesture { app.open(score, queue: queue) }
+        .onTapGesture(perform: hit.action)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("menu.search.hit.\(hit.id)")
+        .panelListRow()
     }
 
-    private func showComposer(_ composer: String) {
-        shell.scoresMenu.segment = .composers
-        shell.scoresMenu.path = .init([CategoryRoute(segment: .composers, name: composer)])
+    private func matches(_ text: String?) -> Bool { text?.localizedCaseInsensitiveContains(trimmed) ?? false }
+
+    private var results: [SearchHit] {
+        var hits: [SearchHit] = []
+        if SearchCategory.scores.isIncluded {
+            let scores = library.scoresByTitle.filter { matches($0.title) }
+            hits += scores.map { score in
+                SearchHit(id: "score-\(score.id ?? 0)", symbol: "doc", title: score.title, subtitle: nil) {
+                    app.open(score, queue: scores)
+                }
+            }
+        }
+        for segment in [ScoresSegment.composers, .genres, .tags, .labels] {
+            guard SearchCategory(rawValue: segment.rawValue)?.isIncluded ?? true else { continue }
+            let names = Set(library.scores.flatMap(segment.values(of:))).filter(matches)
+            hits += names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { name in
+                SearchHit(id: "\(segment.rawValue)-\(name)", symbol: segment.symbol, title: name, subtitle: segment.title) {
+                    show(segment, name)
+                }
+            }
+        }
+        if SearchCategory.setlists.isIncluded {
+            hits += library.setlists.filter { !$0.isFolder && matches($0.title) }.map { setlist in
+                SearchHit(id: "setlist-\(setlist.id ?? 0)", symbol: "music.note.list", title: setlist.title, subtitle: "Setlists") {
+                    showSetlist(setlist)
+                }
+            }
+        }
+        if SearchCategory.bookmarks.isIncluded {
+            hits += library.bookmarks.filter { matches($0.title) }.compactMap { bookmark in
+                guard let score = library.score(id: bookmark.scoreID) else { return nil }
+                return SearchHit(id: "bookmark-\(bookmark.id ?? 0)", symbol: "book", title: bookmark.title, subtitle: "Bookmarks \u{00B7} \(score.title)") {
+                    tabs.open(score, queue: library.scoresByTitle, startPage: bookmark.startPage)
+                    shell.dismissMenu()
+                }
+            }
+        }
+        if SearchCategory.actions.isIncluded {
+            hits += SearchAction.allCases.filter { matches($0.title) }.map { action in
+                SearchHit(id: "action-\(action.rawValue)", symbol: action.symbol, title: action.title, subtitle: "Actions") {
+                    perform(action)
+                }
+            }
+        }
+        return hits
+    }
+
+    private func show(_ segment: ScoresSegment, _ name: String) {
+        shell.scoresMenu.segment = segment
+        shell.scoresMenu.path = NavigationPath([CategoryRoute(segment: segment, name: name)])
         shell.present(.scores)
     }
 
     private func showSetlist(_ setlist: Setlist) {
-        shell.setlistsMenu.path = .init([SetlistRoute(id: setlist.id ?? 0)])
+        guard let id = setlist.id else { return }
+        shell.setlistsMenu.path = NavigationPath([SetlistRoute(id: id)])
         shell.present(.setlists)
     }
 
-    private func open(_ bookmark: PageBookmark) {
-        guard let score = library.score(id: bookmark.scoreID) else { return }
-        app.tabs.open(score, queue: library.scoresByTitle, startPage: bookmark.startPage)
-        shell.dismissMenu()
-    }
-
     private func perform(_ action: SearchAction) {
-        shell.dismissMenu()
         switch action {
-        case .displayOptions: shell.showsDisplayOptions = true
-        case .import: shell.showingImporter = true
-        case .scores: shell.present(.scores)
-        case .settings: shell.present(.tools)
+        case .displayOptions:
+            shell.dismissMenu()
+            shell.showsDisplayOptions = true
+        case .import:
+            shell.dismissMenu()
+            shell.showingImporter = true
+        case .settings: shell.present(.settings(.root))
+        case .services: shell.present(.services)
+        case .backups: shell.present(.backups)
+        case .annotate: shell.request(.annotate)
+        case .metronome: shell.request(.metronome)
         }
     }
 }
 
 private enum SearchAction: String, CaseIterable, Identifiable {
-    case displayOptions, `import`, scores, settings
+    case displayOptions, `import`, settings, services, backups, annotate, metronome
 
     var id: String { rawValue }
-
-    static var all: [SearchAction] { allCases }
 
     var title: String {
         switch self {
         case .displayOptions: "Display Options"
         case .import: "Import"
-        case .scores: "Scores"
         case .settings: "Settings"
+        case .services: "Services"
+        case .backups: "Backups"
+        case .annotate: "Annotate"
+        case .metronome: "Metronome"
         }
     }
 
     var symbol: String {
         switch self {
         case .displayOptions: "circle.grid.3x3"
-        case .import: "square.and.arrow.down"
-        case .scores: "music.note"
+        case .import: "tray.and.arrow.down"
         case .settings: "switch.2"
+        case .services: "cloud"
+        case .backups: "clock"
+        case .annotate: "scribble"
+        case .metronome: "metronome"
         }
-    }
-}
-
-private struct SearchSettingsView: View {
-    @Environment(ViewingSettings.self) private var settings
-
-    var body: some View {
-        @Bindable var settings = settings
-        Form {
-            Section("Recent Items") {
-                Stepper("Show recent items: \(settings.showRecentItems)", value: $settings.showRecentItems, in: 0...20)
-            }
-            Section("Search Results") {
-                ForEach(["Items", "Text", "Composers", "Genres", "Tags", "Labels", "Setlists", "Actions", "Bookmarks"], id: \.self) { type in
-                    Toggle(type, isOn: .constant(true)).disabled(true)
-                }
-            }
-            Section("Bookmarks") {
-                Toggle("Suggest page numbers from PDF text", isOn: .constant(false)).disabled(true)
-            }
-        }
-        .navigationTitle("Search Settings")
-        .navigationBarTitleDisplayMode(.inline)
     }
 }

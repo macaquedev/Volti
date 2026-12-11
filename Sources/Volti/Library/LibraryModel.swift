@@ -11,6 +11,8 @@ final class LibraryModel {
     private(set) var setlists: [Setlist] = []
     private(set) var setlistItems: [SetlistItem] = []
     private(set) var bookmarks: [PageBookmark] = []
+    private(set) var flags: [PageFlag] = []
+    private(set) var trashedScores: [Score] = []
     private(set) var hasLoaded = false
 
     func score(id: Int64?) -> Score? { id.flatMap { scoresByID[$0] } }
@@ -27,10 +29,16 @@ final class LibraryModel {
         bookmarks.filter { $0.scoreID == scoreID }.sorted { $0.startPage < $1.startPage }
     }
 
+    func flags(for scoreID: Int64?) -> [PageFlag] {
+        flags.filter { $0.scoreID == scoreID }.sorted { $0.page < $1.page }
+    }
+
     func observe(_ dbQueue: DatabaseQueue) async {
         let observation = ValueObservation.tracking { db in
             Snapshot(
-                scores: try Score.fetchAll(db),
+                scores: try Score.filter(Column("deletedAt") == nil).fetchAll(db),
+                trashed: try Score.filter(Column("deletedAt") != nil).order(Column("deletedAt").desc).fetchAll(db),
+                flags: try PageFlag.fetchAll(db),
                 setlists: try Setlist.order(Column("position")).fetchAll(db),
                 items: try SetlistItem.fetchAll(db),
                 bookmarks: try PageBookmark.fetchAll(db))
@@ -41,6 +49,8 @@ final class LibraryModel {
                 if snapshot.setlists != setlists { setlists = snapshot.setlists }
                 if snapshot.items != setlistItems { setlistItems = snapshot.items }
                 if snapshot.bookmarks != bookmarks { bookmarks = snapshot.bookmarks }
+                if snapshot.flags != flags { flags = snapshot.flags }
+                if snapshot.trashed != trashedScores { trashedScores = snapshot.trashed }
                 hasLoaded = true
             }
         } catch {}
@@ -56,6 +66,8 @@ final class LibraryModel {
 
     private struct Snapshot: Sendable {
         let scores: [Score]
+        let trashed: [Score]
+        let flags: [PageFlag]
         let setlists: [Setlist]
         let items: [SetlistItem]
         let bookmarks: [PageBookmark]

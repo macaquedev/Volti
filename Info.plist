@@ -5,9 +5,9 @@
 	<key>CFBundleDisplayName</key>
 	<string>Volti</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Volti uses the TrueDepth camera to turn pages with face gestures.</string>
+	<string>Volti uses the camera to turn pages with face gestures and to scan paper music.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Volti listens to your instrument to show tuning in the Tuner.</string>
+	<string>Volti uses the microphone for the Tuner and to record practice takes.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

@@ -18,6 +18,7 @@ struct SetlistsMenu: View {
                     }
                 }
         }
+        .tint(PanelPalette.accent)
     }
 }
 
@@ -27,11 +28,12 @@ private struct SetlistsListView: View {
     @Environment(AppModel.self) private var app
     @Environment(LibraryModel.self) private var library
     @Environment(ShellModel.self) private var shell
-    @State private var editMode: EditMode = .inactive
-    @State private var query = ""
+    @State private var isEditing = false
+    @State private var selection = Set<Int64>()
     @State private var creating: Creation?
     @State private var newName = ""
     @State private var infoSetlist: Setlist?
+    @State private var pendingDelete: [Setlist] = []
 
     private enum Creation: Identifiable {
         case setlist, folder
@@ -40,11 +42,10 @@ private struct SetlistsListView: View {
 
     private var rows: [Setlist] {
         let siblings = library.setlists.filter { $0.parentID == parentID }
-        let filtered = query.isEmpty ? siblings : siblings.filter { $0.title.localizedCaseInsensitiveContains(query) }
         switch shell.setlistsMenu.sort {
-        case .manual: return filtered.sorted { $0.position < $1.position }
-        case .alphabetical: return filtered.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        case .fresh: return filtered.sorted { lastPlayed($0) < lastPlayed($1) }
+        case .manual: return siblings.sorted { $0.position < $1.position }
+        case .alphabetical: return siblings.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        case .fresh: return siblings.sorted { lastPlayed($0) < lastPlayed($1) }
         }
     }
 
@@ -53,85 +54,156 @@ private struct SetlistsListView: View {
     }
 
     var body: some View {
-        List {
-            ForEach(rows) { setlist in
-                NavigationLink(value: SetlistRoute(id: setlist.id ?? 0)) { row(setlist) }
-                    .accessibilityIdentifier("menu.setlists.row.\(setlist.title)")
-                    .swipeActions(edge: .trailing) {
-                        Button("Delete", systemImage: "trash", role: .destructive) { delete([setlist]) }
-                    }
-                    .contextMenu {
-                        Button("Duplicate", systemImage: "plus.square.on.square") { duplicate(setlist) }
-                            .disabled(setlist.isFolder)
-                        Button("Rename", systemImage: "pencil") { infoSetlist = setlist }
-                        Button("Delete", systemImage: "trash", role: .destructive) { delete([setlist]) }
-                    }
+        VStack(spacing: 0) {
+            SidebarTopBar(
+                identifier: "setlists",
+                onBack: parentID == nil ? nil : { shell.setlistsMenu.path.removeLast() },
+                isEditing: $isEditing
+            ) {
+                if isEditing { editActions } else { sortActions }
             }
-            .onDelete { offsets in delete(offsets.map { rows[$0] }) }
-            .onMove(perform: move)
-        }
-        .listStyle(.plain)
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.large)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Find")
-        .overlay {
-            if rows.isEmpty {
-                ContentUnavailableView(
-                    parentID == nil ? "No Setlists" : "Empty Folder", systemImage: "music.note.list",
-                    description: Text("Tap + to create a setlist or folder."))
+            List {
+                SidebarTitle(title: title)
+                    .padding(.top, 4)
+                    .padding(.bottom, 6)
+                    .listRowSeparator(.hidden, edges: .top)
+                    .panelListRow(insetLeading: 20)
+                    .padding(.trailing, 20)
+                ForEach(rows) { setlist in
+                    row(setlist)
+                        .panelListRow(insetLeading: 20)
+                        .padding(.trailing, 20)
+                }
+                .onMove(perform: move)
+                Color.clear.frame(height: 72).listRowSeparator(.hidden).panelListRow()
             }
+            .darkPanelList()
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .topBarTrailing) {
+        .overlay(alignment: .bottom) {
+            SidebarBottomBar {
                 Menu {
                     Button("New Setlist", systemImage: "music.note.list") { newName = ""; creating = .setlist }
-                    Button("Add Folder", systemImage: "folder.badge.plus") { newName = ""; creating = .folder }
-                } label: { Image(systemName: "plus") }
-                    .accessibilityLabel("New")
-                    .accessibilityIdentifier("menu.setlists.new")
-                sortMenu
-                EditModeButton(editMode: $editMode)
+                    Button("New Folder", systemImage: "folder.badge.plus") { newName = ""; creating = .folder }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 21))
+                        .foregroundStyle(.white)
+                        .frame(width: 50, height: 50)
+                        .glassCircle()
+                } primaryAction: {
+                    newName = ""
+                    creating = .setlist
+                }
+                .accessibilityLabel("New Setlist")
+                .accessibilityIdentifier("menu.setlists.new")
             }
         }
-        .environment(\.editMode, $editMode)
+        .toolbar(.hidden, for: .navigationBar)
+        .onChange(of: isEditing) { if !isEditing { selection = [] } }
         .alert(creating == .folder ? "New Folder" : "New Setlist", isPresented: Binding(get: { creating != nil }, set: { if !$0 { creating = nil } })) {
             TextField("Title", text: $newName)
             Button("Cancel", role: .cancel) {}
             Button("Create") { create() }
         }
+        .confirmationDialog(
+            pendingDelete.count == 1 ? "Delete \(pendingDelete[0].title)?" : "Delete \(pendingDelete.count) setlists?",
+            isPresented: Binding(get: { !pendingDelete.isEmpty }, set: { if !$0 { pendingDelete = [] } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) { delete(pendingDelete) }
+        } message: {
+            Text("The scores stay in your library.")
+        }
         .sheet(item: $infoSetlist) { SetlistInfoSheet(setlist: $0) }
     }
 
-    private var sortMenu: some View {
+    @ViewBuilder
+    private var sortActions: some View {
         @Bindable var state = shell.setlistsMenu
-        return Menu {
-            Picker("Sort", selection: $state.sort) {
-                ForEach(SetlistSort.allCases) { Text($0.title).tag($0) }
+        Section("Sorting") {
+            Picker("Sorting", selection: $state.sort) {
+                ForEach(SetlistSort.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
             }
-        } label: { Image(systemName: "ellipsis.circle") }
-            .accessibilityIdentifier("menu.setlists.sort")
+            .pickerStyle(.inline)
+        }
+        Section {
+            Button("New Folder", systemImage: "folder.badge.plus") { newName = ""; creating = .folder }
+        }
+    }
+
+    @ViewBuilder
+    private var editActions: some View {
+        let chosen = rows.filter { $0.id.map(selection.contains) ?? false }
+        Section {
+            Button("Select All", systemImage: "checkmark.circle") { selection = Set(rows.compactMap(\.id)) }
+            Button("Select None", systemImage: "circle") { selection = [] }
+        }
+        Section {
+            Button("Duplicate", systemImage: "plus.square.on.square") {
+                let collections = app.collections
+                Task { for setlist in chosen where !setlist.isFolder { try? await collections.duplicateSetlist(setlist) } }
+            }
+            .disabled(chosen.isEmpty)
+            Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = chosen }
+                .disabled(chosen.isEmpty)
+        }
     }
 
     private func row(_ setlist: Setlist) -> some View {
         let count = setlist.isFolder
             ? library.setlists.filter { $0.parentID == setlist.id }.count
             : library.items(in: setlist.id).count
-        return HStack(spacing: 10) {
+        let isSelected = setlist.id.map(selection.contains) ?? false
+        return HStack(spacing: 14) {
+            if isEditing { SelectionCircle(isSelected: isSelected) }
             Image(systemName: setlist.isFolder ? "folder" : "music.note.list")
-                .foregroundStyle(Color.openScoreAccent).frame(width: 26)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(setlist.title)
-                Text("\(count) \(count == 1 ? "item" : "items")").font(.footnote).foregroundStyle(.secondary)
-                if !setlist.isFolder {
-                    Label("\(library.scores(in: setlist.id).reduce(0) { $0 + $1.pageCount }) pages", systemImage: "doc.on.doc")
-                        .font(.caption2).foregroundStyle(.tertiary)
-                }
+                .font(.system(size: 24))
+                .foregroundStyle(PanelPalette.accent)
+                .frame(width: 30)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(setlist.title).font(.system(size: 17)).foregroundStyle(.white)
+                Text(count == 1 ? "1 Item" : "\(count) Items")
+                    .font(.system(size: 15))
+                    .foregroundStyle(PanelPalette.secondaryText)
             }
-            Spacer()
-            Button { infoSetlist = setlist } label: { Image(systemName: "info.circle").font(.title3) }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Info")
-                .accessibilityIdentifier("menu.setlists.info")
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+            Spacer(minLength: 4)
+            if !isEditing {
+                InfoButton(identifier: "menu.setlists.info") { infoSetlist = setlist }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color(white: 0.45))
+            }
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+        .onTapGesture { activate(setlist) }
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("menu.setlists.row.\(setlist.title)")
+        .swipeActions(edge: .trailing) {
+            Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [setlist] }
+        }
+        .contextMenu {
+            Button("Duplicate", systemImage: "plus.square.on.square") {
+                let collections = app.collections
+                Task { try? await collections.duplicateSetlist(setlist) }
+            }
+            .disabled(setlist.isFolder)
+            Button("Info", systemImage: "info.circle") { infoSetlist = setlist }
+            Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [setlist] }
+        }
+    }
+
+    private func activate(_ setlist: Setlist) {
+        guard let id = setlist.id else { return }
+        if isEditing {
+            if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+            return
+        }
+        shell.setlistsMenu.path.append(SetlistRoute(id: id))
+        let queue = library.scores(in: id)
+        if !setlist.isFolder, let first = queue.first {
+            app.tabs.open(first, queue: queue)
         }
     }
 
@@ -145,17 +217,14 @@ private struct SetlistsListView: View {
 
     private func delete(_ setlists: [Setlist]) {
         let ids = setlists.compactMap(\.id)
+        pendingDelete = []
+        selection = []
         let collections = app.collections
         Task { try? await collections.deleteSetlists(ids: ids) }
     }
 
-    private func duplicate(_ setlist: Setlist) {
-        let collections = app.collections
-        Task { try? await collections.duplicateSetlist(setlist) }
-    }
-
     private func move(from source: IndexSet, to destination: Int) {
-        guard shell.setlistsMenu.sort == .manual, query.isEmpty else { return }
+        guard shell.setlistsMenu.sort == .manual else { return }
         var ids = rows.compactMap(\.id)
         ids.move(fromOffsets: source, toOffset: destination)
         let collections = app.collections
