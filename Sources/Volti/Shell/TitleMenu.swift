@@ -9,67 +9,23 @@ struct TitleMenu: View {
     @State private var choosingSetlist = false
     @State private var confirmingDelete = false
 
-    var body: some View {
-        Menu {
-            ControlGroup {
-                Button("Info", systemImage: "info.circle") { shell.sheet = .properties(model.score) }
-                    .accessibilityIdentifier("menu.scoreOptions.info")
-                Button(model.isCurrentPageFlagged ? "Unflag" : "Flag", systemImage: model.isCurrentPageFlagged ? "flag.fill" : "flag") {
-                    model.toggleFlag()
-                }
-                .accessibilityIdentifier("menu.scoreOptions.flag")
-                ShareLink(item: app.store.fileURL(for: model.score)) {
-                    Label("Share", systemImage: "square.and.arrow.up")
-                }
-                .accessibilityIdentifier("menu.scoreOptions.share")
-            }
-            .controlGroupStyle(.palette)
+    @State private var isOpen = false
 
-            Section {
-                Button("Show In Library", systemImage: "doc.text.magnifyingglass") { showInLibrary() }
-                    .accessibilityIdentifier("menu.scoreOptions.showInLibrary")
-                Button("Copy", systemImage: "doc.on.doc") { copyFile() }
-                    .accessibilityIdentifier("menu.scoreOptions.copy")
-            }
-            Section {
-                Button("Add To Setlist…", systemImage: "text.badge.plus") { choosingSetlist = true }
-                    .accessibilityIdentifier("menu.scoreOptions.addToSetlist")
-            }
-            Section {
-                Button("New Tab", systemImage: "plus.square.on.square") { openInNewTab() }
-                    .accessibilityIdentifier("menu.scoreOptions.newTab")
-                Button("New Window", systemImage: "macwindow.badge.plus") { openInNewTab() }
-                    .accessibilityIdentifier("menu.scoreOptions.newWindow")
-            }
-            Section {
-                Menu {
-                    Button("Delete Score…", systemImage: "trash", role: .destructive) { confirmingDelete = true }
-                        .accessibilityIdentifier("menu.scoreOptions.deleteScore")
-                    Button("Delete Annotations", systemImage: "scribble", role: .destructive) { model.deleteAllAnnotations() }
-                        .accessibilityIdentifier("menu.scoreOptions.deleteAnnotations")
-                    Button("Close", systemImage: "xmark") { tabs.close(model.id) }
-                        .accessibilityIdentifier("menu.scoreOptions.close")
-                } label: {
-                    Label {
-                        Text("Delete…").foregroundStyle(.red)
-                    } icon: {
-                        Image(systemName: "trash").foregroundStyle(.red)
-                    }
-                }
-                .accessibilityIdentifier("menu.scoreOptions.delete")
-            }
-        } label: {
+    var body: some View {
+        Button { isOpen = true } label: {
             Image(systemName: "chevron.down.circle")
                 .font(.system(size: 22, weight: .light))
                 .foregroundStyle(.primary)
                 .frame(width: 44, height: TitleBarMetrics.height)
                 .contentShape(Rectangle())
         }
-        .menuStyle(.button)
         .buttonStyle(.plain)
-        .menuOrder(.fixed)
         .accessibilityLabel("Score options")
         .accessibilityIdentifier("toolbar.scoreOptions")
+        .popover(isPresented: $isOpen, arrowEdge: .top) {
+            panel
+                .presentationCompactAdaptation(.popover)
+        }
         .sheet(isPresented: $choosingSetlist) { AddToSetlistSheet(score: model.score) }
         .confirmationDialog("Delete \(model.title)?", isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
@@ -78,6 +34,86 @@ struct TitleMenu: View {
             }
         } message: {
             Text("The PDF and its annotations will be removed from this iPad.")
+        }
+    }
+
+    private var panel: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 0) {
+                Button { presentAfterDismiss { shell.sheet = .properties(model.score) } } label: { paletteIcon("info.circle") }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Info")
+                    .accessibilityIdentifier("menu.scoreOptions.info")
+                paletteButton(model.isCurrentPageFlagged ? "Unflag" : "Flag",
+                              symbol: model.isCurrentPageFlagged ? "flag.fill" : "flag",
+                              id: "menu.scoreOptions.flag") { model.toggleFlag() }
+                ShareLink(item: app.store.fileURL(for: model.score)) {
+                    paletteIcon("square.and.arrow.up")
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Share")
+                .accessibilityIdentifier("menu.scoreOptions.share")
+            }
+            .frame(height: 52)
+            TitleMenuDivider()
+            TitleMenuRow(title: "Show In Library", symbol: "doc.text.magnifyingglass", id: "menu.scoreOptions.showInLibrary") {
+                run(showInLibrary)
+            }
+            TitleMenuRow(title: "Copy", symbol: "doc.on.doc", id: "menu.scoreOptions.copy") { run(copyFile) }
+            TitleMenuDivider()
+            TitleMenuRow(title: "Add To Setlist…", symbol: "text.badge.plus", id: "menu.scoreOptions.addToSetlist") {
+                presentAfterDismiss { choosingSetlist = true }
+            }
+            TitleMenuDivider()
+            TitleMenuRow(title: "New Tab", symbol: "plus.square.on.square", id: "menu.scoreOptions.newTab") { run(openInNewTab) }
+            TitleMenuRow(title: "New Window", symbol: "macwindow.badge.plus", id: "menu.scoreOptions.newWindow") { run(openInNewTab) }
+            TitleMenuDivider()
+            deleteMenu
+        }
+        .padding(.vertical, 6)
+        .frame(width: 236)
+    }
+
+    private var deleteMenu: some View {
+        Menu {
+            Button("Delete Score…", systemImage: "trash", role: .destructive) { presentAfterDismiss { confirmingDelete = true } }
+                .accessibilityIdentifier("menu.scoreOptions.deleteScore")
+            Button("Delete Annotations", systemImage: "scribble", role: .destructive) { run(model.deleteAllAnnotations) }
+                .accessibilityIdentifier("menu.scoreOptions.deleteAnnotations")
+            Button("Close", systemImage: "xmark") { run { tabs.close(model.id) } }
+                .accessibilityIdentifier("menu.scoreOptions.close")
+        } label: {
+            TitleMenuRowLabel(title: "Delete…", symbol: "trash", tint: .red, showsChevron: true)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("menu.scoreOptions.delete")
+    }
+
+    private func paletteButton(_ label: String, symbol: String, id: String, action: @escaping () -> Void) -> some View {
+        Button { run(action) } label: { paletteIcon(symbol) }
+            .buttonStyle(.plain)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(id)
+    }
+
+    private func paletteIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 17))
+            .foregroundStyle(.primary)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+    }
+
+    private func run(_ action: @escaping () -> Void) {
+        isOpen = false
+        action()
+    }
+
+    private func presentAfterDismiss(_ action: @escaping () -> Void) {
+        isOpen = false
+        Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            action()
         }
     }
 
@@ -96,6 +132,57 @@ struct TitleMenu: View {
 
     private func openInNewTab() {
         tabs.open(model.score, queue: model.queue, inNewTab: true, startPage: model.currentPage)
+    }
+}
+
+private struct TitleMenuRow: View {
+    let title: String
+    let symbol: String
+    let id: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) { TitleMenuRowLabel(title: title, symbol: symbol) }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier(id)
+    }
+}
+
+private struct TitleMenuRowLabel: View {
+    let title: String
+    let symbol: String
+    var tint: Color = .primary
+    var showsChevron = false
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Image(systemName: symbol)
+                .font(.system(size: 17))
+                .frame(width: 22)
+                .padding(.trailing, 10)
+            Text(title).font(.system(size: 17))
+            Spacer(minLength: 8)
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.primary)
+            }
+        }
+        .foregroundStyle(tint)
+        .padding(.leading, 20)
+        .padding(.trailing, 18)
+        .frame(height: 38)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct TitleMenuDivider: View {
+    var body: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.12))
+            .frame(height: 1 / UIScreen.main.scale)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
     }
 }
 
