@@ -1,0 +1,324 @@
+@preconcurrency import AVFoundation
+import os
+
+enum AudioSessionMode {
+    case playback, recording
+
+    static func activate(_ mode: AudioSessionMode) {
+        let session = AVAudioSession.sharedInstance()
+        do {
+            switch mode {
+            case .playback:
+                try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+            case .recording:
+                try session.setCategory(
+                    .playAndRecord, mode: .measurement,
+                    options: [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP])
+            }
+            try session.setActive(true)
+        } catch {
+            DebugLog.write("audio session error: \(error.localizedDescription)")
+        }
+    }
+}
+
+struct ClickSettings: Sendable, Equatable {
+    var tempo: Double
+    var beatsPerMeasure: Int
+    var audible: Bool
+}
+
+/// Renders metronome clicks sample-accurately and reports each beat to `onBeat`.
+final class ClickSynth: @unchecked Sendable {
+    private struct State {
+        var settings = ClickSettings(tempo: 92, beatsPerMeasure: 4, audible: true)
+        var samplesUntilBeat: Double = 0
+        var beatIndex = 0
+        var clickPhase: Double = 0
+        var clickSamplesLeft = 0
+        var clickFrequency: Double = 1000
+        var clickLength = 1
+    }
+
+    private let lock = OSAllocatedUnfairLock(initialState: State())
+    private let sampleRate: Double
+    let onBeat: @Sendable (_ beatInMeasure: Int) -> Void
+
+    init(sampleRate: Double, onBeat: @escaping @Sendable (Int) -> Void) {
+        self.sampleRate = sampleRate
+        self.onBeat = onBeat
+    }
+
+    func update(_ settings: ClickSettings) {
+        lock.withLock { $0.settings = settings }
+    }
+
+    func restart() {
+        lock.withLock { state in
+            state.samplesUntilBeat = 0
+            state.beatIndex = 0
+            state.clickSamplesLeft = 0
+        }
+    }
+
+    func render(frames: Int, into buffers: UnsafeMutableAudioBufferListPointer) {
+        let reportedBeat: Int? = lock.withLock { state in
+            var beat: Int?
+            let samplesPerBeat = sampleRate * 60 / max(10, state.settings.tempo)
+            for frame in 0..<frames {
+                if state.samplesUntilBeat <= 0 {
+                    let inMeasure = state.beatIndex % max(1, state.settings.beatsPerMeasure)
+                    beat = inMeasure
+                    state.beatIndex += 1
+                    state.samplesUntilBeat += samplesPerBeat
+                    if state.settings.audible {
+                        state.clickFrequency = inMeasure == 0 ? 1760 : 1100
+                        state.clickLength = Int(sampleRate * 0.035)
+                        state.clickSamplesLeft = state.clickLength
+                        state.clickPhase = 0
+                    }
+                }
+                state.samplesUntilBeat -= 1
+                var sample: Float = 0
+                if state.clickSamplesLeft > 0 {
+                    let progress = 1 - Double(state.clickSamplesLeft) / Double(state.clickLength)
+                    let envelope = exp(-progress * 6)
+                    sample = Float(sin(state.clickPhase) * envelope * 0.8)
+                    state.clickPhase += 2 * .pi * state.clickFrequency / sampleRate
+                    state.clickSamplesLeft -= 1
+                }
+                for buffer in buffers {
+                    buffer.mData?.assumingMemoryBound(to: Float.self)[frame] = sample
+                }
+            }
+            return beat
+        }
+        if let reportedBeat { onBeat(reportedBeat) }
+    }
+}
+
+enum ToneTimbre: String, CaseIterable, Identifiable, Sendable {
+    case sine, pipe, organ
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .sine: "Sine"
+        case .pipe: "Pitch Pipe"
+        case .organ: "Organ"
+        }
+    }
+
+    var harmonics: [Double] {
+        switch self {
+        case .sine: [1]
+        case .pipe: [1, 0.55, 0.35, 0.22, 0.14, 0.09]
+        case .organ: [1, 0.7, 0.3, 0.45, 0, 0.2, 0, 0.15]
+        }
+    }
+}
+
+/// A continuous reference tone with short fades so starting, stopping and retuning never click.
+final class ToneSynth: @unchecked Sendable {
+    private struct State {
+        var frequency: Double = 261.63
+        var harmonics: [Double] = [1]
+        var targetGain: Double = 0
+        var gain: Double = 0
+        var phase: Double = 0
+    }
+
+    private let lock = OSAllocatedUnfairLock(initialState: State())
+    private let sampleRate: Double
+
+    init(sampleRate: Double) { self.sampleRate = sampleRate }
+
+    func set(frequency: Double, timbre: ToneTimbre, playing: Bool) {
+        let harmonics = timbre.harmonics
+        let total = harmonics.reduce(0, +)
+        lock.withLock { state in
+            state.frequency = frequency
+            state.harmonics = harmonics.map { $0 / total }
+            state.targetGain = playing ? 0.45 : 0
+        }
+    }
+
+    func render(frames: Int, into buffers: UnsafeMutableAudioBufferListPointer) {
+        lock.withLock { state in
+            let step = 2 * Double.pi * state.frequency / sampleRate
+            let fade = 1 / (sampleRate * 0.03)
+            for frame in 0..<frames {
+                if state.gain < state.targetGain { state.gain = min(state.targetGain, state.gain + fade) }
+                if state.gain > state.targetGain { state.gain = max(state.targetGain, state.gain - fade) }
+                var value = 0.0
+                if state.gain > 0 {
+                    for (index, weight) in state.harmonics.enumerated() where weight > 0 {
+                        value += sin(state.phase * Double(index + 1)) * weight
+                    }
+                }
+                state.phase += step
+                if state.phase > 2 * .pi * 1000 { state.phase -= 2 * .pi * 1000 }
+                let sample = Float(value * state.gain)
+                for buffer in buffers {
+                    buffer.mData?.assumingMemoryBound(to: Float.self)[frame] = sample
+                }
+            }
+        }
+    }
+}
+
+/// Owns one playback engine whose source node is fed by a render closure.
+final class SourceEngine: @unchecked Sendable {
+    private let engine = AVAudioEngine()
+    private let wantsToRun = OSAllocatedUnfairLock(initialState: false)
+    private var configurationObserver: NSObjectProtocol?
+    let sampleRate: Double
+
+    deinit {
+        if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
+    }
+
+    init(sampleRate: Double, render: @escaping @Sendable (Int, UnsafeMutableAudioBufferListPointer) -> Void) {
+        self.sampleRate = sampleRate
+        let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
+        let node = Self.makeNode(format: format, render: render)
+        engine.attach(node)
+        engine.connect(node, to: engine.mainMixerNode, format: format)
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
+        ) { [weak self] _ in self?.resumeAfterConfigurationChange() }
+    }
+
+    private func resumeAfterConfigurationChange() {
+        guard wantsToRun.withLock({ $0 }), !engine.isRunning else { return }
+        engine.prepare()
+        try? engine.start()
+    }
+
+    static var currentSampleRate: Double {
+        let rate = AVAudioSession.sharedInstance().sampleRate
+        return rate > 0 ? rate : 48_000
+    }
+
+    private nonisolated static func makeNode(
+        format: AVAudioFormat, render: @escaping @Sendable (Int, UnsafeMutableAudioBufferListPointer) -> Void
+    ) -> AVAudioSourceNode {
+        AVAudioSourceNode(format: format) { _, _, frameCount, bufferList in
+            render(Int(frameCount), UnsafeMutableAudioBufferListPointer(bufferList))
+            return noErr
+        }
+    }
+
+    var isRunning: Bool { engine.isRunning }
+
+    func start() {
+        wantsToRun.withLock { $0 = true }
+        guard !engine.isRunning else { return }
+        engine.prepare()
+        do { try engine.start() } catch { DebugLog.write("audio engine error: \(error.localizedDescription)") }
+    }
+
+    func stop() {
+        wantsToRun.withLock { $0 = false }
+        engine.stop()
+    }
+}
+
+/// Microphone capture that runs YIN on each tap buffer and reports a frequency (or nil for silence).
+final class PitchListener: @unchecked Sendable {
+    private let engine = AVAudioEngine()
+    private let detector = YINDetector()
+
+    func start(onPitch: @escaping @Sendable (Double?, Float) -> Void) throws {
+        let input = engine.inputNode
+        let format = input.outputFormat(forBus: 0)
+        guard format.sampleRate > 0, format.channelCount > 0 else { throw ListenerError.noInput }
+        input.removeTap(onBus: 0)
+        Self.installTap(on: input, format: format, detector: detector, onPitch: onPitch)
+        engine.prepare()
+        try engine.start()
+    }
+
+    func stop() {
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+    }
+
+    private nonisolated static func installTap(
+        on input: AVAudioInputNode, format: AVAudioFormat, detector: YINDetector,
+        onPitch: @escaping @Sendable (Double?, Float) -> Void
+    ) {
+        let sampleRate = format.sampleRate
+        input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+            guard let channel = buffer.floatChannelData?[0] else { return }
+            let samples = Array(UnsafeBufferPointer(start: channel, count: Int(buffer.frameLength)))
+            let level = YINDetector.rms(samples)
+            let frequency = level > 0.008 ? detector.frequency(of: samples, sampleRate: sampleRate) : nil
+            onPitch(frequency, level)
+        }
+    }
+
+    enum ListenerError: LocalizedError {
+        case noInput
+        var errorDescription: String? { "No audio input is available." }
+    }
+}
+
+/// YIN fundamental-frequency estimator (de Cheveigné & Kawahara, 2002).
+final class YINDetector: Sendable {
+    private let threshold: Float = 0.12
+
+    static func rms(_ samples: [Float]) -> Float {
+        guard !samples.isEmpty else { return 0 }
+        let sum = samples.reduce(Float(0)) { $0 + $1 * $1 }
+        return (sum / Float(samples.count)).squareRoot()
+    }
+
+    func frequency(of samples: [Float], sampleRate: Double) -> Double? {
+        let window = min(samples.count / 2, 2048)
+        let minimumFrequency = 40.0
+        let maximumFrequency = 2200.0
+        let maxLag = min(window - 1, Int(sampleRate / minimumFrequency))
+        let minLag = max(2, Int(sampleRate / maximumFrequency))
+        guard maxLag > minLag + 2 else { return nil }
+
+        var difference = [Float](repeating: 0, count: maxLag + 1)
+        samples.withUnsafeBufferPointer { x in
+            for lag in 1...maxLag {
+                var sum: Float = 0
+                for index in 0..<window {
+                    let delta = x[index] - x[index + lag]
+                    sum += delta * delta
+                }
+                difference[lag] = sum
+            }
+        }
+
+        var normalised = [Float](repeating: 1, count: maxLag + 1)
+        var running: Float = 0
+        for lag in 1...maxLag {
+            running += difference[lag]
+            normalised[lag] = running > 0 ? difference[lag] * Float(lag) / running : 1
+        }
+
+        var chosen: Int?
+        var lag = minLag
+        while lag < maxLag {
+            if normalised[lag] < threshold {
+                while lag + 1 < maxLag && normalised[lag + 1] < normalised[lag] { lag += 1 }
+                chosen = lag
+                break
+            }
+            lag += 1
+        }
+        guard let tau = chosen else { return nil }
+
+        let previous = normalised[tau - 1], current = normalised[tau], next = normalised[tau + 1]
+        let denominator = previous + next - 2 * current
+        let shift = denominator != 0 ? (previous - next) / (2 * denominator) : 0
+        let refined = Double(tau) + Double(max(-1, min(1, shift)))
+        let frequency = sampleRate / refined
+        return (minimumFrequency...maximumFrequency).contains(frequency) ? frequency : nil
+    }
+}

@@ -1,0 +1,42 @@
+import GRDB
+
+enum ReaderMigrations {
+    static func register(in migrator: inout DatabaseMigrator) {
+        migrator.registerMigration("reader-page-flags") { db in
+            try db.create(table: "pageFlag") { t in
+                t.column("scoreID", .integer).notNull().references("score", onDelete: .cascade)
+                t.column("page", .integer).notNull()
+                t.column("createdAt", .datetime).notNull()
+                t.primaryKey(["scoreID", "page"])
+            }
+        }
+        migrator.registerMigration("reader-annotations") { db in
+            try db.create(table: "annotationLayer") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("scoreID", .integer).notNull().indexed().references("score", onDelete: .cascade)
+                t.column("page", .integer)
+                t.column("name", .text).notNull()
+                t.column("position", .integer).notNull().defaults(to: 0)
+                t.column("isVisible", .boolean).notNull().defaults(to: true)
+                t.column("createdAt", .datetime).notNull()
+            }
+            try db.create(table: "annotationDrawing") { t in
+                t.column("layerID", .integer).notNull().references("annotationLayer", onDelete: .cascade)
+                t.column("page", .integer).notNull()
+                t.column("data", .blob).notNull()
+                t.primaryKey(["layerID", "page"])
+            }
+            try db.create(table: "annotationMark") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("layerID", .integer).notNull().indexed().references("annotationLayer", onDelete: .cascade)
+                t.column("page", .integer).notNull()
+                t.column("kind", .text).notNull()
+                t.column("content", .text).notNull()
+                t.column("x", .double).notNull()
+                t.column("y", .double).notNull()
+                t.column("size", .double).notNull()
+                t.column("colour", .text).notNull()
+            }
+        }
+    }
+}

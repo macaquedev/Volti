@@ -8,6 +8,7 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
     let pages: [Int]
     private let host = UIView()
     private(set) var slots: [UIImageView] = []
+    private(set) var annotationSlots: [UIImageView] = []
     var onZoomSettled: ((PageCanvas) -> Void)?
 
     init(frame: CGRect, pages: [Int], geometry: SpreadGeometry) {
@@ -34,6 +35,11 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
             view.backgroundColor = .white
             host.addSubview(view)
             slots.append(view)
+            let annotation = UIImageView(frame: frame)
+            annotation.contentMode = .scaleToFill
+            annotation.isUserInteractionEnabled = false
+            host.addSubview(annotation)
+            annotationSlots.append(annotation)
         }
         updateScrollability()
     }
@@ -49,6 +55,16 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
     func scrollToBottom(animated: Bool) { setContentOffset(CGPoint(x: 0, y: maxOffsetY), animated: animated) }
 
     func resetZoom() { setZoomScale(1, animated: true) }
+
+    func addEditingOverlay(_ overlay: UIView, onSlot index: Int) {
+        guard slots.indices.contains(index) else { return }
+        overlay.frame = slots[index].frame
+        host.addSubview(overlay)
+    }
+
+    var isEditingAnnotations = false {
+        didSet { panGestureRecognizer.minimumNumberOfTouches = isEditingAnnotations ? 2 : 1 }
+    }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { host }
 

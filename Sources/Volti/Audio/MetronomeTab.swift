@@ -1,0 +1,243 @@
+import SwiftUI
+
+private enum Wheel {
+    static let centre = CGPoint(x: 160, y: 262)
+    static let outerRadius: CGFloat = 149
+    static let innerRadius: CGFloat = 79
+    static let trackRadius: CGFloat = 114
+    static let knobRadius: CGFloat = 26
+    static let degreesPerBeat = 6.0
+    static let plusAngle = -21.0
+    static let minusAngle = -83.0
+}
+
+private struct RingShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.addEllipse(in: rect)
+        let inset = (rect.width / 2) - Wheel.innerRadius
+        path.addEllipse(in: rect.insetBy(dx: inset, dy: inset))
+        return path
+    }
+}
+
+struct MetronomeTab: View {
+    @Environment(AudioToolsModel.self) private var audio
+    @State private var lastDragAngle: Double?
+    @State private var dragRemainder = 0.0
+    @State private var flash = false
+    @State private var editingTempo = false
+    @State private var tempoText = ""
+
+    var body: some View {
+        @Bindable var audio = audio
+        ZStack(alignment: .topLeading) {
+            wheel
+            readouts
+            PanelSegmented(
+                items: MetronomeMode.allCases, selection: $audio.mode, title: \.title,
+                identifier: { "menu.metronome.mode.\($0.rawValue)" })
+                .frame(width: UtilityPanelMetrics.size.width - 2 * UtilityPanelMetrics.margin)
+                .position(x: UtilityPanelMetrics.size.width / 2, y: 485)
+        }
+        .frame(width: UtilityPanelMetrics.size.width, height: UtilityPanelMetrics.size.height)
+        .onChange(of: audio.beatPulse) {
+            flash = true
+            withAnimation(.easeOut(duration: 0.18)) { flash = false }
+        }
+        .alert("Tempo", isPresented: $editingTempo) {
+            TextField("Beats per minute", text: $tempoText).keyboardType(.numberPad)
+            Button("Cancel", role: .cancel) {}
+            Button("Set") {
+                if let value = Double(tempoText) {
+                    audio.tempo = min(AudioToolsModel.tempoRange.upperBound, max(AudioToolsModel.tempoRange.lowerBound, value))
+                }
+            }
+        }
+    }
+
+    private var wheel: some View {
+        ZStack {
+            RingShape()
+                .fill(Color(white: 0.2), style: FillStyle(eoFill: true))
+                .frame(width: Wheel.outerRadius * 2, height: Wheel.outerRadius * 2)
+                .contentShape(RingShape(), eoFill: true)
+                .gesture(jogGesture)
+                .position(Wheel.centre)
+                .accessibilityElement()
+                .accessibilityLabel("Tempo wheel")
+                .accessibilityValue("\(Int(audio.tempo)) beats per minute")
+                .accessibilityAdjustableAction { direction in
+                    audio.nudgeTempo(by: direction == .increment ? 1 : -1)
+                }
+                .accessibilityIdentifier("menu.metronome.wheel")
+
+            Button { audio.tap() } label: {
+                Circle()
+                    .fill(flash ? Color(white: audio.lastBeatWasDownbeat ? 0.4 : 0.3) : Color(white: 0.145))
+                    .frame(width: Wheel.innerRadius * 2, height: Wheel.innerRadius * 2)
+                    .overlay(Text("Tap").font(.system(size: 17)))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .position(Wheel.centre)
+            .accessibilityIdentifier("menu.metronome.tap")
+
+            stepButton(symbol: "plus", angle: Wheel.plusAngle, delta: 1, identifier: "menu.metronome.plus")
+            stepButton(symbol: "minus", angle: Wheel.minusAngle, delta: -1, identifier: "menu.metronome.minus")
+
+            Circle()
+                .fill(.black)
+                .frame(width: Wheel.knobRadius * 2, height: Wheel.knobRadius * 2)
+                .overlay(
+                    Capsule().fill(.white.opacity(0.85))
+                        .frame(width: 38, height: 2.5)
+                        .rotationEffect(.degrees(audio.knobAngle + 69)))
+                .shadow(color: .black.opacity(0.4), radius: 3, y: 1)
+                .position(PolarPoint.point(centre: Wheel.centre, radius: Wheel.trackRadius, degrees: audio.knobAngle))
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func stepButton(symbol: String, angle: Double, delta: Double, identifier: String) -> some View {
+        Button { audio.nudgeTempo(by: delta) } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 26, weight: .light))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .buttonRepeatBehavior(.enabled)
+        .position(PolarPoint.point(centre: Wheel.centre, radius: Wheel.trackRadius, degrees: angle))
+        .accessibilityIdentifier(identifier)
+    }
+
+    private var jogGesture: some Gesture {
+        DragGesture(minimumDistance: 2)
+            .onChanged { value in
+                let ringCentre = CGPoint(x: Wheel.outerRadius, y: Wheel.outerRadius)
+                let angle = PolarPoint.degrees(from: ringCentre, to: value.location)
+                if let lastDragAngle {
+                    var delta = angle - lastDragAngle
+                    if delta > 180 { delta -= 360 }
+                    if delta < -180 { delta += 360 }
+                    dragRemainder += delta
+                    let steps = (dragRemainder / Wheel.degreesPerBeat).rounded(.towardZero)
+                    if steps != 0 {
+                        audio.nudgeTempo(by: steps)
+                        dragRemainder -= steps * Wheel.degreesPerBeat
+                    }
+                }
+                lastDragAngle = angle
+                audio.knobAngle = angle
+            }
+            .onEnded { _ in
+                lastDragAngle = nil
+                dragRemainder = 0
+            }
+    }
+
+    private var readouts: some View {
+        @Bindable var audio = audio
+        let width = UtilityPanelMetrics.size.width
+        let margin = UtilityPanelMetrics.margin
+        return ZStack(alignment: .topLeading) {
+            Menu {
+                Picker("Beats per measure", selection: $audio.beatsPerMeasure) {
+                    ForEach(1...12, id: \.self) { Text(verbatim: "\($0)").tag($0) }
+                }
+            } label: {
+                Readout(value: "\(audio.beatsPerMeasure)", caption: "/" + Self.spelled(audio.beatsPerMeasure), alignment: .leading)
+            }
+            .accessibilityIdentifier("menu.metronome.beatsPerMeasure")
+            .position(x: margin + 40, y: 118)
+
+            Button {
+                tempoText = "\(Int(audio.tempo))"
+                editingTempo = true
+            } label: {
+                Readout(value: "\(Int(audio.tempo))", caption: "/minute", alignment: .trailing)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("menu.metronome.tempo")
+            .position(x: width - margin - 40, y: 118)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Menu {
+                    Picker("Beats before turning", selection: $audio.autoturnBeats) {
+                        ForEach([0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64], id: \.self) { Text(verbatim: "\($0)").tag($0) }
+                    }
+                } label: {
+                    Readout(value: "\(audio.autoturnBeats)", caption: "#beats", alignment: .leading)
+                }
+                .accessibilityIdentifier("menu.metronome.autoturnBeats")
+                PillButton(title: "Autoturn", isOn: audio.autoturnEnabled, identifier: "menu.metronome.autoturn") {
+                    audio.autoturnEnabled.toggle()
+                }
+            }
+            .frame(width: 120, alignment: .leading)
+            .position(x: margin + 60, y: 408)
+
+            VStack(alignment: .trailing, spacing: 8) {
+                Menu {
+                    Picker("Count-in measures", selection: $audio.countInMeasures) {
+                        ForEach(0...8, id: \.self) { Text(verbatim: "\($0)").tag($0) }
+                    }
+                } label: {
+                    Readout(value: "\(audio.countInMeasures)", caption: "#measures", alignment: .trailing)
+                }
+                .accessibilityIdentifier("menu.metronome.countInMeasures")
+                PillButton(title: "Count In", isOn: audio.isCountingIn, identifier: "menu.metronome.countIn") {
+                    audio.startCountIn()
+                }
+            }
+            .frame(width: 120, alignment: .trailing)
+            .position(x: width - margin - 60, y: 408)
+        }
+        .frame(width: width, height: UtilityPanelMetrics.size.height)
+    }
+
+    private static func spelled(_ number: Int) -> String {
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .spellOut
+        formatter.locale = Locale(identifier: "en")
+        return formatter.string(from: NSNumber(value: number)) ?? "\(number)"
+    }
+}
+
+private struct Readout: View {
+    let value: String
+    let caption: String
+    let alignment: HorizontalAlignment
+
+    var body: some View {
+        VStack(alignment: alignment, spacing: -2) {
+            Text(value).font(.system(size: 34, weight: .bold)).monospacedDigit()
+            Text(caption).font(.system(size: 14, weight: .medium))
+        }
+        .foregroundStyle(.white)
+        .frame(width: 80, alignment: alignment == .leading ? .leading : .trailing)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct PillButton: View {
+    let title: String
+    let isOn: Bool
+    let identifier: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(isOn ? Color.black : Color.white)
+                .padding(.horizontal, 14)
+                .frame(height: 25)
+                .background(isOn ? Color.white : Color.panelControl, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+    }
+}

@@ -3,7 +3,7 @@ import Observation
 import SwiftUI
 
 enum ToolbarMenu: Hashable {
-    case scores, bookmarks, setlists, search, audio, tools
+    case scores, bookmarks, setlists, services, search, audio, tools
 }
 
 enum ShellSheet: Identifiable {

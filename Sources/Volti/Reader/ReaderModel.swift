@@ -13,6 +13,9 @@ final class ReaderModel: Identifiable {
     private(set) var isHalfStep = false
     private(set) var pageCount = 0
     var queue: [Score] = []
+    private(set) var flaggedPages: Set<Int> = []
+    @ObservationIgnored private(set) var storage: ReaderStorage?
+    @ObservationIgnored private(set) var annotations: AnnotationModel?
 
     @ObservationIgnored var pageSaver: PageSaver?
     @ObservationIgnored var jump: (Int) -> Void = { _ in }
@@ -35,6 +38,31 @@ final class ReaderModel: Identifiable {
     }
 
     var title: String { score.title }
+
+    func beginAnnotating() {
+        guard let annotations, renderer != nil else { return }
+        onAnnotate()
+        annotations.beginEditing(page: currentPage)
+    }
+
+    func deleteAllAnnotations() { annotations?.deleteAll() }
+
+    func attach(storage: ReaderStorage) {
+        self.storage = storage
+        guard let scoreID = score.id else { return }
+        annotations = AnnotationModel(scoreID: scoreID, store: AnnotationStore(dbQueue: storage.dbQueue))
+        Task { flaggedPages = (try? await storage.flaggedPages(scoreID: scoreID)) ?? [] }
+    }
+
+    var isCurrentPageFlagged: Bool { flaggedPages.contains(currentPage) }
+
+    func toggleFlag() {
+        guard let storage, let scoreID = score.id else { return }
+        let page = currentPage
+        let flag = !flaggedPages.contains(page)
+        if flag { flaggedPages.insert(page) } else { flaggedPages.remove(page) }
+        Task { try? await storage.setFlag(flag, page: page, scoreID: scoreID) }
+    }
 
     var nextInQueue: Score? { neighbour(offset: 1) }
     var previousInQueue: Score? { neighbour(offset: -1) }
