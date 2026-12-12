@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -62,13 +63,14 @@ enum RasterImage {
         }
     }
 
+    /// Premultiplied pixels are all-zero exactly when transparent, so rows compare against zeros.
     static func isTransparent(_ image: CGImage) -> Bool {
         guard let context = context(width: image.width, height: image.height), let data = context.data else { return false }
         context.drawUpright(image, in: bounds(of: image))
-        let pixels = data.bindMemory(to: UInt8.self, capacity: context.bytesPerRow * image.height)
-        for row in 0..<image.height {
-            let start = row * context.bytesPerRow
-            for column in 0..<image.width where pixels[start + column * 4 + 3] != 0 { return false }
+        let rowLength = image.width * 4
+        let zeros = [UInt8](repeating: 0, count: rowLength)
+        for row in 0..<image.height where memcmp(data + row * context.bytesPerRow, zeros, rowLength) != 0 {
+            return false
         }
         return true
     }
