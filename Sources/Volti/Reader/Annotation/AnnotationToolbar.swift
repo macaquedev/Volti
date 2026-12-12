@@ -321,7 +321,8 @@ private struct PresetEditor: View {
             .navigationTitle("Preset")
             .navigationBarTitleDisplayMode(.inline)
         }
-        .frame(minWidth: 340, minHeight: 440)
+        .frame(minWidth: 340, minHeight: draft.kind == .stamp ? 800 : 440)
+        .presentationBackground(Color(uiColor: .systemGroupedBackground))
         .onChange(of: draft) { _, updated in annotations.update(updated) }
     }
 }
