@@ -60,7 +60,10 @@ final class ReaderModel: Identifiable {
     func attach(storage: ReaderStorage) {
         self.storage = storage
         guard let scoreID = score.id else { return }
-        annotations = AnnotationModel(scoreID: scoreID, store: AnnotationStore(dbQueue: storage.dbQueue))
+        let annotations = AnnotationModel(scoreID: scoreID, store: AnnotationStore(dbQueue: storage.dbQueue))
+        let sync = storage.pdfSync
+        annotations.onEditingChange = { isEditing in Task { await sync.setEditing(scoreID, isEditing) } }
+        self.annotations = annotations
         Task { flaggedPages = (try? await storage.flaggedPages(scoreID: scoreID)) ?? [] }
     }
 

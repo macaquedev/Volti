@@ -78,6 +78,7 @@ enum AppDatabase {
         MetadataMigrations.register(in: &migrator)
         ReaderMigrations.register(in: &migrator)
         ImportMigrations.register(in: &migrator)
+        PDFExportMigrations.register(in: &migrator)
 
         return migrator
     }

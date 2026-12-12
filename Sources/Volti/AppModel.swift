@@ -32,6 +32,7 @@ final class AppModel {
         tabs = TabsModel(store: store, shell: shell)
         faceEngine.onTurn = { [weak tabs] direction in tabs?.active?.turn(direction) }
         audio.onAutoturn = { [weak tabs] in tabs?.active?.turn(.next) }
+        Task { [store] in await store.pdfSync.start() }
     }
 
     private func report(_ error: Error) {

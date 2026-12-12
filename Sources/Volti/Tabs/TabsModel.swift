@@ -128,7 +128,7 @@ final class TabsModel {
             model.pageSaver = PageSaver { page in try? await store.saveLastPage(page, for: id) }
             model.onPageChange = { [weak model] page in model?.pageSaver?.schedule(page) }
         }
-        model.attach(storage: ReaderStorage(dbQueue: store.dbQueue))
+        model.attach(storage: ReaderStorage(dbQueue: store.dbQueue, pdfSync: store.pdfSync))
         model.onToggleControls = { [shell] in shell.toggleControls() }
         model.onShowDisplayOptions = { [shell] in shell.showDisplayOptionsFromPage() }
         model.onAnnotate = { [shell] in shell.dismissMenu() }

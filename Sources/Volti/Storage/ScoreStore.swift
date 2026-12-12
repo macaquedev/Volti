@@ -5,10 +5,12 @@ import GRDB
 actor ScoreStore {
     nonisolated let dbQueue: DatabaseQueue
     nonisolated let documentsURL: URL
+    nonisolated let pdfSync: PDFAnnotationSync
 
     init(dbQueue: DatabaseQueue, documentsURL: URL) {
         self.dbQueue = dbQueue
         self.documentsURL = documentsURL
+        pdfSync = PDFAnnotationSync(dbQueue: dbQueue, documentsURL: documentsURL)
     }
 
     // MARK: Scanning
@@ -56,6 +58,11 @@ actor ScoreStore {
                 }
                 return remaining
             }
+        }
+        let rewritten = changed.compactMap { knownByName[$0.name]?.id }
+        if !rewritten.isEmpty {
+            let sync = pdfSync
+            Task { await sync.filesChanged(rewritten) }
         }
         let stale = orphans
         if !stale.isEmpty {
