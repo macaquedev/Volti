@@ -65,7 +65,7 @@ final class TabsModel {
         guard let target = direction == .next ? model.nextInQueue : model.previousInQueue,
               let index = tabs.firstIndex(where: { $0.id == model.id }) else { return false }
         model.pageSaver?.flush()
-        let flipped = makeModel(target, queue: model.queue, startPage: direction == .next ? 0 : Int.max)
+        let flipped = makeModel(target, queue: model.queue, startPage: direction == .next ? 0 : max(0, target.pageCount - 1))
         tabs[index] = flipped
         if activeID == model.id { activeID = flipped.id }
         let store = store
