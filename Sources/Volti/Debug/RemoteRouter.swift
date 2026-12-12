@@ -202,12 +202,30 @@ final class RemoteRouter {
             app.shell.controlsVisible = true
         case "openScore": detail = try openScore(args.first as? String)
         case "goToPage": try goToPage(args.first)
+        case "importForScore": detail = try await importForScore(args.first as? String)
         case "listScores": detail = ["scores": app.library.scoresByTitle.map(\.title)]
         case "addTestImageLayer": detail = try addTestImageLayer()
         default: throw CommandError(message: "unknown action \"\(name)\"")
         }
         await settle()
         return ["ok": true].merging(detail) { $1 }
+    }
+
+    /// Imports a `.4sb` already in Documents; accepts `path=<filename>` or a bare filename.
+    private func importForScore(_ argument: String?) async throws -> Reply {
+        guard var name = argument else { throw CommandError(message: "importForScore needs path=<filename in Documents>") }
+        if name.hasPrefix("path=") { name.removeFirst("path=".count) }
+        let file = app.store.documentsURL.appendingPathComponent((name as NSString).lastPathComponent)
+        guard FileManager.default.fileExists(atPath: file.path) else {
+            throw CommandError(message: "no file \"\(name)\" in Documents")
+        }
+        let importer = ForScoreImporter(store: app.store, collections: app.collections)
+        let summary = try await importer.importBackup(at: file) { done, total in
+            if done % 25 == 0 || done == total { DebugLog.write("importForScore \(done)/\(total)") }
+        }
+        let encoded = try JSONEncoder().encode(summary)
+        let json = try JSONSerialization.jsonObject(with: encoded)
+        return ["summary": json, "text": summary.text]
     }
 
     private func openMenu(_ name: String?) throws {

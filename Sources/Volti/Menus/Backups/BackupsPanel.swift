@@ -51,6 +51,8 @@ private struct BackupsRoot: View {
     @State private var importingCSV = false
     @State private var csvURL: URL?
     @State private var message: String?
+    @State private var importingForScore = false
+    @State private var forScoreProgress: (done: Int, total: Int)?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -71,6 +73,12 @@ private struct BackupsRoot: View {
                     itemRow("Recently Updated", symbol: "archivebox", count: library.recentlyUpdatedScores.count, route: .recentlyUpdated)
                 } header: {
                     header("Items")
+                }
+                .listSectionSeparator(.hidden, edges: .top)
+                Section {
+                    forScoreImportRow
+                } header: {
+                    header("Import")
                 }
                 .listSectionSeparator(.hidden, edges: .top)
                 Section {
@@ -118,6 +126,10 @@ private struct BackupsRoot: View {
             Button("OK") { message = nil }
         } message: {
             Text(message ?? "")
+        }
+        .fileImporter(isPresented: $importingForScore, allowedContentTypes: [.data]) { result in
+            guard case .success(let url) = result else { return }
+            importForScore(url)
         }
         .fileImporter(isPresented: $importingCSV, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
             guard case .success(let url) = result else { return }
@@ -170,6 +182,32 @@ private struct BackupsRoot: View {
         .buttonStyle(.plain)
         .accessibilityIdentifier("menu.backups.\(route == .recentlyDeleted ? "recentlyDeleted" : "recentlyUpdated")")
         .panelListRow()
+    }
+
+    private var forScoreImportRow: some View {
+        Button { importingForScore = true } label: {
+            HStack(spacing: 16) {
+                Image(systemName: "square.and.arrow.down.on.square").font(.system(size: 24)).foregroundStyle(Theme.panel.accent).frame(width: 30)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Import forScore Backup\u{2026}").font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
+                    Text(forScoreStatus).font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
+                }
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                Spacer()
+                if forScoreProgress != nil { ProgressView().tint(Theme.panel.primaryText) }
+            }
+            .frame(minHeight: 64)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(forScoreProgress != nil)
+        .accessibilityIdentifier("menu.backups.importForScore")
+        .panelListRow()
+    }
+
+    private var forScoreStatus: String {
+        guard let progress = forScoreProgress else { return "Metadata, setlists and annotations from a .4sb file" }
+        return "Score \(progress.done) of \(progress.total)"
     }
 
     private func backupRow(_ backup: BackupFile) -> some View {
@@ -259,6 +297,24 @@ private struct BackupsRoot: View {
             } catch {
                 message = error.localizedDescription
             }
+        }
+    }
+
+    private func importForScore(_ url: URL) {
+        let importer = ForScoreImporter(store: app.store, collections: app.collections)
+        forScoreProgress = (0, 0)
+        Task {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let summary = try await importer.importBackup(at: url) { done, total in
+                    Task { @MainActor in forScoreProgress = (done, total) }
+                }
+                message = summary.text
+            } catch {
+                message = "The backup could not be imported: \(error.localizedDescription)"
+            }
+            forScoreProgress = nil
         }
     }
 
