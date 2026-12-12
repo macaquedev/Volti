@@ -1,0 +1,127 @@
+import Foundation
+
+/// The objects of one incremental update: appended after the existing bytes, with its own
+/// cross-reference section chained to the previous one, so the original file stays intact.
+struct PDFUpdate {
+    private(set) var nextNumber: Int
+    private var objects: [(reference: PDFReference, body: Data)] = []
+    private var replaced: [Int: Int] = [:]
+
+    init(file: PDFFile) {
+        nextNumber = file.size
+    }
+
+    var isEmpty: Bool { objects.isEmpty }
+
+    mutating func add(_ value: PDFValue) -> PDFReference {
+        let reference = PDFReference(number: nextNumber, generation: 0)
+        nextNumber += 1
+        objects.append((reference, PDFSerializer.data(value)))
+        return reference
+    }
+
+    mutating func addStream(_ dictionary: PDFDictionary, data: Data) -> PDFReference {
+        var dictionary = dictionary
+        dictionary["Length"] = .integer(data.count)
+        var body = PDFSerializer.data(.dictionary(dictionary))
+        body.append(contentsOf: Array("\nstream\n".utf8))
+        body.append(data)
+        body.append(contentsOf: Array("\nendstream".utf8))
+        let reference = PDFReference(number: nextNumber, generation: 0)
+        nextNumber += 1
+        objects.append((reference, body))
+        return reference
+    }
+
+    /// Writes a new version of an existing object.
+    mutating func replace(_ reference: PDFReference, with value: PDFValue) {
+        if let index = replaced[reference.number] {
+            objects[index].body = PDFSerializer.data(value)
+        } else {
+            replaced[reference.number] = objects.count
+            objects.append((reference, PDFSerializer.data(value)))
+        }
+    }
+
+    /// The bytes to append to a file of `baseLength` bytes, whose newest trailer and
+    /// cross-reference section are `file`'s.
+    func serialized(file: PDFFile, baseLength: Int, trailer overrides: PDFDictionary) -> Data {
+        var output = Data("\n".utf8)
+        var offsets: [Int: (offset: Int, generation: Int)] = [:]
+        for (reference, body) in objects {
+            offsets[reference.number] = (baseLength + output.count, reference.generation)
+            output.append(contentsOf: Array("\(reference.number) \(reference.generation) obj\n".utf8))
+            output.append(body)
+            output.append(contentsOf: Array("\nendobj\n".utf8))
+        }
+        var trailer = PDFDictionary()
+        for key in ["Root", "Info", "ID"] { trailer[key] = file.trailer[key] }
+        for (key, value) in overrides.entries { trailer[key] = value }
+        trailer["Prev"] = .integer(file.lastXRefOffset)
+        let xrefOffset = baseLength + output.count
+        if file.usesXRefStreams {
+            let streamNumber = nextNumber
+            offsets[streamNumber] = (xrefOffset, 0)
+            trailer["Size"] = .integer(streamNumber + 1)
+            output.append(Self.xrefStream(offsets, number: streamNumber, trailer: trailer))
+        } else {
+            trailer["Size"] = .integer(nextNumber)
+            output.append(Self.xrefTable(offsets))
+            output.append(contentsOf: Array("trailer\n".utf8))
+            output.append(PDFSerializer.data(.dictionary(trailer)))
+            output.append(contentsOf: Array("\n".utf8))
+        }
+        output.append(contentsOf: Array("startxref\n\(xrefOffset)\n%%EOF\n".utf8))
+        return output
+    }
+
+    private static func runs(_ numbers: [Int]) -> [[Int]] {
+        var runs: [[Int]] = []
+        for number in numbers.sorted() {
+            if let last = runs.last?.last, last + 1 == number {
+                runs[runs.count - 1].append(number)
+            } else {
+                runs.append([number])
+            }
+        }
+        return runs
+    }
+
+    private static func xrefTable(_ offsets: [Int: (offset: Int, generation: Int)]) -> Data {
+        var text = "xref\n"
+        for run in runs(Array(offsets.keys)) {
+            text += "\(run[0]) \(run.count)\n"
+            for number in run {
+                let entry = offsets[number]!
+                text += String(format: "%010d %05d n\r\n", entry.offset, entry.generation)
+            }
+        }
+        return Data(text.utf8)
+    }
+
+    private static func xrefStream(_ offsets: [Int: (offset: Int, generation: Int)], number: Int, trailer: PDFDictionary) -> Data {
+        let offsetWidth = (offsets.values.map(\.offset).max() ?? 0) > Int(UInt32.max) ? 8 : 4
+        var rows = Data()
+        var index: [PDFValue] = []
+        for run in runs(Array(offsets.keys)) {
+            index += [.integer(run[0]), .integer(run.count)]
+            for objectNumber in run {
+                let entry = offsets[objectNumber]!
+                rows.append(1)
+                for shift in stride(from: (offsetWidth - 1) * 8, through: 0, by: -8) { rows.append(UInt8((entry.offset >> shift) & 0xFF)) }
+                rows.append(contentsOf: [UInt8((entry.generation >> 8) & 0xFF), UInt8(entry.generation & 0xFF)])
+            }
+        }
+        var dictionary = trailer
+        dictionary["Type"] = .name("XRef")
+        dictionary["W"] = .array([.integer(1), .integer(offsetWidth), .integer(2)])
+        dictionary["Index"] = .array(index)
+        dictionary["Length"] = .integer(rows.count)
+        var output = Data("\(number) 0 obj\n".utf8)
+        output.append(PDFSerializer.data(.dictionary(dictionary)))
+        output.append(contentsOf: Array("\nstream\n".utf8))
+        output.append(rows)
+        output.append(contentsOf: Array("\nendstream\nendobj\n".utf8))
+        return output
+    }
+}

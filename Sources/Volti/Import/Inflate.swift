@@ -62,7 +62,7 @@ enum Inflate {
     static func run(_ bytes: [UInt8], from start: Int, to end: Int, expectedSize: Int) throws -> [UInt8] {
         var reader = Reader(bytes: bytes, position: start, end: end)
         var output: [UInt8] = []
-        output.reserveCapacity(expectedSize)
+        output.reserveCapacity(min(expectedSize, 1 << 22))
         var isFinal = false
         while !isFinal {
             isFinal = try reader.bits(1) == 1
