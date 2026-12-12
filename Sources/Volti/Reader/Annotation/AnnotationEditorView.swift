@@ -14,6 +14,26 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     private let imageMask = ImageMaskLayer()
     private let eraseTracker = StrokeTracker()
     private var erasePath: CGMutablePath?
+    private var selection: LiftedSelection?
+    private var lassoPoints: [CGPoint] = []
+    private var dragStartOffset: CGPoint?
+    private var usesImageLasso = false
+    private let selectionLayer = CALayer()
+    private let liftedPixelsLayer = CALayer()
+    private let liftedStrokesLayer = CALayer()
+    private let lassoOutline = CAShapeLayer()
+
+    /// Strokes and image pixels picked up by the image-layer lasso. Nothing reaches the model until
+    /// the selection is dropped; until then the canvas just hides the lifted strokes.
+    private struct LiftedSelection {
+        let outline: CGPath
+        let originalDrawing: PKDrawing
+        let strokes: [PKStroke]
+        let pixels: CGImage?
+        let pixelOutline: CGPath?
+        let pixelRect: CGRect
+        var offset: CGPoint = .zero
+    }
     private let touchLayer = UIView()
     private let arcPreview = CAShapeLayer()
     private var arcStart: CGPoint?
@@ -71,6 +91,16 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         arcPreview.lineCap = .round
         touchLayer.layer.addSublayer(arcPreview)
 
+        lassoOutline.fillColor = nil
+        lassoOutline.strokeColor = UIColor.systemGray.cgColor
+        lassoOutline.lineWidth = 1.5
+        lassoOutline.lineDashPattern = [6, 4]
+        liftedPixelsLayer.contentsGravity = .resize
+        selectionLayer.addSublayer(liftedPixelsLayer)
+        selectionLayer.addSublayer(liftedStrokesLayer)
+        selectionLayer.addSublayer(lassoOutline)
+        touchLayer.layer.addSublayer(selectionLayer)
+
         loadDrawing()
         reloadImage()
         applyTool()
@@ -81,21 +111,32 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         layoutImage()
+        withoutAnimation {
+            selectionLayer.bounds = bounds
+            selectionLayer.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        }
     }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
+            commitSelection()
             undoObservers.forEach(NotificationCenter.default.removeObserver)
             undoObservers = []
             return
         }
         model.undoManager = canvas.undoManager
         model.clearCanvas = { [weak self] in self?.replaceDrawing(PKDrawing()) }
+        model.commitLiveEdits = { [weak self] in self?.commitSelection() }
         let names: [Notification.Name] = [.NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange]
         undoObservers = names.map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.refreshUndoState() }
+            }
+        }
+        undoObservers += [Notification.Name.NSUndoManagerWillUndoChange, .NSUndoManagerWillRedoChange].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: canvas.undoManager, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { self?.cancelSelection() }
             }
         }
         refreshUndoState()
@@ -113,8 +154,9 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     }
 
     func reloadImage() {
-        guard erasePath == nil else { return }
+        guard erasePath == nil, selection == nil else { return }
         show(model.image(layerID: layerID, page: page))
+        if model.tool == .lasso, usesImageLasso != model.hasImage(layerID: layerID, page: page) { applyTool() }
     }
 
     private func show(_ image: CGImage?) {
@@ -131,12 +173,14 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     }
 
     func applyTool() {
+        commitSelection()
         canvas.isRulerActive = model.isRulerActive
         let usesTouchLayer: Bool
         switch model.tool {
         case .lasso:
             canvas.tool = PKLassoTool()
-            usesTouchLayer = false
+            usesImageLasso = model.hasImage(layerID: layerID, page: page)
+            usesTouchLayer = usesImageLasso
         case .eraser:
             canvas.tool = PKEraserTool(.bitmap)
             usesTouchLayer = false
@@ -235,17 +279,219 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         model.setDrawing(canvasView.drawing.transformed(using: toPage), layerID: layerID, page: page)
     }
 
-    private func replaceDrawing(_ drawing: PKDrawing) {
-        let previous = canvas.drawing
+    private func replaceDrawing(_ drawing: PKDrawing, undoingTo original: PKDrawing? = nil) {
+        let previous = original ?? canvas.drawing
         canvas.drawing = drawing
         canvas.undoManager?.registerUndo(withTarget: self) { target in
             MainActor.assumeIsolated { target.replaceDrawing(previous) }
         }
     }
 
+    private func setDrawingSilently(_ drawing: PKDrawing) {
+        isLoading = true
+        canvas.drawing = drawing
+        isLoading = false
+    }
+
+    // MARK: Image-layer lasso
+
+    private func handleLassoPan(_ recognizer: UIPanGestureRecognizer) {
+        let location = recognizer.location(in: self)
+        let translation = recognizer.translation(in: self)
+        switch recognizer.state {
+        case .began:
+            let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+            if let selection, selectionContains(start) {
+                dragStartOffset = selection.offset
+                moveSelection(by: translation)
+            } else {
+                commitSelection()
+                lassoPoints = [start, location]
+                drawLassoTrail()
+            }
+        case .changed:
+            if dragStartOffset != nil {
+                moveSelection(by: translation)
+            } else {
+                lassoPoints.append(location)
+                drawLassoTrail()
+            }
+        case .ended:
+            if dragStartOffset != nil { dragStartOffset = nil } else { liftSelection() }
+        default:
+            if dragStartOffset != nil {
+                dragStartOffset = nil
+            } else {
+                lassoPoints = []
+                withoutAnimation { lassoOutline.path = nil }
+            }
+        }
+    }
+
+    private func drawLassoTrail() {
+        let path = CGMutablePath()
+        path.addLines(between: lassoPoints)
+        withoutAnimation {
+            selectionLayer.setAffineTransform(.identity)
+            lassoOutline.path = path
+        }
+    }
+
+    private func selectionContains(_ point: CGPoint) -> Bool {
+        guard let selection else { return false }
+        return selection.outline.contains(CGPoint(x: point.x - selection.offset.x, y: point.y - selection.offset.y))
+    }
+
+    private func moveSelection(by translation: CGPoint) {
+        guard let start = dragStartOffset, selection != nil else { return }
+        let offset = CGPoint(x: start.x + translation.x, y: start.y + translation.y)
+        selection?.offset = offset
+        withoutAnimation { selectionLayer.setAffineTransform(CGAffineTransform(translationX: offset.x, y: offset.y)) }
+    }
+
+    private static func stroke(_ stroke: PKStroke, isInside outline: CGPath) -> Bool {
+        let points = stroke.path.interpolatedPoints(by: .distance(4)).map { $0.location.applying(stroke.transform) }
+        guard !points.isEmpty else { return false }
+        return points.filter { outline.contains($0) }.count * 2 >= points.count
+    }
+
+    private func liftSelection() {
+        let points = lassoPoints
+        lassoPoints = []
+        withoutAnimation { lassoOutline.path = nil }
+        guard points.count > 2 else { return }
+        let outline = CGMutablePath()
+        outline.addLines(between: points)
+        outline.closeSubpath()
+
+        let original = canvas.drawing
+        let selected = original.strokes.map { Self.stroke($0, isInside: outline) }
+        let strokes = zip(original.strokes, selected).filter(\.1).map(\.0)
+
+        if shownImage == nil { show(model.decodedImage(layerID: layerID, page: page)) }
+        var pixels: CGImage?
+        var pixelOutline: CGPath?
+        var pixelRect = CGRect.null
+        if let image = shownImage {
+            let scale = CGFloat(image.width) / bounds.width
+            var toPixels = CGAffineTransform(scaleX: scale, y: scale)
+            if let path = outline.copy(using: &toPixels),
+               let rect = RasterImage.pixelRect(path.boundingBoxOfPath, in: image),
+               let patch = RasterImage.patch(of: image, in: rect, clip: path), !RasterImage.isTransparent(patch) {
+                pixels = patch
+                pixelOutline = path
+                pixelRect = rect
+            }
+        }
+        guard pixels != nil || !strokes.isEmpty else { return }
+
+        if !strokes.isEmpty {
+            var remaining = original
+            remaining.strokes = zip(original.strokes, selected).filter { !$0.1 }.map(\.0)
+            setDrawingSilently(remaining)
+        }
+        let lifted = LiftedSelection(
+            outline: outline, originalDrawing: original, strokes: strokes,
+            pixels: pixels, pixelOutline: pixelOutline, pixelRect: pixelRect)
+        selection = lifted
+        showSelection(lifted)
+    }
+
+    private func showSelection(_ lifted: LiftedSelection) {
+        let scale = window?.screen.scale ?? traitCollection.displayScale
+        var strokeImage: UIImage?
+        var strokeRect = CGRect.zero
+        if !lifted.strokes.isEmpty {
+            let drawing = PKDrawing(strokes: lifted.strokes)
+            strokeRect = drawing.bounds
+            UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+                strokeImage = drawing.image(from: strokeRect, scale: scale)
+            }
+        }
+        withoutAnimation {
+            selectionLayer.setAffineTransform(.identity)
+            lassoOutline.path = lifted.outline
+            liftedStrokesLayer.contents = strokeImage?.cgImage
+            liftedStrokesLayer.frame = strokeRect
+            if let pixels = lifted.pixels, let image = shownImage {
+                let toView = bounds.width / CGFloat(image.width)
+                liftedPixelsLayer.contents = pixels
+                liftedPixelsLayer.frame = lifted.pixelRect.applying(CGAffineTransform(scaleX: toView, y: toView))
+                imageMask.frame = imageLayer.bounds
+                imageMask.contentsScale = scale
+                imageMask.stroke = nil
+                imageMask.cutout = lifted.outline
+                imageLayer.mask = imageMask
+            }
+        }
+        imageMask.setNeedsDisplay()
+    }
+
+    private func hideSelection() {
+        withoutAnimation {
+            lassoOutline.path = nil
+            liftedPixelsLayer.contents = nil
+            liftedStrokesLayer.contents = nil
+            selectionLayer.setAffineTransform(.identity)
+            imageLayer.mask = nil
+            imageMask.cutout = nil
+        }
+    }
+
+    /// Drops the selection where it was moved to, as one undo step for its strokes and pixels.
+    private func commitSelection() {
+        guard let lifted = selection else { return }
+        selection = nil
+        dragStartOffset = nil
+        let offset = lifted.offset
+        let moved = hypot(offset.x, offset.y) >= 0.5
+        if !lifted.strokes.isEmpty {
+            if moved {
+                let shift = CGAffineTransform(translationX: offset.x, y: offset.y)
+                var drawing = canvas.drawing
+                drawing.strokes += lifted.strokes.map { stroke in
+                    var shifted = stroke
+                    shifted.transform = stroke.transform.concatenating(shift)
+                    return shifted
+                }
+                replaceDrawing(drawing, undoingTo: lifted.originalDrawing)
+            } else {
+                setDrawingSilently(lifted.originalDrawing)
+            }
+        }
+        var edited: CGImage?
+        if moved, let pixels = lifted.pixels, let pixelOutline = lifted.pixelOutline, let image = shownImage {
+            let scale = CGFloat(image.width) / bounds.width
+            let source = lifted.pixelRect
+            let destination = source.offsetBy(dx: (offset.x * scale).rounded(), dy: (offset.y * scale).rounded())
+            edited = model.editImage(layerID: layerID, page: page, region: source.union(destination)) { context in
+                context.setBlendMode(.clear)
+                context.addPath(pixelOutline)
+                context.fillPath()
+                context.setBlendMode(.normal)
+                context.drawUpright(pixels, in: destination)
+            }
+        }
+        hideSelection()
+        if let edited { show(edited) }
+    }
+
+    /// Puts lifted strokes back untouched, before an undo or redo changes what they were lifted from.
+    private func cancelSelection() {
+        guard let lifted = selection else { return }
+        selection = nil
+        dragStartOffset = nil
+        if !lifted.strokes.isEmpty { setDrawingSilently(lifted.originalDrawing) }
+        hideSelection()
+    }
+
     // MARK: Stamps, text, arcs
 
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
+        if model.tool == .lasso {
+            if !selectionContains(recognizer.location(in: self)) { commitSelection() }
+            return
+        }
         let point = recognizer.location(in: self).applying(toPage)
         switch model.tool {
         case .text:
@@ -276,6 +522,10 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     }
 
     @objc private func handlePan(_ recognizer: UIPanGestureRecognizer) {
+        if model.tool == .lasso {
+            handleLassoPan(recognizer)
+            return
+        }
         guard let preset = model.selectedPreset, preset.kind == .arc else { return }
         let location = recognizer.location(in: self)
         switch recognizer.state {
