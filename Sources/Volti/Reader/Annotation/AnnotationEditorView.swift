@@ -11,6 +11,9 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     private let canvas = PKCanvasView()
     private let imageLayer = CALayer()
     private var shownImage: CGImage?
+    private let imageMask = ImageMaskLayer()
+    private let eraseTracker = StrokeTracker()
+    private var erasePath: CGMutablePath?
     private let touchLayer = UIView()
     private let arcPreview = CAShapeLayer()
     private var arcStart: CGPoint?
@@ -58,6 +61,12 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         touchLayer.addGestureRecognizer(pan)
         addSubview(touchLayer)
 
+        eraseTracker.onBegan = { [weak self] in self?.beginErasing(at: $0) }
+        eraseTracker.onMoved = { [weak self] in self?.continueErasing(through: $0) }
+        eraseTracker.onEnded = { [weak self] in self?.finishErasing() }
+        eraseTracker.onCancelled = { [weak self] in self?.cancelErasing() }
+        canvas.addGestureRecognizer(eraseTracker)
+
         arcPreview.fillColor = UIColor.clear.cgColor
         arcPreview.lineCap = .round
         touchLayer.layer.addSublayer(arcPreview)
@@ -104,6 +113,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     }
 
     func reloadImage() {
+        guard erasePath == nil else { return }
         show(model.image(layerID: layerID, page: page))
     }
 
@@ -147,6 +157,75 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         }
         touchLayer.isUserInteractionEnabled = usesTouchLayer
         canvas.isUserInteractionEnabled = !usesTouchLayer
+        eraseTracker.isEnabled = model.tool == .eraser
+    }
+
+    // MARK: Pixel eraser
+
+    private var eraserWidth: CGFloat {
+        (canvas.tool as? PKEraserTool)?.width ?? PKEraserTool.EraserType.bitmap.defaultWidth
+    }
+
+    private func beginErasing(at point: CGPoint) {
+        guard model.tool == .eraser, model.hasImage(layerID: layerID, page: page) else { return }
+        if shownImage == nil { show(model.decodedImage(layerID: layerID, page: page)) }
+        guard shownImage != nil else { return }
+        let path = CGMutablePath()
+        path.move(to: point)
+        path.addLine(to: point)
+        erasePath = path
+        withoutAnimation {
+            imageMask.frame = imageLayer.bounds
+            imageMask.contentsScale = window?.screen.scale ?? traitCollection.displayScale
+            imageMask.cutout = nil
+            imageMask.stroke = path
+            imageMask.lineWidth = eraserWidth
+            imageLayer.mask = imageMask
+        }
+        imageMask.setNeedsDisplay()
+    }
+
+    private func continueErasing(through points: [CGPoint]) {
+        guard let path = erasePath, !points.isEmpty else { return }
+        var dirty = CGRect(origin: path.currentPoint, size: .zero)
+        for point in points {
+            path.addLine(to: point)
+            dirty = dirty.union(CGRect(origin: point, size: .zero))
+        }
+        imageMask.setNeedsDisplay(dirty.insetBy(dx: -eraserWidth, dy: -eraserWidth))
+    }
+
+    private func finishErasing() {
+        guard let path = erasePath else { return }
+        erasePath = nil
+        let edited = shownImage.flatMap { image -> CGImage? in
+            let scale = CGFloat(image.width) / bounds.width
+            var toPixels = CGAffineTransform(scaleX: scale, y: scale)
+            guard let pixelPath = path.copy(using: &toPixels) else { return nil }
+            let width = eraserWidth * scale
+            let region = pixelPath.boundingBoxOfPath.insetBy(dx: -width, dy: -width)
+            return model.editImage(layerID: layerID, page: page, region: region) { context in
+                context.setBlendMode(.clear)
+                context.setLineCap(.round)
+                context.setLineJoin(.round)
+                context.setLineWidth(width)
+                context.addPath(pixelPath)
+                context.strokePath()
+            }
+        }
+        withoutAnimation {
+            imageLayer.mask = nil
+            imageMask.stroke = nil
+        }
+        show(edited ?? model.image(layerID: layerID, page: page))
+    }
+
+    private func cancelErasing() {
+        erasePath = nil
+        withoutAnimation {
+            imageLayer.mask = nil
+            imageMask.stroke = nil
+        }
     }
 
     // MARK: PKCanvasViewDelegate
