@@ -101,8 +101,11 @@ struct DropboxSyncEngine: Sendable {
 
     private func adoptMatchingLocalFile(_ remote: DropboxEntry) async throws -> Bool {
         guard let remoteHash = remote.contentHash else { return false }
-        for score in try await store.scoresWithoutOrigin() where score.fileSize == remote.size {
-            guard let hash = try? DropboxContentHash.of(store.fileURL(for: score)), hash == remoteHash, let id = score.id else { continue }
+        for score in try await store.scoresWithoutOrigin() {
+            let original = try await store.originalLength(of: score)
+            guard score.fileSize == remote.size || original == remote.size,
+                  let hashes = try? await store.contentHashes(of: score), hashes.contains(remoteHash), let id = score.id
+            else { continue }
             try await store.linkOrigin(scoreID: id, accountID: accountID, remote: remote)
             return true
         }
@@ -114,7 +117,7 @@ struct DropboxSyncEngine: Sendable {
         var uploaded = 0
         for score in try await store.scoresWithoutOrigin() where score.fileSize <= DropboxClient.maximumUploadSize {
             try Task.checkCancellation()
-            if let hash = try? DropboxContentHash.of(store.fileURL(for: score)), remoteHashes.contains(hash) { continue }
+            if let hashes = try? await store.contentHashes(of: score), hashes.contains(where: remoteHashes.contains) { continue }
             try await worker.upload(score, toFolder: config.folderPath, policy: .duplicate)
             uploaded += 1
         }
