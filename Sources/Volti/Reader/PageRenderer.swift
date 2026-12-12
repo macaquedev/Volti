@@ -157,7 +157,15 @@ private final class RenderLane: @unchecked Sendable {
         }
     }
 
+    /// Other apps' annotations draw with the page; Volti's own, written into the file for
+    /// other readers, are left to the annotation overlay.
     static func draw(_ document: PDFDocument, index: Int, size: CGSize) -> UIImage? {
-        document.page(at: index)?.thumbnail(of: size, for: .cropBox)
+        guard let page = document.page(at: index) else { return nil }
+        for annotation in page.annotations where isVolti(annotation) { page.removeAnnotation(annotation) }
+        return page.thumbnail(of: size, for: .cropBox)
+    }
+
+    private static func isVolti(_ annotation: PDFAnnotation) -> Bool {
+        (annotation.value(forAnnotationKey: .name) as? String)?.hasPrefix(PDFAnnotationWriter.namePrefix) ?? false
     }
 }
