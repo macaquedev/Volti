@@ -26,6 +26,8 @@ final class TabsModel {
 
     func open(_ score: Score, queue: [Score] = [], inNewTab: Bool = false, startPage: Int? = nil) {
         if let existing = tabs.first(where: { $0.score.id == score.id }), startPage == nil {
+            existing.queue = queue
+            preload(around: score, in: queue)
             activeID = existing.id
             return
         }
