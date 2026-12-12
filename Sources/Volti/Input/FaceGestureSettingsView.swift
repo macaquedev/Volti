@@ -25,9 +25,9 @@ struct FaceGestureSettingsView: View {
                     SettingsToggleRow(title: "Invert", isOn: binding(\.swapDirections))
                 }
                 DetectionIndicator(
-                    leftLevel: isInverted ? engine.rightLevel : engine.leftLevel,
-                    rightLevel: isInverted ? engine.leftLevel : engine.rightLevel,
-                    trigger: isInverted ? engine.lastTrigger?.opposite : engine.lastTrigger,
+                    leftLevel: isMirrored ? engine.rightLevel : engine.leftLevel,
+                    rightLevel: isMirrored ? engine.leftLevel : engine.rightLevel,
+                    trigger: isMirrored ? engine.lastTrigger?.opposite : engine.lastTrigger,
                     progress: engine.calibrationProgress)
                     .padding(.horizontal, 2)
             }
@@ -54,7 +54,8 @@ struct FaceGestureSettingsView: View {
         .onDisappear { engine.setPreviewing(false) }
     }
 
-    private var isInverted: Bool { engine.settings.swapDirections }
+    /// Like a selfie camera: the dot on the screen's right follows your left, the side that turns forward.
+    private var isMirrored: Bool { !engine.settings.swapDirections }
 
     private var calibrationTitle: String {
         guard let progress = engine.calibrationProgress else { return "Calibrate\u{2026}" }
