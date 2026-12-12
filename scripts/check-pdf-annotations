@@ -1,0 +1,129 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# dependencies = ["pymupdf"]
+# ///
+"""Inspect the annotations Volti writes into a PDF.
+
+Lists every page's annotations (subtype, /NM, layer, appearance stream, /Rect), reports
+document metadata and optional content groups, and renders chosen pages with two independent
+renderers (MuPDF and poppler's pdftoppm) so their output can be compared.
+
+  uv run --with pymupdf scripts/check-pdf-annotations score.pdf
+  uv run --with pymupdf scripts/check-pdf-annotations score.pdf --render 1,13 --out /tmp/render
+  uv run --with pymupdf scripts/check-pdf-annotations score.pdf --base 1234567   # compare with the original prefix
+
+Pages are 1-based. Volti's annotations have /NM starting "volti:"; everything else is
+another app's and must survive Volti's rewrites untouched.
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+
+import pymupdf
+
+PREFIX = "volti:"
+
+
+def raw(doc, xref, key):
+    kind, value = doc.xref_get_key(xref, key)
+    return None if kind == "null" else value
+
+
+def describe_annotations(doc, ocg_names):
+    totals = {"ours": 0, "foreign": 0, "missing_ap": 0}
+    for page in doc:
+        rows = []
+        for annot in page.annots():
+            xref = annot.xref
+            name = annot.info.get("id") or ""
+            ours = name.startswith(PREFIX)
+            oc = annot.get_oc()
+            layer = ocg_names.get(oc, f"OC {oc}") if oc else raw(doc, xref, "T") or "-"
+            has_ap = raw(doc, xref, "AP") is not None
+            flags = int(raw(doc, xref, "F") or 0)
+            totals["ours" if ours else "foreign"] += 1
+            if ours and not has_ap:
+                totals["missing_ap"] += 1
+            rows.append(
+                f"    {'ours   ' if ours else 'foreign'} {annot.type[1]:<9} NM={name or '-'} layer={layer} "
+                f"AP={'yes' if has_ap else 'NO'} hidden={'yes' if flags & 2 else 'no'} Rect={raw(doc, xref, 'Rect')}"
+            )
+        if rows:
+            print(f"  page {page.number + 1} (rotation {page.rotation}, cropbox {tuple(round(v, 1) for v in page.cropbox)}):")
+            print("\n".join(rows))
+    return totals
+
+
+def render(path, doc, pages, out, dpi):
+    os.makedirs(out, exist_ok=True)
+    stem = os.path.splitext(os.path.basename(path))[0]
+    pdftoppm = shutil.which("pdftoppm")
+    for number in pages:
+        if not 1 <= number <= doc.page_count:
+            print(f"  skip page {number}: out of range")
+            continue
+        mupdf_png = os.path.join(out, f"{stem}-p{number}-mupdf.png")
+        doc[number - 1].get_pixmap(dpi=dpi, annots=True).save(mupdf_png)
+        print(f"  mupdf   p{number}: {mupdf_png}")
+        if pdftoppm:
+            prefix = os.path.join(out, f"{stem}-p{number}-poppler")
+            subprocess.run(
+                [pdftoppm, "-cropbox", "-f", str(number), "-l", str(number), "-r", str(dpi), "-png", "-singlefile", path, prefix],
+                check=False,
+            )
+            print(f"  poppler p{number}: {prefix}.png")
+        else:
+            print("  pdftoppm not found; install poppler for the second renderer")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("pdf", nargs="+")
+    parser.add_argument("--render", help="comma-separated 1-based pages to render")
+    parser.add_argument("--out", default="pdf-annotation-renders")
+    parser.add_argument("--dpi", type=int, default=100)
+    parser.add_argument("--base", type=int, help="byte length of the original file, to verify it is an untouched prefix")
+    args = parser.parse_args()
+
+    status = 0
+    for path in args.pdf:
+        print(f"== {path} ({os.path.getsize(path)} bytes)")
+        try:
+            doc = pymupdf.open(path)
+        except Exception as error:  # noqa: BLE001 - report any open failure
+            print(f"  cannot open: {error}")
+            status = 1
+            continue
+        print(f"  pages: {doc.page_count}, repaired on open: {doc.is_repaired}")
+        meta = doc.metadata or {}
+        print(f"  metadata: title={meta.get('title')!r} author={meta.get('author')!r} keywords={meta.get('keywords')!r}")
+        catalog = doc.pdf_catalog()
+        marker = raw(doc, catalog, "VoltiAnnotations")
+        print(f"  Volti marker: {marker if marker is not None else 'absent'}")
+        ocgs = doc.get_ocgs() or {}
+        ocg_names = {xref: info.get("name") for xref, info in ocgs.items()}
+        if ocgs:
+            off = set(int(ref) for ref in (raw(doc, catalog, "OCProperties/D/OFF") or "").replace("[", " ").replace("]", " ").replace("R", " ").split()[::2] if ref.isdigit())
+            for xref, info in ocgs.items():
+                ours = raw(doc, xref, "VoltiLayer") is not None
+                state = "off" if xref in off else "on"
+                print(f"  OCG {xref}: {info.get('name')!r} default={state} {'(Volti layer)' if ours else ''}")
+        else:
+            print("  OCGs: none")
+        totals = describe_annotations(doc, ocg_names)
+        print(f"  totals: {totals['ours']} ours, {totals['foreign']} foreign, {totals['missing_ap']} of ours without appearance")
+        if totals["missing_ap"]:
+            status = 1
+        if args.base:
+            with open(path, "rb") as handle:
+                prefix = handle.read(args.base)
+            print(f"  original prefix ends with %%EOF: {prefix.rstrip().endswith(b'%%EOF')}")
+        if args.render:
+            render(path, doc, [int(p) for p in args.render.split(",") if p.strip()], args.out, args.dpi)
+    sys.exit(status)
+
+
+if __name__ == "__main__":
+    main()
