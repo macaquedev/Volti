@@ -34,6 +34,11 @@ enum FlipScope: String, CaseIterable {
     static var current: FlipScope {
         UserDefaults.standard.string(forKey: SettingsKeys.flipScope).flatMap(FlipScope.init) ?? .setlists
     }
+
+    /// Scores opened outside a setlist flip through `scores` only when flipping is set to Always.
+    static func browsingQueue(_ scores: [Score]) -> [Score] {
+        current == .always ? scores : []
+    }
 }
 
 enum PageAdvance: String, CaseIterable {

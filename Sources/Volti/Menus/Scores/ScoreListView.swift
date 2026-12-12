@@ -20,7 +20,7 @@ struct ScoreListView: View {
     private var state: ScoresMenuState { shell.scoresMenu }
     private var filter: ScoreFilter { shell.panels.scoreFilter }
     private var showsGrid: Bool { state.layout == .grid }
-    private var flipQueue: [Score] { FlipScope.current == .always ? derived.visible : [] }
+    private var flipQueue: [Score] { FlipScope.browsingQueue(derived.visible) }
     private var selectedScores: [Score] { derived.visible.filter { $0.id.map(selection.contains) ?? false } }
 
     var body: some View {

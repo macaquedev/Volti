@@ -53,13 +53,13 @@ final class AppModel {
         guard tabs.isEmpty,
               let last = library.scores.filter({ $0.lastOpenedAt != nil }).max(by: { ($0.lastOpenedAt ?? .distantPast) < ($1.lastOpenedAt ?? .distantPast) })
         else { return }
-        open(last, queue: library.scoresByTitle)
+        open(last)
     }
 
     func open(externalURL url: URL) async {
         guard url.isFileURL else { return }
         let imported = await importFiles([url])
-        if let first = imported.first { open(first, queue: library.scoresByTitle) }
+        if let first = imported.first { open(first) }
     }
 
     @discardableResult
@@ -84,7 +84,7 @@ final class AppModel {
 
     func open(_ score: Score, queue: [Score]? = nil, inNewTab: Bool = false) {
         DebugLog.write("open score \(score.title)")
-        tabs.open(score, queue: queue ?? library.scoresByTitle, inNewTab: inNewTab)
+        tabs.open(score, queue: queue ?? FlipScope.browsingQueue(library.scoresByTitle), inNewTab: inNewTab)
         shell.dismissMenu()
     }
 }

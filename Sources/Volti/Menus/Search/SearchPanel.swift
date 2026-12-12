@@ -183,7 +183,7 @@ private struct SearchResultsList: View {
             .foregroundStyle(Theme.panel.primaryText)
             .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
             .contentShape(Rectangle())
-            .rowAction { app.open(score, queue: queue) }
+            .rowAction { app.open(score, queue: FlipScope.browsingQueue(queue)) }
             .accessibilityIdentifier("menu.search.row.\(score.title)")
             .panelListRow()
     }
@@ -218,7 +218,7 @@ private struct SearchResultsList: View {
             let scores = library.scoresByTitle.filter { matches($0.title) }
             hits += scores.map { score in
                 SearchHit(id: "score-\(score.id ?? 0)", symbol: "doc", title: score.title, subtitle: nil) {
-                    app.open(score, queue: scores)
+                    app.open(score, queue: FlipScope.browsingQueue(scores))
                 }
             }
         }
@@ -242,7 +242,7 @@ private struct SearchResultsList: View {
             hits += library.bookmarks.filter { matches($0.title) }.compactMap { bookmark in
                 guard let score = library.score(id: bookmark.scoreID) else { return nil }
                 return SearchHit(id: "bookmark-\(bookmark.id ?? 0)", symbol: "book", title: bookmark.title, subtitle: "Bookmarks \u{00B7} \(score.title)") {
-                    tabs.open(score, queue: library.scoresByTitle, startPage: bookmark.startPage)
+                    tabs.open(score, queue: FlipScope.browsingQueue(library.scoresByTitle), startPage: bookmark.startPage)
                     shell.dismissMenu()
                 }
             }
