@@ -22,8 +22,22 @@ enum StampGeometry {
 
     private static func outline(of glyph: MusicGlyph) -> CGPath {
         if let cached = outlines[glyph] { return cached }
-        let font = ctFont(glyph.font)
         let path = CGMutablePath()
+        switch glyph.font {
+        case .drawn:
+            path.addPath(drawnShape(glyph.text))
+            outlines[glyph] = path
+            return path
+        case .ottava:
+            let numeral = String(glyph.text.prefix(1)), letters = String(glyph.text.dropFirst())
+            let pen = append(Array(numeral.utf16), font: serif(italic: false) as CTFont, at: .zero, to: path)
+            append(Array(letters.utf16), font: serif(italic: true) as CTFont, at: CGPoint(x: pen, y: 0), to: path)
+            outlines[glyph] = path
+            return path
+        default:
+            break
+        }
+        let font = ctFont(glyph.font)
         let pen = append(Array(glyph.text.utf16), font: font, at: .zero, to: path)
         if let dot = glyph.dot {
             append([augmentationDot], font: font, at: CGPoint(x: pen + dot.x * unit, y: dot.y * unit), to: path)
@@ -53,14 +67,47 @@ enum StampGeometry {
         case .bravura: StampFonts.font(named: "Bravura", size: unit)
         case .leland: StampFonts.font(named: "Leland", size: unit)
         case .sans: UIFont.systemFont(ofSize: unit) as CTFont
-        case .serifItalic: serifItalic as CTFont
+        case .serifItalic, .ottava: serif(italic: true) as CTFont
+        case .drawn: UIFont.systemFont(ofSize: unit) as CTFont
         }
     }
 
-    private static var serifItalic: UIFont {
+    private static func serif(italic: Bool) -> UIFont {
         let base = UIFont.systemFont(ofSize: unit, weight: .light)
-        let descriptor = base.fontDescriptor.withDesign(.serif)?.withSymbolicTraits(.traitItalic)
-        return descriptor.map { UIFont(descriptor: $0, size: unit) } ?? UIFont.italicSystemFont(ofSize: unit)
+        var descriptor = base.fontDescriptor.withDesign(.serif)
+        if italic { descriptor = descriptor?.withSymbolicTraits(.traitItalic) }
+        return descriptor.map { UIFont(descriptor: $0, size: unit) }
+            ?? (italic ? UIFont.italicSystemFont(ofSize: unit) : UIFont.systemFont(ofSize: unit, weight: .light))
+    }
+
+    /// Shapes no open font draws as forScore does, sized from its reference stamps (y up, 1000 = box).
+    private static func drawnShape(_ name: String) -> CGPath {
+        let path = CGMutablePath()
+        switch name {
+        case "wedge":
+            path.addLines(between: [CGPoint(x: -90, y: 111), CGPoint(x: 90, y: 111), CGPoint(x: 0, y: -111)])
+            path.closeSubpath()
+            return path
+        case "thumb":
+            let line: CGFloat = 42
+            let radius = (347 - line) / 2
+            let ring = CGPath(
+                ellipseIn: CGRect(x: -radius, y: -radius, width: radius * 2, height: radius * 2), transform: nil)
+            path.addPath(ring.copy(strokingWithWidth: line, lineCap: .butt, lineJoin: .round, miterLimit: 4))
+            let half = line / 2
+            path.addRect(CGRect(x: -half, y: 10, width: line, height: radius - half - 10))
+            path.addRect(CGRect(x: -half, y: radius + half, width: line, height: 458 - 347 / 2 - radius - half))
+            return path
+        case "arpeggio":
+            let curve = CGMutablePath()
+            curve.move(to: CGPoint(x: 0, y: -227))
+            curve.addCurve(to: CGPoint(x: 0, y: 0), control1: CGPoint(x: 70, y: -170), control2: CGPoint(x: 70, y: -57))
+            curve.addCurve(to: CGPoint(x: 0, y: 227), control1: CGPoint(x: -70, y: 57), control2: CGPoint(x: -70, y: 170))
+            path.addPath(curve.copy(strokingWithWidth: 46, lineCap: .round, lineJoin: .round, miterLimit: 4))
+            return path
+        default:
+            return path
+        }
     }
 }
 

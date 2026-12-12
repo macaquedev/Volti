@@ -2,6 +2,10 @@ import CoreGraphics
 
 enum StampFont: Hashable, Sendable {
     case bravura, leland, sans, serifItalic
+    /// An upright serif numeral followed by italic letters, as in "8va".
+    case ottava
+    /// A shape drawn in code, named by `text`, in em units where 1000 is the stamp box.
+    case drawn
 }
 
 /// `scale` is the font size as a fraction of the stamp box, `offset` the ink centre's distance from
