@@ -14,7 +14,8 @@ private enum TapZone {
 
 @MainActor
 final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate {
-    private static let centreTapDelay: Duration = .milliseconds(280)
+    private static let zoomedTapDelay: Duration = .milliseconds(280)
+    private static let doubleTapWindow: TimeInterval = 0.5
     private static let maximumPixelEdge: CGFloat = 4096
     private static let curlCornerWidth: CGFloat = 140
     private static let curlCornerFraction: CGFloat = 0.3
@@ -30,6 +31,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private var laidOutSize: CGSize = .zero
     private var pendingTap: Task<Void, Never>?
     private var suppressTapsUntil: TimeInterval = 0
+    private var lastCentreToggle: TimeInterval = -.infinity
     private var readerGestures: [UIGestureRecognizer] = []
     private var reservesTitleBar = false
     private var resizeGhost: PageCanvas?
@@ -589,18 +591,23 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     }
 
     private func handleTap(atFraction fraction: CGFloat) {
-        guard ProcessInfo.processInfo.systemUptime >= suppressTapsUntil else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now >= suppressTapsUntil else { return }
         let zone = TapZone(fraction: fraction)
-        if canvas?.isZoomed != true, zone != .centre {
-            perform(zone)
+        if canvas?.isZoomed == true {
+            pendingTap?.cancel()
+            pendingTap = Task { [weak self] in
+                try? await Task.sleep(for: Self.zoomedTapDelay)
+                guard !Task.isCancelled else { return }
+                self?.perform(zone)
+            }
             return
         }
-        pendingTap?.cancel()
-        pendingTap = Task { [weak self] in
-            try? await Task.sleep(for: Self.centreTapDelay)
-            guard !Task.isCancelled else { return }
-            self?.perform(zone)
+        if zone == .centre {
+            guard now - lastCentreToggle > Self.doubleTapWindow else { return }
+            lastCentreToggle = now
         }
+        perform(zone)
     }
 
     @objc private func handleDoubleTap(_ recognizer: UITapGestureRecognizer) {
@@ -613,6 +620,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         if canvas?.isZoomed == true {
             canvas?.resetZoom()
         } else if TapZone(fraction: fraction) == .centre {
+            lastCentreToggle = -.infinity
             model.onShowDisplayOptions()
         }
     }

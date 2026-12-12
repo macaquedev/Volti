@@ -28,7 +28,12 @@ final class ShellModel {
         didSet { DebugLog.write("menu \(menu.map { "\($0)" } ?? "closed")") }
     }
     var showsDisplayOptions = false {
-        didSet { DebugLog.write("displayOptions \(showsDisplayOptions ? "open" : "closed")") }
+        didSet {
+            DebugLog.write("displayOptions \(showsDisplayOptions ? "open" : "closed")")
+            if oldValue, !showsDisplayOptions {
+                withAnimation(Motion.chrome) { controlsVisible = false }
+            }
+        }
     }
     var sheet: ShellSheet? { didSet { routeLegacySheet() } }
     var readerRequest: ReaderRequest?
@@ -42,6 +47,11 @@ final class ShellModel {
 
     func toggleControls() {
         withAnimation(Motion.chrome) { controlsVisible.toggle() }
+    }
+
+    func showDisplayOptionsFromPage() {
+        withAnimation(Motion.chrome) { controlsVisible = true }
+        showsDisplayOptions = true
     }
 
     func isPresented(_ target: ToolbarMenu) -> Binding<Bool> {
