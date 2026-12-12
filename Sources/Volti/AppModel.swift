@@ -8,6 +8,7 @@ final class AppModel {
     let store: ScoreStore
     let dropbox: DropboxService
     let collections: CollectionsStore
+    let sidecar: LibrarySidecar
     let library = LibraryModel()
     let settings = ViewingSettings()
     let shell = ShellModel()
@@ -29,10 +30,14 @@ final class AppModel {
         store = ScoreStore(dbQueue: queue, documentsURL: documents)
         dropbox = DropboxService(store: store)
         collections = CollectionsStore(dbQueue: queue)
+        sidecar = LibrarySidecar(dbQueue: queue, documentsURL: documents)
         tabs = TabsModel(store: store, shell: shell)
         faceEngine.onTurn = { [weak tabs] direction in tabs?.active?.turn(direction) }
         audio.onAutoturn = { [weak tabs] in tabs?.active?.turn(.next) }
-        Task { [store] in await store.pdfSync.start() }
+        Task { [store, sidecar] in
+            await store.pdfSync.start()
+            await sidecar.start()
+        }
     }
 
     private func report(_ error: Error) {
