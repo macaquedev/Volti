@@ -64,6 +64,8 @@ struct FaceSample: Sendable {
 
 enum FaceSide: Sendable {
     case left, right
+
+    var opposite: FaceSide { self == .left ? .right : .left }
 }
 
 struct FaceGestureSettings: Codable, Equatable, Sendable {

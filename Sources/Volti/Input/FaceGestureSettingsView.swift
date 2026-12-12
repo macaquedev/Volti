@@ -24,7 +24,11 @@ struct FaceGestureSettingsView: View {
                     SettingsToggleRow(title: "Backward navigation", isOn: binding(\.backwardNavigation))
                     SettingsToggleRow(title: "Invert", isOn: binding(\.swapDirections))
                 }
-                DetectionIndicator(leftLevel: engine.leftLevel, rightLevel: engine.rightLevel, trigger: engine.lastTrigger, progress: engine.calibrationProgress)
+                DetectionIndicator(
+                    leftLevel: isInverted ? engine.rightLevel : engine.leftLevel,
+                    rightLevel: isInverted ? engine.leftLevel : engine.rightLevel,
+                    trigger: isInverted ? engine.lastTrigger?.opposite : engine.lastTrigger,
+                    progress: engine.calibrationProgress)
                     .padding(.horizontal, 2)
             }
             if let error = engine.lastError {
@@ -49,6 +53,8 @@ struct FaceGestureSettingsView: View {
         .onAppear { engine.setPreviewing(true) }
         .onDisappear { engine.setPreviewing(false) }
     }
+
+    private var isInverted: Bool { engine.settings.swapDirections }
 
     private var calibrationTitle: String {
         guard let progress = engine.calibrationProgress else { return "Calibrate\u{2026}" }
