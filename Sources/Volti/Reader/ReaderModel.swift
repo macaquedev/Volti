@@ -34,11 +34,15 @@ final class ReaderModel: Identifiable {
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored var onPageChange: (Int) -> Void = { _ in }
 
-    init(score: Score, url: URL, queue: [Score], startPage: Int? = nil) {
+    init(score: Score, url: URL, queue: [Score], startPage: Int? = nil, renderer preloaded: PageRenderer? = nil) {
         self.score = score
         self.queue = queue
         currentPage = startPage ?? score.lastPage
-        loadTask = Task { await load(url: url) }
+        if let preloaded {
+            adopt(preloaded)
+        } else {
+            loadTask = Task { await load(url: url) }
+        }
     }
 
     var title: String { score.title }
@@ -88,7 +92,10 @@ final class ReaderModel: Identifiable {
     }
 
     private func load(url: URL) async {
-        let loaded = await PageRenderer.load(url: url)
+        adopt(await PageRenderer.load(url: url))
+    }
+
+    private func adopt(_ loaded: PageRenderer?) {
         renderer = loaded
         pageCount = loaded?.pageCount ?? 0
         currentPage = min(currentPage, max(0, pageCount - 1))

@@ -12,6 +12,9 @@ final class TabsModel {
     @ObservationIgnored private let store: ScoreStore
     @ObservationIgnored private let shell: ShellModel
     @ObservationIgnored private var flippingFrom: Set<ReaderModel.ID> = []
+    @ObservationIgnored private var preloaded: [Int64: PageRenderer] = [:]
+    @ObservationIgnored private var preloadedIDs: [Int64] = []
+    @ObservationIgnored private var preloadTask: Task<Void, Never>?
 
     init(store: ScoreStore, shell: ShellModel) {
         self.store = store
@@ -86,9 +89,38 @@ final class TabsModel {
     }
 
     private static let previewWarmSize = CGSize(width: 2048, height: 2732)
+    private static let wholeQueueLimit = 40
+
+    /// Opens every score of a setlist-sized queue ahead of time, or the neighbours in a longer one,
+    /// with first and last pages warmed, so flipping between scores never waits on a load.
+    private func preload(around score: Score, in queue: [Score]) {
+        guard !queue.isEmpty, let index = queue.firstIndex(where: { $0.id == score.id }) else { return }
+        let wanted = queue.count <= Self.wholeQueueLimit
+            ? queue
+            : [index - 1, index + 1].filter(queue.indices.contains).map { queue[$0] }
+        let ids = wanted.compactMap(\.id)
+        guard ids != preloadedIDs else { return }
+        preloadedIDs = ids
+        preloaded = preloaded.filter { ids.contains($0.key) }
+        preloadTask?.cancel()
+        let store = store
+        preloadTask = Task { [weak self] in
+            for target in wanted {
+                guard let id = target.id, self?.preloaded[id] == nil else { continue }
+                guard let renderer = await PageRenderer.load(url: store.fileURL(for: target)) else { continue }
+                guard !Task.isCancelled, let self else { return }
+                preloaded[id] = renderer
+                _ = await renderer.preview(index: 0, pixelSize: Self.previewWarmSize)
+                _ = await renderer.preview(index: renderer.pageCount - 1, pixelSize: Self.previewWarmSize)
+            }
+        }
+    }
 
     private func makeModel(_ score: Score, queue: [Score], startPage: Int?) -> ReaderModel {
-        let model = ReaderModel(score: score, url: store.fileURL(for: score), queue: queue, startPage: startPage)
+        let model = ReaderModel(
+            score: score, url: store.fileURL(for: score), queue: queue, startPage: startPage,
+            renderer: score.id.flatMap { preloaded[$0] })
+        preload(around: score, in: queue)
         if let id = score.id {
             let store = store
             model.pageSaver = PageSaver { page in try? await store.saveLastPage(page, for: id) }
