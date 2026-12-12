@@ -64,28 +64,19 @@ enum AnnotationRenderer {
             let bounds = text.boundingRect(with: CGSize(width: 10_000, height: 10_000), options: [.usesLineFragmentOrigin], context: nil)
             text.draw(at: CGPoint(x: centre.x - bounds.width / 2, y: centre.y - bounds.height / 2))
         case .stamp:
-            drawStamp(StampKind(rawValue: mark.content) ?? .halfNote, centre: centre, height: size, colour: colour)
+            drawStamp(StampLibrary.stamp(id: mark.content), centre: centre, box: size, colour: colour)
         }
     }
 
-    static func drawStamp(_ stamp: StampKind, centre: CGPoint, height: CGFloat, colour: UIColor) {
-        if stamp == .halfNote {
-            let rect = CGRect(x: centre.x - height * 0.34, y: centre.y - height / 2, width: height * 0.68, height: height)
-            let path = UIBezierPath(cgPath: HalfNoteShape().path(in: rect).cgPath)
-            path.lineWidth = max(1, height * 0.07)
-            path.lineCapStyle = .round
-            colour.setStroke()
-            path.stroke()
-        } else if let glyph = stamp.glyph {
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: height), .foregroundColor: colour,
-            ]
-            let text = NSAttributedString(string: glyph, attributes: attributes)
-            let bounds = text.size()
-            text.draw(at: CGPoint(x: centre.x - bounds.width / 2, y: centre.y - bounds.height / 2))
-        } else if let name = stamp.symbolName,
-                  let image = UIImage(systemName: name, withConfiguration: UIImage.SymbolConfiguration(pointSize: height * 0.8))?
-                    .withTintColor(colour, renderingMode: .alwaysOriginal) {
+    static func drawStamp(_ stamp: Stamp, centre: CGPoint, box: CGFloat, colour: UIColor) {
+        switch stamp.artwork {
+        case .music(let glyph):
+            colour.setFill()
+            UIBezierPath(cgPath: StampGeometry.path(for: glyph, centre: centre, box: box)).fill()
+        case .symbol(let name):
+            let configuration = UIImage.SymbolConfiguration(pointSize: box * 0.7)
+            guard let image = UIImage(systemName: name, withConfiguration: configuration)?
+                .withTintColor(colour, renderingMode: .alwaysOriginal) else { return }
             image.draw(at: CGPoint(x: centre.x - image.size.width / 2, y: centre.y - image.size.height / 2))
         }
     }

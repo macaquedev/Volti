@@ -70,12 +70,10 @@ enum AnnotationAppearance {
             draft.colour = [colour.red, colour.green, colour.blue]
             return draft
         case .stamp:
-            let stamp = StampKind(rawValue: mark.content) ?? .halfNote
+            let stamp = StampLibrary.stamp(id: mark.content)
             var draft: PDFAnnotationDraft?
-            if stamp == .halfNote {
-                draft = halfNoteDraft(centre: centre, height: mark.size, colour: colour)
-            } else if let glyph = stamp.glyph {
-                draft = glyphDraft(glyph, font: UIFont.systemFont(ofSize: mark.size), centre: centre, colour: colour, multiline: false)
+            if case .music(let glyph) = stamp.artwork {
+                draft = glyphPathDraft(StampGeometry.path(for: glyph, centre: centre, box: mark.size), colour: colour)
             }
             guard var draft = draft ?? rasterDraft(mark, colour: colour) else { return nil }
             draft.subtype = .stamp
@@ -83,18 +81,15 @@ enum AnnotationAppearance {
             draft.layerID = layerID
             draft.page = page
             draft.contents = stamp.title
-            draft.stampName = "Volti\(stamp.rawValue.prefix(1).uppercased())\(stamp.rawValue.dropFirst())"
+            draft.stampName = "Volti" + stamp.id.split(separator: ".").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
             draft.colour = [colour.red, colour.green, colour.blue]
             return draft
         }
     }
 
-    private static func halfNoteDraft(centre: CGPoint, height: CGFloat, colour: RGBA) -> PDFAnnotationDraft {
-        let rect = CGRect(x: centre.x - height * 0.34, y: centre.y - height / 2, width: height * 0.68, height: height)
-        let path = HalfNoteShape().path(in: rect).cgPath
-        let width = max(1, height * 0.07)
-        let content = "\(rgb(colour)) RG 1 J 1 j \(format(width)) w\n\(operators(path)) S"
-        return draft(content: content, bounds: rect.insetBy(dx: -width, dy: -width), opacity: colour.alpha)
+    private static func glyphPathDraft(_ path: CGPath, colour: RGBA) -> PDFAnnotationDraft {
+        let content = "\(rgb(colour)) rg\n\(operators(path)) f"
+        return draft(content: content, bounds: path.boundingBoxOfPath.insetBy(dx: -2, dy: -2), opacity: colour.alpha)
     }
 
     /// Text as filled glyph outlines, laid out as `NSAttributedString.draw(at:)` lays it out.

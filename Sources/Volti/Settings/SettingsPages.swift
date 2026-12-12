@@ -104,7 +104,7 @@ struct AboutPage: View {
 
     var body: some View {
         SettingsScroll {
-            SettingsGroup(footer: "Volti is free and open source. Every feature is included; there is no subscription.") {
+            SettingsGroup(footer: "Volti is free and open source. Every feature is included; there is no subscription. Music symbols use the Bravura and Leland fonts, licensed under the SIL Open Font License 1.1.") {
                 SettingsButtonRow(title: "Version", value: version) {}
                 SettingsButtonRow(title: "Licence", value: "Open source") {}
             }

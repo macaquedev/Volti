@@ -262,25 +262,8 @@ struct PresetGlyph: View {
             }
             .frame(width: 30, height: 16)
         case .stamp:
-            StampGlyph(stamp: preset.stamp, colour: preset.colour.color)
+            StampGlyph(stamp: StampLibrary.stamp(id: preset.stamp), colour: preset.colour.color)
                 .frame(width: 26, height: 26)
-        }
-    }
-}
-
-struct StampGlyph: View {
-    let stamp: StampKind
-    let colour: Color
-
-    var body: some View {
-        if stamp == .halfNote {
-            HalfNoteShape()
-                .stroke(colour, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                .frame(width: 15, height: 24)
-        } else if let glyph = stamp.glyph {
-            Text(glyph).font(.system(size: 22)).foregroundStyle(colour)
-        } else if let symbol = stamp.symbolName {
-            Image(systemName: symbol).font(.system(size: 18)).foregroundStyle(colour)
         }
     }
 }
@@ -325,19 +308,7 @@ private struct PresetEditor: View {
                     }
                 }
                 if draft.kind == .stamp {
-                    Section("Stamp") {
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 6), spacing: 12) {
-                            ForEach(StampKind.allCases) { stamp in
-                                Button { draft.stamp = stamp } label: {
-                                    StampGlyph(stamp: stamp, colour: .primary)
-                                        .frame(width: 40, height: 40)
-                                        .background(draft.stamp == stamp ? Theme.annotationBar.selection : .clear, in: RoundedRectangle(cornerRadius: 8))
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(stamp.title)
-                            }
-                        }
-                    }
+                    Section { StampPicker(selection: $draft.stamp) }
                 }
                 Section {
                     Button("Delete Preset", role: .destructive) {

@@ -46,53 +46,6 @@ struct RGBA: Codable, Hashable, Sendable {
     }
 }
 
-enum StampKind: String, Codable, CaseIterable, Identifiable, Sendable {
-    case halfNote, quarterNote, eighthNote, flat, natural, sharp, glasses, breath, fermata, accent, circle, check
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .halfNote: "Half Note"
-        case .quarterNote: "Quarter Note"
-        case .eighthNote: "Eighth Note"
-        case .flat: "Flat"
-        case .natural: "Natural"
-        case .sharp: "Sharp"
-        case .glasses: "Watch"
-        case .breath: "Breath"
-        case .fermata: "Pause"
-        case .accent: "Accent"
-        case .circle: "Circle"
-        case .check: "Check"
-        }
-    }
-
-    /// Text glyphs draw with the system font; the rest are SF Symbols, apart from the drawn half note.
-    var glyph: String? {
-        switch self {
-        case .quarterNote: "♩"
-        case .eighthNote: "♪"
-        case .flat: "♭"
-        case .natural: "♮"
-        case .sharp: "♯"
-        case .breath: "’"
-        default: nil
-        }
-    }
-
-    var symbolName: String? {
-        switch self {
-        case .glasses: "eyeglasses"
-        case .fermata: "pause"
-        case .accent: "greaterthan"
-        case .circle: "circle"
-        case .check: "checkmark"
-        default: nil
-        }
-    }
-}
-
 struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
     enum Kind: String, Codable, CaseIterable, Identifiable, Sendable {
         case pen, highlighter, arc, stamp
@@ -112,10 +65,10 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
     var kind: Kind
     var colour: RGBA
     var width: Double
-    var stamp: StampKind = .halfNote
+    var stamp = StampLibrary.defaultID
 
     static let defaults: [AnnotationPreset] = [
-        AnnotationPreset(kind: .stamp, colour: .black, width: 40, stamp: .halfNote),
+        AnnotationPreset(kind: .stamp, colour: .black, width: 40, stamp: StampLibrary.defaultID),
         AnnotationPreset(kind: .arc, colour: .black, width: 2),
         AnnotationPreset(kind: .pen, colour: .red, width: 1.5),
         AnnotationPreset(kind: .pen, colour: .blue, width: 1.5),

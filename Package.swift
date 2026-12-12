@@ -23,6 +23,7 @@ let package = Package(
         .target(
             name: "Volti",
             dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
+            resources: [.copy("Resources/Fonts")],
             swiftSettings: [.define("VOLTI_REMOTE", .when(configuration: .debug))]
         ),
     ]

@@ -515,7 +515,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
             }
         case .preset:
             guard let preset = model.selectedPreset, preset.kind == .stamp else { return }
-            model.addMark(kind: .stamp, content: preset.stamp.rawValue, at: point, size: preset.width, colour: preset.colour)
+            model.addMark(kind: .stamp, content: preset.stamp, at: point, size: preset.width, colour: preset.colour)
         default:
             break
         }

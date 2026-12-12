@@ -1,0 +1,43 @@
+import CoreGraphics
+
+enum StampFont: Hashable, Sendable {
+    case bravura, leland, sans, serifItalic
+}
+
+/// `scale` is the font size as a fraction of the stamp box, `offset` the ink centre's distance from
+/// the box centre in box units, and `dot` the augmentation dot's origin in em units from the end of `text`.
+struct MusicGlyph: Hashable, Sendable {
+    var font: StampFont
+    var text: String
+    var scale: CGFloat
+    var offset: CGPoint
+    var dot: CGPoint?
+}
+
+struct Stamp: Identifiable, Hashable, Sendable {
+    enum Artwork: Hashable, Sendable {
+        case music(MusicGlyph)
+        case symbol(String)
+    }
+
+    let id: String
+    let title: String
+    let artwork: Artwork
+
+    static func music(
+        _ name: String, _ title: String, _ font: StampFont, _ text: String,
+        scale: CGFloat, offset: CGPoint, dot: CGPoint? = nil
+    ) -> Stamp {
+        Stamp(id: "music.\(name)", title: title, artwork: .music(MusicGlyph(font: font, text: text, scale: scale, offset: offset, dot: dot)))
+    }
+
+    static func symbol(_ name: String) -> Stamp {
+        Stamp(id: "sf.\(name)", title: name.replacingOccurrences(of: ".", with: " "), artwork: .symbol(name))
+    }
+}
+
+struct StampSet: Identifiable, Hashable, Sendable {
+    let id: String
+    let title: String
+    let stamps: [Stamp]
+}
