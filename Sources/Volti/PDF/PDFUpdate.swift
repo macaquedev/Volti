@@ -4,31 +4,42 @@ import Foundation
 /// cross-reference section chained to the previous one, so the original file stays intact.
 struct PDFUpdate {
     private(set) var nextNumber: Int
+    private let security: PDFSecurity?
     private var objects: [(reference: PDFReference, body: Data)] = []
     private var replaced: [Int: Int] = [:]
 
     init(file: PDFFile) {
         nextNumber = file.size
+        security = file.security
     }
 
     var isEmpty: Bool { objects.isEmpty }
 
+    private func body(_ value: PDFValue, _ reference: PDFReference) -> Data {
+        guard let security else { return PDFSerializer.data(value) }
+        return PDFSerializer.data(PDFSecurity.mapStrings(value) { security.encrypt($0, reference: reference, isStream: false) })
+    }
+
+    private mutating func reserve() -> PDFReference {
+        defer { nextNumber += 1 }
+        return PDFReference(number: nextNumber, generation: 0)
+    }
+
     mutating func add(_ value: PDFValue) -> PDFReference {
-        let reference = PDFReference(number: nextNumber, generation: 0)
-        nextNumber += 1
-        objects.append((reference, PDFSerializer.data(value)))
+        let reference = reserve()
+        objects.append((reference, body(value, reference)))
         return reference
     }
 
     mutating func addStream(_ dictionary: PDFDictionary, data: Data) -> PDFReference {
+        let reference = reserve()
+        let data = security?.encrypt(data, reference: reference, isStream: true) ?? data
         var dictionary = dictionary
         dictionary["Length"] = .integer(data.count)
-        var body = PDFSerializer.data(.dictionary(dictionary))
+        var body = body(.dictionary(dictionary), reference)
         body.append(contentsOf: Array("\nstream\n".utf8))
         body.append(data)
         body.append(contentsOf: Array("\nendstream".utf8))
-        let reference = PDFReference(number: nextNumber, generation: 0)
-        nextNumber += 1
         objects.append((reference, body))
         return reference
     }
@@ -36,10 +47,10 @@ struct PDFUpdate {
     /// Writes a new version of an existing object.
     mutating func replace(_ reference: PDFReference, with value: PDFValue) {
         if let index = replaced[reference.number] {
-            objects[index].body = PDFSerializer.data(value)
+            objects[index].body = body(value, reference)
         } else {
             replaced[reference.number] = objects.count
-            objects.append((reference, PDFSerializer.data(value)))
+            objects.append((reference, body(value, reference)))
         }
     }
 
@@ -55,7 +66,7 @@ struct PDFUpdate {
             output.append(contentsOf: Array("\nendobj\n".utf8))
         }
         var trailer = PDFDictionary()
-        for key in ["Root", "Info", "ID"] { trailer[key] = file.trailer[key] }
+        for key in ["Root", "Info", "ID", "Encrypt"] { trailer[key] = file.trailer[key] }
         for (key, value) in overrides.entries { trailer[key] = value }
         trailer["Prev"] = .integer(file.lastXRefOffset)
         let xrefOffset = baseLength + output.count

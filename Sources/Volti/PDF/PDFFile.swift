@@ -26,6 +26,10 @@ final class PDFFile {
     private(set) var usesXRefStreams = false
     private var objectStreams: [Int: (offsets: [Int: Int], lexer: PDFLexer)] = [:]
     private var resolving: Set<Int> = []
+    private(set) var security: PDFSecurity?
+    /// Why the file cannot be read or written, when it is encrypted in a way we cannot open.
+    private(set) var encryptionProblem: String?
+    private var encryptionNumber: Int?
 
     init(bytes: [UInt8]) throws {
         self.bytes = bytes
@@ -45,6 +49,18 @@ final class PDFFile {
         var visited: Set<Int> = []
         try loadXRef(at: offset, visited: &visited, isNewest: true)
         guard trailer["Root"]?.reference != nil else { throw PDFError("trailer has no /Root") }
+        if let encrypt = trailer["Encrypt"] {
+            encryptionNumber = encrypt.reference?.number
+            do {
+                guard let dictionary = resolve(encrypt).dictionary else { throw PDFError("missing encryption dictionary") }
+                let firstID = trailer["ID"]?.array?.first?.stringData ?? Data()
+                let opened = try PDFSecurity(dictionary: dictionary, firstID: firstID)
+                security = opened
+                if !opened.allowsAnnotations { encryptionProblem = "the PDF's permissions do not allow annotations" }
+            } catch {
+                encryptionProblem = error.localizedDescription
+            }
+        }
     }
 
     convenience init(url: URL) throws {
@@ -52,6 +68,21 @@ final class PDFFile {
     }
 
     var isEncrypted: Bool { trailer["Encrypt"] != nil }
+
+    private func decrypted(_ value: PDFValue, _ reference: PDFReference) -> PDFValue {
+        guard let security, reference.number != encryptionNumber else { return value }
+        return PDFSecurity.mapStrings(value) { security.decrypt($0, reference: reference, isStream: false) }
+    }
+
+    /// The newer of the header's version and the catalog's `/Version`.
+    var version: Double {
+        let header = PDFLexer(bytes: bytes).find(Array("%PDF-".utf8), from: 0, limit: 1024).flatMap { start -> Double? in
+            let digits = bytes[(start + 5)..<min(bytes.count, start + 8)]
+            return Double(String(decoding: digits, as: UTF8.self))
+        } ?? 1.4
+        let declared = catalog["Version"]?.name.flatMap(Double.init) ?? 0
+        return max(header, declared)
+    }
 
     var size: Int { max(trailer["Size"]?.integer ?? 0, (entries.keys.max() ?? 0) + 1) }
 
@@ -186,12 +217,12 @@ final class PDFFile {
         case .offset(let offset, let generation)? where offset > 0 && generation >= 0:
             var lexer = PDFLexer(bytes: bytes, position: offset)
             if let header = try? lexer.parseObjectHeader(), header.number == number {
-                return (try lexer.parseValue(), offset)
+                return (decrypted(try lexer.parseValue(), header), offset)
             }
             guard let repaired = reconstructedOffsets[number] else { throw PDFError("xref offset for \(number) is wrong") }
             lexer.position = repaired
-            _ = try lexer.parseObjectHeader()
-            return (try lexer.parseValue(), repaired)
+            let header = try lexer.parseObjectHeader()
+            return (decrypted(try lexer.parseValue(), header), repaired)
         case .compressed(let stream, let index)?:
             return (try compressedObject(number, in: stream, index: index), nil)
         default:
@@ -225,8 +256,9 @@ final class PDFFile {
 
     private func streamObject(at offset: Int) throws -> PDFStream {
         var lexer = PDFLexer(bytes: bytes, position: offset)
-        _ = try lexer.parseObjectHeader()
-        guard case .dictionary(let dictionary) = try lexer.parseValue() else { throw PDFError("stream without dictionary") }
+        let header = try lexer.parseObjectHeader()
+        guard case .dictionary(let raw) = try lexer.parseValue() else { throw PDFError("stream without dictionary") }
+        let dictionary = decrypted(.dictionary(raw), header).dictionary ?? raw
         guard let start = lexer.streamDataStart() else { throw PDFError("missing stream keyword") }
         var length = resolve(dictionary["Length"]).integer ?? -1
         if length < 0 || start + length > bytes.count || !endsStream(at: start + length) {
@@ -234,7 +266,11 @@ final class PDFFile {
             length = end - start
             while length > 0, PDFLexer.isWhitespace(bytes[start + length - 1]) { length -= 1 }
         }
-        return PDFStream(dictionary: dictionary, data: Data(bytes[start..<start + length]))
+        var data = Data(bytes[start..<start + length])
+        if let security, dictionary["Type"]?.name != "XRef", header.number != encryptionNumber {
+            data = security.decrypt(data, reference: header, isStream: true)
+        }
+        return PDFStream(dictionary: dictionary, data: data)
     }
 
     private func endsStream(at position: Int) -> Bool {

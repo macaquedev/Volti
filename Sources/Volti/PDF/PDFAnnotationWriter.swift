@@ -78,7 +78,7 @@ enum PDFAnnotationWriter {
     static func update(
         for file: PDFFile, export: PDFAnnotationExport, date: Date = Date(), compress: (Data) -> Data?
     ) throws -> Result {
-        guard !file.isEncrypted else { throw PDFError("encrypted PDFs are not written") }
+        if let problem = file.encryptionProblem { throw PDFError(problem) }
         guard let catalogReference = file.catalogReference else { throw PDFError("no catalog") }
         let pages = try file.pages()
         var update = PDFUpdate(file: file)
@@ -120,6 +120,7 @@ enum PDFAnnotationWriter {
         var catalog = file.catalog
         catalog["OCProperties"] = optionalContent(file: file, layers: export.layers, references: layerReferences)
         catalog[markerKey] = .integer(written)
+        if file.version < 1.5 { catalog["Version"] = .name("1.5") }
         update.replace(catalogReference, with: .dictionary(catalog))
 
         var trailer = PDFDictionary()

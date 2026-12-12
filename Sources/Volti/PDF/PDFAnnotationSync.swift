@@ -167,7 +167,7 @@ actor PDFAnnotationSync {
         let baseLength = state.map { Int($0.baseLength) }.flatMap { $0 <= bytes.count ? $0 : nil } ?? bytes.count
         let base = Array(bytes[0..<baseLength])
         let file = try PDFFile(bytes: base)
-        guard !file.isEncrypted else { throw PDFError("\(score.filename) is encrypted") }
+        if let problem = file.encryptionProblem { throw PDFError("\(score.filename): \(problem)") }
         let pages = try file.pages()
         let baseScan = try PDFAnnotationScan(file: file)
 
