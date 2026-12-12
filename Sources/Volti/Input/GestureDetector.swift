@@ -31,7 +31,7 @@ struct GestureDetector {
 
         isArmed = false
         cooldownUntil = time + Self.cooldown
-        let direction: TurnDirection = level > 0 ? .next : .previous
+        let direction: TurnDirection = level > 0 ? .previous : .next
         return settings.swapDirections ? direction.flipped : direction
     }
 
