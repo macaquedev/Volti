@@ -203,6 +203,7 @@ final class RemoteRouter {
         case "openScore": detail = try openScore(args.first as? String)
         case "goToPage": try goToPage(args.first)
         case "listScores": detail = ["scores": app.library.scoresByTitle.map(\.title)]
+        case "addTestImageLayer": detail = try addTestImageLayer()
         default: throw CommandError(message: "unknown action \"\(name)\"")
         }
         await settle()
@@ -247,6 +248,39 @@ final class RemoteRouter {
     private func goToPage(_ argument: Any?) throws {
         guard let page = (argument as? NSNumber)?.intValue else { throw CommandError(message: "goToPage needs a number") }
         try reader().jump(page - 1)
+    }
+
+    /// A page layer holding a page-sized PNG of diagonal lines, as a forScore import would create.
+    private func addTestImageLayer() throws -> Reply {
+        let reader = try reader()
+        guard let annotations = reader.annotations, let renderer = reader.renderer else {
+            throw CommandError(message: "the score has not finished loading")
+        }
+        let page = annotations.isEditing ? annotations.editingPage : reader.currentPage
+        let size = CGSize(width: 2700, height: (2700 / renderer.aspect(of: page)).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let png = UIGraphicsImageRenderer(size: size, format: format).pngData { context in
+            let cg = context.cgContext
+            cg.setLineCap(.round)
+            for (colour, spacing, slope) in [(UIColor.systemRed, 300.0, 1.0), (UIColor.systemBlue, 450.0, -1.0)] {
+                cg.setStrokeColor(colour.cgColor)
+                cg.setLineWidth(16)
+                var x = -size.height
+                while x < size.width + size.height {
+                    cg.move(to: CGPoint(x: x, y: slope > 0 ? 0 : size.height))
+                    cg.addLine(to: CGPoint(x: x + size.height, y: slope > 0 ? size.height : 0))
+                    x += spacing
+                }
+                cg.strokePath()
+            }
+        }
+        guard let layer = annotations.addImageLayer(page: page, png: png) else {
+            throw CommandError(message: "could not create the layer")
+        }
+        if annotations.isEditing { annotations.select(layer) }
+        return ["layer": layer.name, "page": page + 1, "pixels": [Int(size.width), Int(size.height)]]
     }
 
     // MARK: Naming
