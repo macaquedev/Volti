@@ -30,5 +30,13 @@ enum ReaderMigrations {
                 t.column("colour", .text).notNull()
             }
         }
+        migrator.registerMigration("reader-annotation-images") { db in
+            try db.create(table: "annotationImage") { t in
+                t.column("layerID", .integer).notNull().references("annotationLayer", onDelete: .cascade)
+                t.column("page", .integer).notNull()
+                t.column("data", .blob).notNull()
+                t.primaryKey(["layerID", "page"])
+            }
+        }
     }
 }

@@ -31,6 +31,16 @@ struct AnnotationDrawingRecord: Codable, FetchableRecord, PersistableRecord {
     var data: Data
 }
 
+/// A raster layer page, such as one imported from forScore: a transparent PNG that spans exactly
+/// the page's rect (page space `AnnotationSpace.width` wide, aspect from the PDF page's crop box).
+struct AnnotationImageRecord: Codable, FetchableRecord, PersistableRecord {
+    static let databaseTableName = "annotationImage"
+
+    var layerID: Int64
+    var page: Int
+    var data: Data
+}
+
 struct AnnotationMark: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistableRecord {
     static let databaseTableName = "annotationMark"
 
