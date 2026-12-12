@@ -9,6 +9,8 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     let page: Int
     let layerID: Int64
     private let canvas = PKCanvasView()
+    private let imageLayer = CALayer()
+    private var shownImage: CGImage?
     private let touchLayer = UIView()
     private let arcPreview = CAShapeLayer()
     private var arcStart: CGPoint?
@@ -29,6 +31,9 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         self.layerID = layerID
         super.init(frame: frame)
         backgroundColor = .clear
+
+        imageLayer.contentsGravity = .resize
+        layer.insertSublayer(imageLayer, at: 0)
 
         canvas.frame = bounds
         canvas.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -58,10 +63,16 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         touchLayer.layer.addSublayer(arcPreview)
 
         loadDrawing()
+        reloadImage()
         applyTool()
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layoutImage()
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -90,6 +101,23 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         isLoading = true
         canvas.drawing = model.drawing(layerID: layerID, page: page).transformed(using: toView)
         isLoading = false
+    }
+
+    func reloadImage() {
+        show(model.image(layerID: layerID, page: page))
+    }
+
+    private func show(_ image: CGImage?) {
+        shownImage = image
+        withoutAnimation {
+            imageLayer.contents = image
+            layoutImage()
+        }
+    }
+
+    private func layoutImage() {
+        guard let shownImage else { return }
+        withoutAnimation { imageLayer.frame = AnnotationRenderer.imageRect(shownImage, width: bounds.width) }
     }
 
     func applyTool() {
@@ -225,4 +253,11 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         let path = PKStrokePath(controlPoints: points, creationDate: Date())
         return PKStroke(ink: PKInk(.pen, color: preset.colour.uiColor), path: path)
     }
+}
+
+func withoutAnimation(_ changes: () -> Void) {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    changes()
+    CATransaction.commit()
 }

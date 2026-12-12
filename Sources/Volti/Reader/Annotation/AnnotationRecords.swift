@@ -67,6 +67,7 @@ struct DrawingKey: Hashable, Sendable {
 struct AnnotationSnapshot: Sendable {
     var layers: [AnnotationLayer] = []
     var drawings: [DrawingKey: Data] = [:]
+    var images: [DrawingKey: Data] = [:]
     var marks: [AnnotationMark] = []
 }
 
@@ -81,10 +82,13 @@ struct AnnotationStore: Sendable {
                 .fetchAll(db)
             let ids = layers.compactMap(\.id)
             let drawings = try AnnotationDrawingRecord.filter(ids.contains(Column("layerID"))).fetchAll(db)
+            let images = try AnnotationImageRecord.filter(ids.contains(Column("layerID"))).fetchAll(db)
             let marks = try AnnotationMark.filter(ids.contains(Column("layerID"))).fetchAll(db)
-            var map: [DrawingKey: Data] = [:]
-            for drawing in drawings { map[DrawingKey(layerID: drawing.layerID, page: drawing.page)] = drawing.data }
-            return AnnotationSnapshot(layers: layers, drawings: map, marks: marks)
+            var drawingMap: [DrawingKey: Data] = [:]
+            for drawing in drawings { drawingMap[DrawingKey(layerID: drawing.layerID, page: drawing.page)] = drawing.data }
+            var imageMap: [DrawingKey: Data] = [:]
+            for image in images { imageMap[DrawingKey(layerID: image.layerID, page: image.page)] = image.data }
+            return AnnotationSnapshot(layers: layers, drawings: drawingMap, images: imageMap, marks: marks)
         }
     }
 
@@ -120,6 +124,26 @@ struct AnnotationStore: Sendable {
         try dbQueue.write { db in
             try db.execute(
                 sql: "UPDATE annotationDrawing SET layerID = ?, page = ? WHERE layerID = ? AND page = ?",
+                arguments: [target.layerID, target.page, source.layerID, source.page])
+        }
+    }
+
+    func saveImage(_ data: Data?, key: DrawingKey) throws {
+        try dbQueue.write { db in
+            if let data {
+                try AnnotationImageRecord(layerID: key.layerID, page: key.page, data: data).save(db)
+            } else {
+                try db.execute(
+                    sql: "DELETE FROM annotationImage WHERE layerID = ? AND page = ?",
+                    arguments: [key.layerID, key.page])
+            }
+        }
+    }
+
+    func moveImage(from source: DrawingKey, to target: DrawingKey) throws {
+        try dbQueue.write { db in
+            try db.execute(
+                sql: "UPDATE annotationImage SET layerID = ?, page = ? WHERE layerID = ? AND page = ?",
                 arguments: [target.layerID, target.page, source.layerID, source.page])
         }
     }

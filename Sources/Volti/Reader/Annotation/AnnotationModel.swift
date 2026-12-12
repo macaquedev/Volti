@@ -14,6 +14,13 @@ final class AnnotationModel {
     private(set) var contentRevision = 0
     @ObservationIgnored private var drawings: [DrawingKey: PKDrawing] = [:]
     @ObservationIgnored private var unsavedDrawings: Set<DrawingKey> = []
+    @ObservationIgnored private var imageData: [DrawingKey: Data] = [:]
+    @ObservationIgnored private var decodedImages: [DrawingKey: CGImage] = [:]
+    @ObservationIgnored private var decodeOrder: [DrawingKey] = []
+    @ObservationIgnored private var decoding: Set<DrawingKey> = []
+    @ObservationIgnored private var imageGenerations: [DrawingKey: Int] = [:]
+    @ObservationIgnored private var unsavedImages: Set<DrawingKey> = []
+    private static let decodedImageLimit = 6
 
     var hidesPDF: Bool {
         didSet {
@@ -43,6 +50,8 @@ final class AnnotationModel {
     @ObservationIgnored private var sessionDrawings: [DrawingKey: PKDrawing] = [:]
     @ObservationIgnored private var sessionMarks: [AnnotationMark] = []
     @ObservationIgnored private var sessionTouchedDrawings: Set<DrawingKey> = []
+    @ObservationIgnored private var sessionImageData: [DrawingKey: Data] = [:]
+    @ObservationIgnored private var sessionTouchedImages: Set<DrawingKey> = []
     @ObservationIgnored private var sessionTouchedMarkPages: Set<Int> = []
     @ObservationIgnored private var autoCreatedLayerIDs: Set<Int64> = []
     @ObservationIgnored nonisolated(unsafe) private var backgroundObserver: NSObjectProtocol?
@@ -52,6 +61,7 @@ final class AnnotationModel {
     @ObservationIgnored var onToolChange: () -> Void = {}
     @ObservationIgnored weak var undoManager: UndoManager?
     @ObservationIgnored var clearCanvas: () -> Void = {}
+    @ObservationIgnored var commitLiveEdits: () -> Void = {}
 
     init(scoreID: Int64, store: AnnotationStore) {
         self.scoreID = scoreID
@@ -78,6 +88,7 @@ final class AnnotationModel {
         layers = snapshot.layers
         marks = snapshot.marks
         drawings = snapshot.drawings.compactMapValues { try? PKDrawing(data: $0) }
+        imageData = snapshot.images
         contentRevision += 1
         onContentChange()
     }
@@ -109,24 +120,28 @@ final class AnnotationModel {
         marks.filter { $0.layerID == layerID && $0.page == page }
     }
 
-    func content(of layer: AnnotationLayer, page: Int, includingDrawing: Bool = true) -> LayerContent {
-        guard let id = layer.id else { return LayerContent(drawing: nil, marks: []) }
-        return LayerContent(drawing: includingDrawing ? drawings[DrawingKey(layerID: id, page: page)] : nil, marks: marks(layerID: id, page: page))
+    func content(of layer: AnnotationLayer, page: Int, includingLive: Bool = true) -> LayerContent {
+        guard let id = layer.id else { return LayerContent(image: nil, drawing: nil, marks: []) }
+        return LayerContent(
+            image: includingLive ? image(layerID: id, page: page) : nil,
+            drawing: includingLive ? drawings[DrawingKey(layerID: id, page: page)] : nil,
+            marks: marks(layerID: id, page: page))
     }
 
     func overlayImage(page: Int, size: CGSize, scale: CGFloat) -> UIImage? {
         let ordered = scoreLayers + pageLayers(page)
         let contents = ordered.filter(\.isVisible).map { layer in
             let isLive = isEditing && page == editingPage && layer.id == activeLayerID
-            return content(of: layer, page: page, includingDrawing: !isLive)
+            return content(of: layer, page: page, includingLive: !isLive)
         }
         return AnnotationRenderer.image(of: contents, size: size, scale: scale, background: hidesPDF ? Theme.page.paperUIColor : nil)
     }
 
     func hasAnnotations(on page: Int) -> Bool {
         (scoreLayers + pageLayers(page)).contains { layer in
-            let content = content(of: layer, page: page)
-            return !(content.drawing?.strokes.isEmpty ?? true) || !content.marks.isEmpty
+            guard let id = layer.id else { return false }
+            return hasImage(layerID: id, page: page) || !drawing(layerID: id, page: page).strokes.isEmpty
+                || !marks(layerID: id, page: page).isEmpty
         }
     }
 
@@ -137,6 +152,8 @@ final class AnnotationModel {
         sessionDrawings = drawings
         sessionMarks = marks
         sessionTouchedDrawings = []
+        sessionImageData = imageData
+        sessionTouchedImages = []
         sessionTouchedMarkPages = []
         isEditing = true
         prepare(page: page)
@@ -166,6 +183,8 @@ final class AnnotationModel {
     }
 
     func persistDrawings() {
+        commitLiveEdits()
+        persistImages()
         for key in unsavedDrawings {
             let drawing = drawings[key]
             let data = drawing.flatMap { $0.strokes.isEmpty ? nil : $0.dataRepresentation() }
@@ -187,6 +206,13 @@ final class AnnotationModel {
 
     private func revertSession() {
         let liveIDs = Set(layers.compactMap(\.id))
+        commitLiveEdits()
+        for key in sessionTouchedImages where liveIDs.contains(key.layerID) {
+            invalidateImage(key)
+            unsavedImages.remove(key)
+            imageData[key] = sessionImageData[key]
+            do { try store.saveImage(sessionImageData[key], key: key) } catch { report(error) }
+        }
         for key in sessionTouchedDrawings where liveIDs.contains(key.layerID) {
             drawings[key] = sessionDrawings[key]
             unsavedDrawings.insert(key)
@@ -206,6 +232,7 @@ final class AnnotationModel {
         for id in autoCreatedLayerIDs {
             guard let layer = layers.first(where: { $0.id == id }), let page = layer.page else { continue }
             let empty = drawing(layerID: id, page: page).strokes.isEmpty && marks(layerID: id, page: page).isEmpty
+                && !hasImage(layerID: id, page: page)
             if empty && layer.name == "Layer 1" && pageLayers(page).count == 1 {
                 removeLayer(id: id)
             }
@@ -228,6 +255,146 @@ final class AnnotationModel {
         guard let layerID = activeLayerID else { return }
         clearCanvas()
         for mark in marks(layerID: layerID, page: editingPage) { deleteMark(mark) }
+        let key = DrawingKey(layerID: layerID, page: editingPage)
+        if hasImage(key) { replaceImage(nil, key: key) }
+    }
+
+    // MARK: Raster images
+
+    func hasImage(layerID: Int64, page: Int) -> Bool { hasImage(DrawingKey(layerID: layerID, page: page)) }
+
+    private func hasImage(_ key: DrawingKey) -> Bool { imageData[key] != nil || decodedImages[key] != nil }
+
+    /// The decoded image when it is cached; otherwise decoding starts off the main thread and
+    /// `onContentChange` fires once it is ready.
+    func image(layerID: Int64, page: Int) -> CGImage? {
+        let key = DrawingKey(layerID: layerID, page: page)
+        if let image = decodedImages[key] {
+            touch(key)
+            return image
+        }
+        if let data = imageData[key], !decoding.contains(key) { startDecoding(data, key: key) }
+        return nil
+    }
+
+    /// Decodes on the calling thread if needed, for edits that cannot wait.
+    func decodedImage(layerID: Int64, page: Int) -> CGImage? {
+        decodedImage(DrawingKey(layerID: layerID, page: page))
+    }
+
+    private func decodedImage(_ key: DrawingKey) -> CGImage? {
+        if let image = decodedImages[key] {
+            touch(key)
+            return image
+        }
+        guard let data = imageData[key], let image = RasterImage.decode(data) else { return nil }
+        cache(image, key: key)
+        return image
+    }
+
+    private func startDecoding(_ data: Data, key: DrawingKey) {
+        decoding.insert(key)
+        let generation = imageGenerations[key, default: 0]
+        Task { [weak self] in
+            let decoded = await Task.detached(priority: .userInitiated) { RasterImage.decode(data) }.value
+            guard let self else { return }
+            decoding.remove(key)
+            guard let decoded, imageGenerations[key, default: 0] == generation, decodedImages[key] == nil else { return }
+            cache(decoded, key: key)
+            contentRevision += 1
+            onContentChange()
+        }
+    }
+
+    private func touch(_ key: DrawingKey) {
+        decodeOrder.removeAll { $0 == key }
+        decodeOrder.append(key)
+    }
+
+    /// Keeps only the most recently used decoded images, except edits that are not yet saved.
+    private func cache(_ image: CGImage, key: DrawingKey) {
+        decodedImages[key] = image
+        touch(key)
+        let evictable = decodeOrder.filter { !unsavedImages.contains($0) }
+        for stale in evictable.dropLast(Self.decodedImageLimit) {
+            decodedImages.removeValue(forKey: stale)
+            decodeOrder.removeAll { $0 == stale }
+        }
+    }
+
+    private func invalidateImage(_ key: DrawingKey) {
+        imageGenerations[key, default: 0] += 1
+        decodedImages.removeValue(forKey: key)
+        decodeOrder.removeAll { $0 == key }
+    }
+
+    private func storeImage(_ image: CGImage?, key: DrawingKey) {
+        if let image {
+            imageGenerations[key, default: 0] += 1
+            decodedImages[key] = image
+            touch(key)
+        } else {
+            invalidateImage(key)
+            imageData[key] = nil
+        }
+        unsavedImages.insert(key)
+        sessionTouchedImages.insert(key)
+        autoCreatedLayerIDs.remove(key.layerID)
+        contentRevision += 1
+    }
+
+    /// Applies `edit` to the layer's image in its pixel space. Only pixels inside `region` change,
+    /// and undo restores exactly that region. Returns the edited image.
+    @discardableResult
+    func editImage(layerID: Int64, page: Int, region: CGRect, edit: (CGContext) -> Void) -> CGImage? {
+        let key = DrawingKey(layerID: layerID, page: page)
+        guard let base = decodedImage(key), let region = RasterImage.pixelRect(region, in: base),
+              let before = RasterImage.patch(of: base, in: region),
+              let edited = RasterImage.edited(base, { context in
+                  context.clip(to: region)
+                  edit(context)
+              })
+        else { return nil }
+        storeImage(edited, key: key)
+        let size = CGSize(width: base.width, height: base.height)
+        registerUndo { $0.restorePatch(before, at: region, size: size, key: key) }
+        return edited
+    }
+
+    private func restorePatch(_ patch: CGImage, at region: CGRect, size: CGSize, key: DrawingKey) {
+        guard let base = decodedImage(key) ?? RasterImage.context(width: Int(size.width), height: Int(size.height))?.makeImage(),
+              let current = RasterImage.patch(of: base, in: region),
+              let restored = RasterImage.pasting(patch, into: base, at: region)
+        else { return }
+        storeImage(restored, key: key)
+        registerUndo { $0.restorePatch(current, at: region, size: size, key: key) }
+        onContentChange()
+    }
+
+    private func replaceImage(_ image: CGImage?, key: DrawingKey) {
+        let previous = decodedImage(key)
+        storeImage(image, key: key)
+        registerUndo { $0.replaceImage(previous, key: key) }
+        onContentChange()
+    }
+
+    /// Fully transparent images are deleted rather than stored.
+    private func persistImages() {
+        for key in unsavedImages {
+            guard let image = decodedImages[key], !RasterImage.isTransparent(image) else {
+                invalidateImage(key)
+                imageData[key] = nil
+                do { try store.saveImage(nil, key: key) } catch { report(error) }
+                continue
+            }
+            guard let data = RasterImage.encodePNG(image) else {
+                DebugLog.write("annotation error: could not encode image for layer \(key.layerID) page \(key.page)")
+                continue
+            }
+            imageData[key] = data
+            do { try store.saveImage(data, key: key) } catch { report(error) }
+        }
+        unsavedImages.removeAll()
     }
 
     // MARK: Marks
@@ -353,8 +520,18 @@ final class AnnotationModel {
         guard let sourceID = layer.id else { return }
         persistDrawings()
         guard let copy = insertLayer(page: layer.page, name: "\(layer.name) Copy"), let copyID = copy.id else { return }
-        let pages = layer.page.map { [$0] } ?? Array(Set(drawings.keys.filter { $0.layerID == sourceID }.map(\.page) + marks.filter { $0.layerID == sourceID }.map(\.page)))
+        var pages: Set<Int> = layer.page.map { [$0] } ?? []
+        if layer.isScoreLayer {
+            pages.formUnion(drawings.keys.filter { $0.layerID == sourceID }.map(\.page))
+            pages.formUnion(imageData.keys.filter { $0.layerID == sourceID }.map(\.page))
+            pages.formUnion(marks.filter { $0.layerID == sourceID }.map(\.page))
+        }
         for page in pages {
+            if let data = imageData[DrawingKey(layerID: sourceID, page: page)] {
+                let key = DrawingKey(layerID: copyID, page: page)
+                imageData[key] = data
+                do { try store.saveImage(data, key: key) } catch { report(error) }
+            }
             if let drawing = drawings[DrawingKey(layerID: sourceID, page: page)] {
                 let key = DrawingKey(layerID: copyID, page: page)
                 drawings[key] = drawing
@@ -384,6 +561,13 @@ final class AnnotationModel {
             if let drawing = drawings.removeValue(forKey: source) {
                 drawings[target] = drawing
                 do { try store.moveDrawing(from: source, to: target) } catch { report(error) }
+            }
+            if let data = imageData.removeValue(forKey: source) {
+                let decoded = decodedImages[source]
+                invalidateImage(source)
+                imageData[target] = data
+                if let decoded { cache(decoded, key: target) }
+                do { try store.moveImage(from: source, to: target) } catch { report(error) }
             }
             for mark in marks(layerID: id, page: editingPage) {
                 guard let markIndex = marks.firstIndex(of: mark) else { continue }
@@ -432,6 +616,11 @@ final class AnnotationModel {
             drawings.removeValue(forKey: key)
             unsavedDrawings.remove(key)
         }
+        for key in Set(imageData.keys).union(decodedImages.keys) where key.layerID == id {
+            invalidateImage(key)
+            imageData.removeValue(forKey: key)
+            unsavedImages.remove(key)
+        }
     }
 
     private func save(_ changed: [AnnotationLayer]) {
@@ -446,6 +635,9 @@ final class AnnotationModel {
         marks = []
         drawings = [:]
         unsavedDrawings = []
+        for key in Set(imageData.keys).union(decodedImages.keys) { invalidateImage(key) }
+        imageData = [:]
+        unsavedImages = []
         activeLayerID = nil
         contentRevision += 1
         onContentChange()
@@ -473,3 +665,18 @@ final class AnnotationModel {
         if case .preset(let id) = tool, id == preset.id, let first = presets.first { tool = .preset(first.id) }
     }
 }
+
+#if VOLTI_REMOTE
+extension AnnotationModel {
+    func addImageLayer(page: Int, png: Data) -> AnnotationLayer? {
+        guard let layer = insertLayer(page: page, name: nextName(page: page)), let id = layer.id else { return nil }
+        let key = DrawingKey(layerID: id, page: page)
+        imageData[key] = png
+        sessionImageData[key] = png
+        do { try store.saveImage(png, key: key) } catch { report(error) }
+        onSessionChange()
+        marksChanged()
+        return layer
+    }
+}
+#endif

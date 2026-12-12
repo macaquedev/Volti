@@ -281,6 +281,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         for (overlay, page) in zip(target.annotationSlots, target.pages) {
             overlay.image = annotations.overlayImage(page: page, size: overlay.bounds.size, scale: scale)
         }
+        editor?.reloadImage()
     }
 
     private func syncAnnotationSession() {

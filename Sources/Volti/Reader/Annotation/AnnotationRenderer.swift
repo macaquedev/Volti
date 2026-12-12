@@ -2,8 +2,11 @@ import PencilKit
 import UIKit
 
 struct LayerContent {
+    var image: CGImage?
     var drawing: PKDrawing?
     var marks: [AnnotationMark]
+
+    var isEmpty: Bool { image == nil && (drawing?.strokes.isEmpty ?? true) && marks.isEmpty }
 }
 
 @MainActor
@@ -14,7 +17,7 @@ enum AnnotationRenderer {
     }
 
     static func image(of contents: [LayerContent], size: CGSize, scale: CGFloat, background: UIColor? = nil) -> UIImage? {
-        let hasContent = contents.contains { !($0.drawing?.strokes.isEmpty ?? true) || !$0.marks.isEmpty }
+        let hasContent = contents.contains { !$0.isEmpty }
         guard size.width > 0, size.height > 0, hasContent || background != nil else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
@@ -28,6 +31,9 @@ enum AnnotationRenderer {
                     context.fill(CGRect(origin: .zero, size: size))
                 }
                 for content in contents {
+                    if let image = content.image {
+                        UIImage(cgImage: image).draw(in: imageRect(image, width: size.width))
+                    }
                     if let drawing = content.drawing, !drawing.strokes.isEmpty {
                         drawing.transformed(using: transform)
                             .image(from: CGRect(origin: .zero, size: size), scale: scale)
@@ -38,6 +44,11 @@ enum AnnotationRenderer {
             }
         }
         return result
+    }
+
+    /// Raster layers span the page rect, so the image's aspect is the page's.
+    static func imageRect(_ image: CGImage, width: CGFloat) -> CGRect {
+        CGRect(x: 0, y: 0, width: width, height: width * CGFloat(image.height) / CGFloat(max(1, image.width)))
     }
 
     static func draw(_ mark: AnnotationMark, transform: CGAffineTransform) {
