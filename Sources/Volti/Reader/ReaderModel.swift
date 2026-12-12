@@ -1,4 +1,5 @@
 import CoreGraphics
+import UIKit
 import Foundation
 import Observation
 
@@ -27,17 +28,22 @@ final class ReaderModel: Identifiable {
     @ObservationIgnored var onToggleControls: () -> Void = {}
     @ObservationIgnored var onShowDisplayOptions: () -> Void = {}
     @ObservationIgnored var onAnnotate: () -> Void = {}
-    @ObservationIgnored var onFlip: (TurnDirection) -> Bool = { _ in false }
+    @ObservationIgnored var onFlip: (TurnDirection, CGImage?) -> Bool = { _, _ in false }
+    /// The previous score's last view, for the reader to turn away from when this score was flipped to.
+    @ObservationIgnored var incomingTurn: (snapshot: CGImage, direction: TurnDirection)?
+    @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored var onPageChange: (Int) -> Void = { _ in }
 
     init(score: Score, url: URL, queue: [Score], startPage: Int? = nil) {
         self.score = score
         self.queue = queue
         currentPage = startPage ?? score.lastPage
-        Task { await load(url: url) }
+        loadTask = Task { await load(url: url) }
     }
 
     var title: String { score.title }
+
+    func loaded() async { await loadTask?.value }
 
     func beginAnnotating() {
         guard let annotations, renderer != nil else { return }

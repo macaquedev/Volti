@@ -352,7 +352,16 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         if resizeGhost != nil { settleResize() }
         draggedCurl = nil
         curlTurn?.settle()
-        let old = canvas
+        var old: UIView? = canvas
+        var direction = direction
+        if old == nil, let incoming = model.incomingTurn {
+            model.incomingTurn = nil
+            let ghost = UIImageView(image: UIImage(cgImage: incoming.snapshot, scale: screenScale, orientation: .up))
+            ghost.frame = host.bounds
+            host.addSubview(ghost)
+            old = ghost
+            direction = incoming.direction
+        }
         canvas = newCanvas
         newCanvas.frame = host.bounds
         guard let old, let direction, options.pageTransition != .none else {
@@ -383,7 +392,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         }
     }
 
-    private func curl(from old: PageCanvas, to newCanvas: PageCanvas, direction: TurnDirection, draggedFrom origin: PageCurlView.Origin?) {
+    private func curl(from old: UIView, to newCanvas: PageCanvas, direction: TurnDirection, draggedFrom origin: PageCurlView.Origin?) {
         let flap = direction == .next ? old : newCanvas
         guard let image = snapshot(flap), let curlView = PageCurlView(
             frame: host.bounds, page: image, scale: screenScale, origin: origin ?? .bottomRight, lifted: direction == .previous)
@@ -410,7 +419,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         }
     }
 
-    private func snapshot(_ target: PageCanvas) -> CGImage? {
+    private func snapshot(_ target: UIView) -> CGImage? {
         let format = UIGraphicsImageRendererFormat()
         format.scale = screenScale
         format.opaque = true
@@ -474,7 +483,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     private func flip(_ direction: TurnDirection) {
         guard options.flipBetweenScores else { return }
-        _ = model.onFlip(direction)
+        _ = model.onFlip(direction, canvas.flatMap(snapshot))
     }
 
     // MARK: Touch
