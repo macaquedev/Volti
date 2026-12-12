@@ -205,6 +205,11 @@ final class RemoteRouter {
         case "importForScore": detail = try await importForScore(args.first as? String)
         case "listScores": detail = ["scores": app.library.scoresByTitle.map(\.title)]
         case "addTestImageLayer": detail = try addTestImageLayer()
+        case "writeAnnotations": detail = try await writeAnnotations(args.map { "\($0)" }.joined(separator: " "))
+        case "writeAllAnnotations":
+            let sync = app.store.pdfSync
+            Task { await sync.writeAll() }
+            detail = ["status": "started"]
         default: throw CommandError(message: "unknown action \"\(name)\"")
         }
         await settle()
@@ -226,6 +231,30 @@ final class RemoteRouter {
         let encoded = try JSONEncoder().encode(summary)
         let json = try JSONSerialization.jsonObject(with: encoded)
         return ["summary": json, "text": summary.text]
+    }
+
+    /// Writes the score's annotations into its PDF now, bypassing the debounce.
+    private func writeAnnotations(_ title: String) async throws -> Reply {
+        guard !title.isEmpty else { throw CommandError(message: "writeAnnotations needs a title") }
+        let score = try score(matching: title)
+        guard let id = score.id else { throw CommandError(message: "score has no id") }
+        do {
+            let report = try await app.store.pdfSync.writeNow(scoreID: id)
+            return [
+                "path": report.path, "annotationCount": report.annotationCount,
+                "bytesBefore": report.bytesBefore, "bytesAfter": report.bytesAfter,
+            ]
+        } catch {
+            throw CommandError(message: "writeAnnotations failed: \(error.localizedDescription)")
+        }
+    }
+
+    private func score(matching title: String) throws -> Score {
+        let scores = app.library.scoresByTitle
+        guard let match = scores.first(where: { $0.title.caseInsensitiveCompare(title) == .orderedSame })
+            ?? scores.first(where: { $0.title.localizedCaseInsensitiveContains(title) })
+        else { throw CommandError(message: "no score matching \"\(title)\"") }
+        return match
     }
 
     private func openMenu(_ name: String?) throws {
@@ -254,10 +283,7 @@ final class RemoteRouter {
 
     private func openScore(_ title: String?) throws -> Reply {
         guard let title else { throw CommandError(message: "openScore needs a title") }
-        let scores = app.library.scoresByTitle
-        let match = scores.first { $0.title.caseInsensitiveCompare(title) == .orderedSame }
-            ?? scores.first { $0.title.localizedCaseInsensitiveContains(title) }
-        guard let match else { throw CommandError(message: "no score matching \"\(title)\"") }
+        let match = try score(matching: title)
         app.open(match)
         return ["opened": match.title]
     }

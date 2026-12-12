@@ -197,7 +197,7 @@ def build_parser():
     key.add_argument("name", choices=["next", "prev"])
     key.set_defaults(run=cmd_key)
 
-    action = sub.add_parser("action", help="app-level hook: openMenu, dismissMenu, openScore, goToPage, resetUI, listScores, addTestImageLayer")
+    action = sub.add_parser("action", help="app-level hook: openMenu, dismissMenu, openScore, goToPage, resetUI, listScores, addTestImageLayer, writeAnnotations, writeAllAnnotations")
     action.add_argument("name")
     action.add_argument("args", nargs="*")
     action.set_defaults(run=cmd_action)
