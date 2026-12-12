@@ -48,6 +48,18 @@ struct FaceSample: Sendable {
             return mouthRight - mouthLeft
         }
     }
+
+    /// How strongly one side of the face is gesturing, independent of the other side.
+    func signal(for mode: FaceGestureMode, side: FaceSide, baseline: Double) -> Double {
+        switch (mode, side) {
+        case (.headTurn, .left): max(0, baseline - yawDegrees)
+        case (.headTurn, .right): max(0, yawDegrees - baseline)
+        case (.wink, .left): blinkLeft
+        case (.wink, .right): blinkRight
+        case (.mouth, .left): mouthLeft
+        case (.mouth, .right): mouthRight
+        }
+    }
 }
 
 enum FaceSide: Sendable {

@@ -24,7 +24,7 @@ struct FaceGestureSettingsView: View {
                     SettingsToggleRow(title: "Backward navigation", isOn: binding(\.backwardNavigation))
                     SettingsToggleRow(title: "Invert", isOn: binding(\.swapDirections))
                 }
-                DetectionIndicator(level: engine.level, trigger: engine.lastTrigger, progress: engine.calibrationProgress)
+                DetectionIndicator(leftLevel: engine.leftLevel, rightLevel: engine.rightLevel, trigger: engine.lastTrigger, progress: engine.calibrationProgress)
                     .padding(.horizontal, 2)
             }
             if let error = engine.lastError {
@@ -76,34 +76,45 @@ struct FaceGestureSettingsView: View {
 
 /// Outline circles at each end light when that side triggers; the centre pair follows the live signal.
 private struct DetectionIndicator: View {
-    let level: Double
+    let leftLevel: Double
+    let rightLevel: Double
     let trigger: FaceSide?
     let progress: Double?
 
+    private static let dotSize: CGFloat = 22
+    private static let restOffset: CGFloat = (dotSize - 6) / 2
+
     var body: some View {
         GeometryReader { proxy in
-            let travel = max(0, proxy.size.width / 2 - 60)
-            let offset = CGFloat(max(-1.2, min(1.2, level))) * travel / 1.2
+            let travel = max(0, proxy.size.width / 2 - Self.dotSize / 2 - Self.restOffset)
             ZStack {
                 HStack {
                     endCircle(lit: trigger == .left)
                     Spacer()
                     endCircle(lit: trigger == .right)
                 }
-                HStack(spacing: -6) {
-                    Circle().fill(Theme.panel.inactiveGlyph).frame(width: 22, height: 22)
-                    Circle().fill(Theme.panel.inactiveGlyph).frame(width: 22, height: 22)
-                }
-                .offset(x: offset)
-                .animation(Motion.faceTracking, value: offset)
-                .opacity(progress == nil ? 1 : 0.4)
+                dot(offset: -outward(leftLevel, travel: travel) - Self.restOffset)
+                dot(offset: outward(rightLevel, travel: travel) + Self.restOffset)
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
+            .opacity(progress == nil ? 1 : 0.4)
         }
         .frame(height: 26)
         .accessibilityElement()
         .accessibilityLabel(trigger.map { $0 == .left ? "Left gesture detected" : "Right gesture detected" } ?? "Face gesture level")
         .accessibilityIdentifier("settings.faceIndicator")
+    }
+
+    private func outward(_ level: Double, travel: CGFloat) -> CGFloat {
+        CGFloat(min(1, max(0, level))) * travel
+    }
+
+    private func dot(offset: CGFloat) -> some View {
+        Circle()
+            .fill(Theme.panel.inactiveGlyph)
+            .frame(width: Self.dotSize, height: Self.dotSize)
+            .offset(x: offset)
+            .animation(Motion.faceTracking, value: offset)
     }
 
     private func endCircle(lit: Bool) -> some View {

@@ -10,7 +10,8 @@ final class FaceGestureEngine {
     nonisolated static var isSupported: Bool { ARFaceTrackingConfiguration.isSupported }
 
     private(set) var settings: FaceGestureSettings
-    private(set) var level = 0.0
+    private(set) var leftLevel = 0.0
+    private(set) var rightLevel = 0.0
     private(set) var calibrationProgress: Double?
     private(set) var lastError: String?
     private(set) var lastTrigger: FaceSide?
@@ -78,7 +79,8 @@ final class FaceGestureEngine {
             session.run(ARFaceTrackingConfiguration(), options: [.resetTracking, .removeExistingAnchors])
         } else {
             session.pause()
-            level = 0
+            leftLevel = 0
+            rightLevel = 0
             calibrationStart = nil
             calibrationProgress = nil
         }
@@ -118,9 +120,10 @@ final class FaceGestureEngine {
             return
         }
         let direction = detector.process(sample, at: time)
-        level = detector.level
+        leftLevel = detector.leftLevel
+        rightLevel = detector.rightLevel
         guard let direction else { return }
-        flashTrigger(level >= 0 ? .right : .left)
+        flashTrigger(detector.level >= 0 ? .right : .left)
         guard direction == .next || settings.backwardNavigation else { return }
         if isReaderVisible, settings.isEnabled, !isPreviewing {
             onTurn(direction)
