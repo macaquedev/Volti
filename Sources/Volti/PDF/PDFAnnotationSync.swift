@@ -156,9 +156,16 @@ actor PDFAnnotationSync {
             throw PDFError("score \(scoreID) is not in the library")
         }
         let url = documentsURL.appendingPathComponent(score.filename)
+        var clock = ContinuousClock.now
+        func lap(_ stage: String) {
+            let now = ContinuousClock.now
+            DebugLog.write("pdf write \(score.filename): \(stage) \(now - clock)")
+            clock = now
+        }
         let stamp = try Self.stamp(of: url)
         let bytes = [UInt8](try Data(contentsOf: url, options: .alwaysMapped))
         let sha = Self.sha256(bytes)
+        lap("read+hash")
         var state = try await dbQueue.read { try PDFExportState.fetchOne($0, key: scoreID) }
         if let existing = state, existing.writtenSHA != sha {
             try await reconcile(scoreID: scoreID, bytes: bytes, sha: sha, state: existing)
@@ -170,9 +177,11 @@ actor PDFAnnotationSync {
         if let problem = file.encryptionProblem { throw PDFError("\(score.filename): \(problem)") }
         let pages = try file.pages()
         let baseScan = try PDFAnnotationScan(file: file)
+        lap("parse")
 
         let snapshot = try await AnnotationStore(dbQueue: dbQueue).load(scoreID: scoreID)
         let built = await Self.drafts(for: snapshot, pageCount: pages.count)
+        lap("drafts")
         if state == nil, built.annotations.isEmpty, !baseScan.ourNames.isEmpty {
             throw PDFError("\(score.filename) has Volti annotations this library does not know; left untouched")
         }
@@ -195,12 +204,14 @@ actor PDFAnnotationSync {
             }
             output += [UInt8](result.data)
             count = result.annotationCount
+            lap("write")
         }
         let report = Report(path: url.path, annotationCount: count, bytesBefore: bytes.count, bytesAfter: output.count)
         let unchanged = output.count == bytes.count && memcmp(output, bytes, bytes.count) == 0
         let newSHA = unchanged ? sha : Self.sha256(output)
         if !unchanged {
             try replace(url, with: output, pageCount: pages.count, expecting: stamp)
+            lap("validate+replace")
         }
         let written = try Self.stamp(of: url)
         let writtenAt = date
