@@ -58,8 +58,8 @@ struct ChromeLayer: View {
             }
             if showsUtilityPanel {
                 MetronomePanel()
-                    .padding(.top, TitleBarMetrics.topInset + TitleBarMetrics.height + 9)
-                    .padding(.trailing, 16)
+                    .padding(.top, TitleBarMetrics.topInset + TitleBarMetrics.height)
+                    .padding(.trailing, 10)
                     .transition(.opacity)
             }
         }
