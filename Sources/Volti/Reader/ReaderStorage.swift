@@ -22,4 +22,16 @@ struct ReaderStorage: Sendable {
             }
         }
     }
+
+    func links(scoreID: Int64) async throws -> [PageLink] {
+        try await dbQueue.read { db in try PageLink.filter(Column("scoreID") == scoreID).order(Column("id")).fetchAll(db) }
+    }
+
+    func add(_ link: PageLink) async throws {
+        try await dbQueue.write { db in var link = link; try link.insert(db) }
+    }
+
+    func deleteLink(id: Int64) async throws {
+        _ = try await dbQueue.write { db in try PageLink.deleteOne(db, key: id) }
+    }
 }

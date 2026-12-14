@@ -38,5 +38,17 @@ enum ReaderMigrations {
                 t.primaryKey(["layerID", "page"])
             }
         }
+        migrator.registerMigration("reader-page-links") { db in
+            try db.create(table: "pageLink") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("scoreID", .integer).notNull().indexed().references("score", onDelete: .cascade)
+                t.column("fromPage", .integer).notNull()
+                t.column("fromX", .double).notNull()
+                t.column("fromY", .double).notNull()
+                t.column("toPage", .integer).notNull()
+                t.column("toX", .double).notNull()
+                t.column("toY", .double).notNull()
+            }
+        }
     }
 }

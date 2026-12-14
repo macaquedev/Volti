@@ -71,9 +71,7 @@ struct ToolPanelView: View {
         case .record: RecordTool()
         case .dashboard: DashboardTool()
         case .rearrange: RearrangeTool()
-        case .links:
-            ToolInfo(symbol: tool.symbol, message: "Links jump from one spot on a page to another, such as a repeat sign to its start.",
-                     status: "Not available yet in Volti. Use bookmarks to jump between sections for now.")
+        case .links: LinksTool()
         case .buttons:
             ToolInfo(symbol: tool.symbol, message: "Buttons are tappable spots that open another score, a bookmark or a web page.",
                      status: "Not available yet in Volti.")

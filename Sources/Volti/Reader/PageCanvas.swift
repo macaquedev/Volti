@@ -70,6 +70,18 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
         didSet { panGestureRecognizer.minimumNumberOfTouches = isEditingAnnotations ? 2 : 1 }
     }
 
+    func setLinks(_ links: [PageLink], follow: @escaping (PageLink) -> Void) {
+        host.subviews.compactMap { $0 as? LinkDot }.forEach { $0.removeFromSuperview() }
+        for (slot, page) in zip(slots, pages) {
+            for link in links where link.fromPage == page {
+                let dot = LinkDot(link: link, follow: follow)
+                dot.center = CGPoint(x: slot.frame.minX + slot.frame.width * link.fromX,
+                                     y: slot.frame.minY + slot.frame.height * link.fromY)
+                host.addSubview(dot)
+            }
+        }
+    }
+
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { host }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) { updateScrollability() }
@@ -90,4 +102,20 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         onZoomSettled?(self)
     }
+}
+
+final class LinkDot: UIButton {
+    static let diameter: CGFloat = 26
+
+    init(link: PageLink, follow: @escaping (PageLink) -> Void) {
+        super.init(frame: CGRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter))
+        backgroundColor = UIColor.systemBlue.withAlphaComponent(0.8)
+        layer.cornerRadius = Self.diameter / 2
+        layer.borderWidth = 2
+        layer.borderColor = UIColor.white.cgColor
+        accessibilityLabel = "Link to page \(link.toPage + 1)"
+        addAction(UIAction { _ in follow(link) }, for: .touchUpInside)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 }

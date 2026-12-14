@@ -52,6 +52,11 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         position = ReadingPosition(page: min(model.currentPage, renderer.pageCount - 1), half: model.isHalfStep)
         super.init(nibName: nil, bundle: nil)
         model.jump = { [weak self] in self?.go(to: $0) }
+        model.onLinksChange = { [weak self] in
+            guard let self, let canvas = self.canvas else { return }
+            self.preparedPrevious = nil
+            self.showLinks(on: canvas)
+        }
         model.turn = { [weak self] in self?.turn($0) }
         model.tap = { [weak self] in self?.handleTap(atFraction: $0) }
         model.doubleTap = { [weak self] in self?.handleDoubleTap(atFraction: $0) }
@@ -276,9 +281,14 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
                 }
             }
         }
+        showLinks(on: target)
         refreshAnnotations(on: target, zoom: zoom)
         profileTurn { $0.lap("annotations") }
         scheduleFlapPreparation()
+    }
+
+    private func showLinks(on target: PageCanvas) {
+        target.setLinks(model.links) { [weak model] in model?.follow($0) }
     }
 
     private func profileTurn(_ body: (TurnProfiler) -> Void) {

@@ -15,6 +15,8 @@ final class ReaderModel: Identifiable {
     private(set) var pageCount = 0
     var queue: [Score] = []
     private(set) var flaggedPages: Set<Int> = []
+    private(set) var links: [PageLink] = []
+    @ObservationIgnored var onLinksChange: () -> Void = {}
     @ObservationIgnored private(set) var storage: ReaderStorage?
     @ObservationIgnored private(set) var annotations: AnnotationModel?
 
@@ -65,7 +67,26 @@ final class ReaderModel: Identifiable {
         annotations.onEditingChange = { isEditing in Task { await sync.setEditing(scoreID, isEditing) } }
         self.annotations = annotations
         Task { flaggedPages = (try? await storage.flaggedPages(scoreID: scoreID)) ?? [] }
+        Task { await reloadLinks() }
     }
+
+    func reloadLinks() async {
+        guard let storage, let scoreID = score.id else { return }
+        links = (try? await storage.links(scoreID: scoreID)) ?? []
+        onLinksChange()
+    }
+
+    func addLink(_ link: PageLink) {
+        guard let storage else { return }
+        Task { try? await storage.add(link); await reloadLinks() }
+    }
+
+    func deleteLink(_ link: PageLink) {
+        guard let storage, let id = link.id else { return }
+        Task { try? await storage.deleteLink(id: id); await reloadLinks() }
+    }
+
+    func follow(_ link: PageLink) { jump(link.toPage) }
 
     var isCurrentPageFlagged: Bool { flaggedPages.contains(currentPage) }
 
