@@ -256,107 +256,11 @@ struct TemplatesTool: View {
     }
 }
 
-// MARK: Rearrange
-
-/// Reorders, rotates or removes pages, saving the result as a new score so the original stays intact.
-struct RearrangeTool: View {
-    @Environment(AppModel.self) private var app
-    @Environment(TabsModel.self) private var tabs
-    @Environment(ShellModel.self) private var shell
-    @State private var pages: [RearrangedPage] = []
-    @State private var dragging: RearrangedPage?
-    @State private var saving = false
-
-    var body: some View {
-        if let score = tabs.active?.score {
-            VStack(spacing: 14) {
-                Text("Drag pages to reorder. Tap a page to rotate it, or remove it from its menu. The result is saved as a new score.")
-                    .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 30)
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 16)], spacing: 18) {
-                        ForEach(pages) { page in cell(page, score: score) }
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 20)
-                }
-                HStack(spacing: 14) {
-                    PillTextButton(title: "Reset") { load(score) }
-                    PillTextButton(title: saving ? "Saving\u{2026}" : "Save as New Score", isEnabled: !saving && !pages.isEmpty && isChanged, isProminent: true) {
-                        save(score)
-                    }
-                    .accessibilityIdentifier("menu.tool.rearrange.save")
-                }
-                .padding(.bottom, 20)
-            }
-            .onAppear { load(score) }
-        } else {
-            ToolInfo(symbol: "square.grid.3x3", message: "Open a score to rearrange its pages.", status: "")
-        }
-    }
-
-    private var isChanged: Bool {
-        pages.enumerated().contains { $0.offset != $0.element.source || $0.element.rotation != 0 } || pages.count != (tabs.active?.score.pageCount ?? 0)
-    }
-
-    private func cell(_ page: RearrangedPage, score: Score) -> some View {
-        VStack(spacing: 6) {
-            PageThumbnail(score: score, page: page.source, size: CGSize(width: 110, height: 142))
-                .rotationEffect(.degrees(Double(page.rotation)))
-                .frame(width: 110, height: 142)
-                .shadow(color: Theme.shadow.opacity(0.4), radius: 3)
-            Text("\(page.source + 1)").font(.system(size: 13)).foregroundStyle(Theme.panel.secondaryText)
-        }
-        .opacity(dragging == page ? 0.4 : 1)
-        .rowAction { rotate(page) }
-        .contextMenu {
-            Button("Rotate", systemImage: "rotate.right") { rotate(page) }
-            Button("Duplicate", systemImage: "plus.square.on.square") {
-                if let index = pages.firstIndex(of: page) { pages.insert(RearrangedPage(source: page.source, rotation: page.rotation), at: index + 1) }
-            }
-            Button("Remove", systemImage: "trash", role: .destructive) { pages.removeAll { $0 == page } }
-        }
-        .onDrag {
-            dragging = page
-            return NSItemProvider(object: page.id.uuidString as NSString)
-        }
-        .onDrop(of: [.text], delegate: PageDropDelegate(target: page, pages: $pages, dragging: $dragging))
-        .accessibilityLabel("Page \(page.source + 1)")
-    }
-
-    private func rotate(_ page: RearrangedPage) {
-        guard let index = pages.firstIndex(of: page) else { return }
-        pages[index].rotation = (pages[index].rotation + 90) % 360
-    }
-
-    private func load(_ score: Score) {
-        pages = (0..<max(score.pageCount, 0)).map { RearrangedPage(source: $0, rotation: 0) }
-    }
-
-    private func save(_ score: Score) {
-        saving = true
-        let source = app.store.fileURL(for: score)
-        let layout = pages
-        let url = GeneratedPDF.temporaryURL(named: "\(score.title) (rearranged)")
-        Task {
-            let written = await Task.detached(priority: .userInitiated) { RearrangedPage.write(layout, from: source, to: url) }.value
-            if written, let created = await app.importGenerated(url) {
-                var copy = created
-                copy.copyMetadata(from: score)
-                copy.title = "\(score.title) (rearranged)"
-                await app.save([copy])
-            }
-            saving = false
-            shell.dismissPanel()
-        }
-    }
-}
-
 struct RearrangedPage: Identifiable, Hashable {
     let id = UUID()
     let source: Int
     var rotation: Int
+    var startsSection = false
 
     nonisolated static func write(_ pages: [RearrangedPage], from source: URL, to destination: URL) -> Bool {
         guard let original = PDFDocument(url: source) else { return false }
@@ -367,24 +271,5 @@ struct RearrangedPage: Identifiable, Hashable {
             output.insert(copy, at: index)
         }
         return output.write(to: destination)
-    }
-}
-
-private struct PageDropDelegate: DropDelegate {
-    let target: RearrangedPage
-    @Binding var pages: [RearrangedPage]
-    @Binding var dragging: RearrangedPage?
-
-    func dropEntered(info: DropInfo) {
-        guard let dragging, dragging != target,
-              let from = pages.firstIndex(of: dragging), let to = pages.firstIndex(of: target) else { return }
-        withAnimation(Motion.reorder) { pages.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to) }
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
-
-    func performDrop(info: DropInfo) -> Bool {
-        dragging = nil
-        return true
     }
 }

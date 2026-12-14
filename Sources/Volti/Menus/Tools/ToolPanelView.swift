@@ -13,6 +13,7 @@ extension ToolPanel {
         case .buttons: "Buttons"
         case .rearrange: "Rearrange"
         case .crop: "Crop"
+        case .share: "Share"
         case .cue: "Cue"
         case .devices: "Devices"
         case .sync: "Sync"
@@ -32,6 +33,7 @@ extension ToolPanel {
         case .buttons: "arrow.up.circle"
         case .rearrange: "square.grid.3x3"
         case .crop: "crop"
+        case .share: "square.and.arrow.up"
         case .cue: "circle.dashed"
         case .devices: "dot.radiowaves.forward"
         case .sync: "arrow.triangle.2.circlepath"
@@ -70,7 +72,8 @@ struct ToolPanelView: View {
         case .piano: PianoTool()
         case .record: RecordTool()
         case .dashboard: DashboardTool()
-        case .rearrange: RearrangeTool()
+        case .rearrange: EmptyView()
+        case .share: EmptyView()
         case .links: LinksTool()
         case .buttons:
             ToolInfo(symbol: tool.symbol, message: "Buttons are tappable spots that open another score, a bookmark or a web page.",

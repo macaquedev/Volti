@@ -32,6 +32,11 @@ struct PanelHost: View {
             CenteredCard(width: 580, height: 650) { BookmarkCard(draft: draft) }
         case .filters:
             CenteredCard(width: 520, height: 700) { FiltersCard() }
+        case .tool(.rearrange):
+            RearrangeScreen()
+                .panelSurface()
+        case .tool(.share):
+            ShareSheetFrame { ShareSheet() }
         case .tool(let tool):
             CenteredCard(width: 580, height: 700) { ToolPanelView(tool: tool) }
         case .services:
@@ -56,6 +61,24 @@ struct BottomSheetFrame<Content: View>: View {
                         .fill(Theme.panel.card)
                         .ignoresSafeArea(edges: .bottom))
                 .padding(.top, 18)
+        }
+        .panelSurface()
+    }
+}
+
+/// Bottom sheet inset from the screen edges, as forScore's share sheet.
+struct ShareSheetFrame<Content: View>: View {
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        GeometryReader { proxy in
+            content()
+                .frame(maxWidth: .infinity)
+                .frame(height: proxy.size.height * 0.54)
+                .background(Theme.panel.card, in: RoundedRectangle(cornerRadius: 36, style: .continuous))
+                .padding(.horizontal, 44)
+                .padding(.bottom, 20)
+                .frame(maxHeight: .infinity, alignment: .bottom)
         }
         .panelSurface()
     }

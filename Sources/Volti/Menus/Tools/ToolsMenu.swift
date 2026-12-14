@@ -85,14 +85,9 @@ struct ToolsMenu: View {
     @ViewBuilder
     private func row(_ tool: Tool) -> some View {
         let isAvailable = !tool.needsScore || tabs.active != nil
-        if tool == .share, let score = tabs.active?.score {
-            ShareLink(item: app.store.fileURL(for: score)) { label(tool, isAvailable: true) }
-                .buttonStyle(.plain)
-        } else {
-            Button { perform(tool) } label: { label(tool, isAvailable: isAvailable) }
-                .buttonStyle(.plain)
-                .disabled(!isAvailable)
-        }
+        Button { perform(tool) } label: { label(tool, isAvailable: isAvailable) }
+            .buttonStyle(.plain)
+            .disabled(!isAvailable)
     }
 
     private func label(_ tool: Tool, isAvailable: Bool) -> some View {
@@ -118,7 +113,7 @@ struct ToolsMenu: View {
         case .services: shell.present(.services)
         case .backup: shell.present(.backups)
         case .settings: shell.present(.settings(.root))
-        case .share: break
+        case .share: shell.present(.tool(.share))
         case .links: shell.present(.tool(.links))
         case .buttons: shell.present(.tool(.buttons))
         case .rearrange: shell.present(.tool(.rearrange))
