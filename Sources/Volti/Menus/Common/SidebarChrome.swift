@@ -18,7 +18,7 @@ struct SidebarTopBar<MoreMenu: View>: View {
                 Menu {
                     moreMenu()
                 } label: {
-                    Image(systemName: isEditing?.wrappedValue == true ? "checkmark.circle" : "ellipsis.circle")
+                    Image(systemName: isEditing?.wrappedValue == true ? "chevron.down.circle" : "ellipsis.circle")
                         .font(.system(size: 22, weight: .regular))
                         .foregroundStyle(Theme.panel.primaryText)
                         .frame(width: 52, height: 44)
@@ -139,19 +139,22 @@ struct SidebarBottomBar<Leading: View>: View {
         HStack(spacing: 14) {
             Spacer(minLength: 0)
             leading()
-            Button {
-                withAnimation(Motion.sidebarDock) { panels.sidebarDocked.toggle() }
-            } label: {
-                Image(systemName: "sidebar.left")
-                    .font(.system(size: 21))
-                    .foregroundStyle(Theme.panel.primaryText)
-                    .frame(width: 50, height: 50)
-                    .glassCircle()
+            HStack(spacing: 0) {
+                Button {
+                    withAnimation(Motion.sidebarDock) { panels.sidebarDocked.toggle() }
+                } label: {
+                    Image(systemName: "sidebar.left")
+                        .font(.system(size: 21))
+                        .foregroundStyle(Theme.panel.primaryText)
+                        .frame(width: 50, height: 50)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(panels.sidebarDocked ? "Overlay sidebar" : "Dock sidebar")
+                .accessibilityIdentifier("menu.sidebarToggle")
+                ResizeGrip()
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(panels.sidebarDocked ? "Overlay sidebar" : "Dock sidebar")
-            .accessibilityIdentifier("menu.sidebarToggle")
-            ResizeGrip()
+            .padding(.horizontal, 4)
+            .glassCapsule()
         }
         .padding(.leading, 12)
         .padding(.bottom, 6)

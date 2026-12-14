@@ -135,7 +135,7 @@ struct ScoreListView: View {
 
     private func row(_ score: Score) -> some View {
         let isSelected = score.id.map(selection.contains) ?? false
-        return ScoreRowView(score: score, isEditing: isEditing, isSelected: isSelected) {
+        return ScoreRowView(score: score, isEditing: isEditing, isSelected: isSelected, showsTempo: state.sort == .tempo) {
             shell.showMetadata(for: [score])
         }
         .rowAction { activate(score) }
@@ -165,12 +165,13 @@ struct ScoreListView: View {
     private var grid: some View {
         ScrollView {
             header.padding(.horizontal, 20)
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 108), spacing: 14)], spacing: 18) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 2), spacing: 20) {
                 ForEach(derived.visible) { score in
                     ScoreGridCell(
                         score: score, isEditing: isEditing,
-                        isSelected: score.id.map(selection.contains) ?? false
-                    )
+                        isSelected: score.id.map(selection.contains) ?? false,
+                        showsTempo: state.sort == .tempo
+                    ) { shell.showMetadata(for: [score]) }
                     .rowAction { activate(score) }
                     .accessibilityIdentifier("menu.scores.cell.\(score.title)")
                     .contextMenu { contextMenu(for: score) }
@@ -226,15 +227,25 @@ struct ScoreListView: View {
             Button("Select None", systemImage: "circle") { selection = [] }
         }
         Section {
+            Button("New Tab", systemImage: "plus.square.on.square") {
+                if let first = chosen.first { app.open(first, queue: chosen, inNewTab: true) }
+            }
+            .disabled(chosen.isEmpty)
+        }
+        Section {
             ShareLink(items: chosen.map { app.store.fileURL(for: $0) }) {
                 Label("Share", systemImage: "square.and.arrow.up")
             }
             .disabled(chosen.isEmpty)
-            Button("Edit", systemImage: "pencil") { shell.showMetadata(for: chosen) }
+            Button("Edit", systemImage: "info.circle") { shell.showMetadata(for: chosen) }
                 .disabled(chosen.isEmpty)
-            Button("Copy", systemImage: "doc.on.doc") { Task { await app.duplicate(chosen) } }
-                .disabled(chosen.isEmpty)
+            Button("Copy", systemImage: "doc.on.doc") {
+                UIPasteboard.general.urls = chosen.map { app.store.fileURL(for: $0) }
+            }
+            .disabled(chosen.isEmpty)
             Button("Fetch", systemImage: "arrow.down.doc") { Task { await app.fetchEmbeddedMetadata(chosen) } }
+                .disabled(chosen.isEmpty)
+            Button("Clone", systemImage: "plus.square.on.square") { Task { await app.duplicate(chosen) } }
                 .disabled(chosen.isEmpty)
             Button("Merge", systemImage: "arrow.triangle.merge") {
                 Task {
@@ -243,7 +254,13 @@ struct ScoreListView: View {
                 }
             }
             .disabled(chosen.count < 2)
-            Menu("Add to Setlist", systemImage: "music.note.list") {
+        }
+        Section {
+            if let recent = recentSetlist {
+                Button("Add To \u{201C}\(recent.title)\u{201D}", systemImage: "text.badge.checkmark") { add(chosen, to: recent) }
+                    .disabled(chosen.isEmpty)
+            }
+            Menu("Add To Setlist\u{2026}", systemImage: "text.badge.plus") {
                 ForEach(library.setlists.filter { !$0.isFolder }) { setlist in
                     Button(setlist.title) { add(chosen, to: setlist) }
                 }
@@ -251,9 +268,19 @@ struct ScoreListView: View {
             .disabled(chosen.isEmpty)
         }
         Section {
-            Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = chosen }
-                .disabled(chosen.isEmpty || Restrictions.preventsDeleting)
+            Menu {
+                Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = chosen }
+                Button("Cancel", role: .cancel) {}
+            } label: {
+                Label("Delete\u{2026}", systemImage: "trash")
+            }
+            .disabled(chosen.isEmpty || Restrictions.preventsDeleting)
         }
+    }
+
+    private var recentSetlist: Setlist? {
+        let id = Int64(UserDefaults.standard.integer(forKey: TitleMenu.recentSetlistKey))
+        return library.setlists.first { $0.id == id && !$0.isFolder }
     }
 
     private var bottomBar: some View { ScoresBottomBar() }
@@ -262,6 +289,7 @@ struct ScoreListView: View {
         guard let setlistID = setlist.id else { return }
         let collections = app.collections
         let ids = scores.compactMap(\.id)
+        UserDefaults.standard.set(Int(setlistID), forKey: TitleMenu.recentSetlistKey)
         Task { try? await collections.append(scoreIDs: ids, to: setlistID) }
     }
 }
