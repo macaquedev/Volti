@@ -6,8 +6,8 @@ struct TitleMenu: View {
     @Environment(AppModel.self) private var app
     @Environment(ShellModel.self) private var shell
     @Environment(TabsModel.self) private var tabs
+    @Environment(LibraryModel.self) private var library
     @State private var choosingSetlist = false
-    @State private var confirmingDelete = false
 
     var body: some View {
         Button { shell.showsScoreOptions = true } label: {
@@ -25,14 +25,6 @@ struct TitleMenu: View {
                 .presentationCompactAdaptation(.popover)
         }
         .sheet(isPresented: $choosingSetlist) { AddToSetlistSheet(score: model.score) }
-        .confirmationDialog("Delete \(model.title)?", isPresented: $confirmingDelete, titleVisibility: .visible) {
-            Button("Delete", role: .destructive) {
-                let score = model.score
-                Task { await app.delete(score) }
-            }
-        } message: {
-            Text("The PDF and its annotations will be removed from this iPad.")
-        }
     }
 
     private var panel: some View {
@@ -59,6 +51,11 @@ struct TitleMenu: View {
             }
             TitleMenuRow(title: "Copy", symbol: "doc.on.doc", id: "menu.scoreOptions.copy") { run(copyFile) }
             TitleMenuDivider()
+            if let recent = recentSetlist {
+                TitleMenuRow(title: "Add To “\(recent.title)”", symbol: "text.badge.checkmark", id: "menu.scoreOptions.addToRecent") {
+                    run { addToRecent(recent) }
+                }
+            }
             TitleMenuRow(title: "Add To Setlist…", symbol: "text.badge.plus", id: "menu.scoreOptions.addToSetlist") {
                 presentAfterDismiss { choosingSetlist = true }
             }
@@ -72,14 +69,28 @@ struct TitleMenu: View {
         .frame(width: 236)
     }
 
+    private var recentSetlist: Setlist? {
+        let id = Int64(UserDefaults.standard.integer(forKey: Self.recentSetlistKey))
+        return library.setlists.first { $0.id == id && !$0.isFolder }
+    }
+
+    static let recentSetlistKey = "titleMenu.recentSetlistID"
+
+    private func addToRecent(_ setlist: Setlist) {
+        guard let setlistID = setlist.id, let scoreID = model.score.id else { return }
+        let collections = app.collections
+        Task { try? await collections.append(scoreIDs: [scoreID], to: setlistID) }
+    }
+
     private var deleteMenu: some View {
         Menu {
-            Button("Delete Score…", systemImage: "trash", role: .destructive) { presentAfterDismiss { confirmingDelete = true } }
-                .accessibilityIdentifier("menu.scoreOptions.deleteScore")
-            Button("Delete Annotations", systemImage: "scribble", role: .destructive) { run(model.deleteAllAnnotations) }
-                .accessibilityIdentifier("menu.scoreOptions.deleteAnnotations")
-            Button("Close", systemImage: "xmark") { run { tabs.close(model.id) } }
-                .accessibilityIdentifier("menu.scoreOptions.close")
+            Button("Delete", systemImage: "trash", role: .destructive) {
+                let score = model.score
+                run { Task { await app.delete(score) } }
+            }
+            .accessibilityIdentifier("menu.scoreOptions.deleteScore")
+            Button("Cancel", systemImage: "trash.slash") {}
+                .accessibilityIdentifier("menu.scoreOptions.cancelDelete")
         } label: {
             TitleMenuRowLabel(title: "Delete…", symbol: "trash", tint: Theme.status.destructive, showsChevron: true)
         }
@@ -235,6 +246,7 @@ private struct AddToSetlistSheet: View {
         let collections = app.collections
         Task {
             try? await collections.append(scoreIDs: [scoreID], to: setlistID)
+            UserDefaults.standard.set(Int(setlistID), forKey: TitleMenu.recentSetlistKey)
             dismiss()
         }
     }
