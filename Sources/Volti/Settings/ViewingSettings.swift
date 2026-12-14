@@ -27,7 +27,7 @@ final class ViewingSettings {
     init() {
         let defaults = UserDefaults.standard
         func flag(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
-        displayMode = defaults.string(forKey: "displayMode").flatMap(DisplayMode.init) ?? .standard
+        displayMode = defaults.string(forKey: "displayMode").flatMap(DisplayMode.init) ?? .bestFit
         landscapeScroll = flag("landscapeScroll", true)
         twoUp = flag("twoUp", false)
         halfPageTurns = flag("halfPageTurns", false)

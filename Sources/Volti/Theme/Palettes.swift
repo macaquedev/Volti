@@ -183,7 +183,7 @@ struct ReaderColours: Sendable {
 
     var backdrop: Color { Color(uiColor: backdropUIColor) }
     var backdropUIColor: UIColor {
-        UIColor { $0.userInterfaceStyle == .dark ? .black : UIColor(white: 0.86, alpha: 1) }
+        UIColor { $0.userInterfaceStyle == .dark ? .black : UIColor.white }
     }
 }
 

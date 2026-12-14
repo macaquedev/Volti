@@ -1,7 +1,7 @@
 import CoreGraphics
 
 struct ViewingOptions: Equatable, Sendable {
-    var displayMode: DisplayMode = .standard
+    var displayMode: DisplayMode = .bestFit
     var landscapeScroll = true
     var twoUp = false
     var halfPageTurns = false

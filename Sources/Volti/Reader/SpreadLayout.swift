@@ -87,9 +87,8 @@ struct SpreadLayout {
 
     private func centeredSingle(_ size: CGSize) -> SpreadGeometry {
         let content = CGSize(width: max(container.width, size.width), height: max(container.height, size.height))
-        let frame = CGRect(
-            x: (content.width - size.width) / 2, y: (content.height - size.height) / 2,
-            width: size.width, height: size.height)
+        let top = isLandscape ? (content.height - size.height) / 2 : 0
+        let frame = CGRect(x: (content.width - size.width) / 2, y: top, width: size.width, height: size.height)
         return SpreadGeometry(content: content, frames: [frame], offset: centeringOffset(content), scrollsVertically: false)
     }
 
@@ -103,6 +102,6 @@ struct SpreadLayout {
     }
 
     private func centeringOffset(_ content: CGSize) -> CGPoint {
-        CGPoint(x: (content.width - container.width) / 2, y: (content.height - container.height) / 2)
+        CGPoint(x: (content.width - container.width) / 2, y: isLandscape ? (content.height - container.height) / 2 : 0)
     }
 }
