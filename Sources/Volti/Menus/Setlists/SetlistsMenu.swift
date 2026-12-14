@@ -66,7 +66,7 @@ private struct SetlistsListView: View {
                 SidebarTitle(title: title)
                     .padding(.top, 4)
                     .padding(.bottom, 6)
-                    .listRowSeparator(.hidden, edges: .top)
+                    .listRowSeparator(.hidden)
                     .panelListRow(insetLeading: 20)
                     .padding(.trailing, 20)
                 ForEach(rows) { setlist in

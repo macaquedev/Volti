@@ -5,6 +5,7 @@ struct SetlistContentsView: View {
     @Environment(AppModel.self) private var app
     @Environment(LibraryModel.self) private var library
     @Environment(ShellModel.self) private var shell
+    @Environment(TabsModel.self) private var tabs
     @State private var isEditing = false
     @State private var selection = Set<Int64>()
     @State private var showingEditor = false
@@ -21,7 +22,7 @@ struct SetlistContentsView: View {
                 SidebarTitle(title: setlist.title)
                     .padding(.top, 4)
                     .padding(.bottom, 6)
-                    .listRowSeparator(.hidden, edges: .top)
+                    .listRowSeparator(.hidden)
                     .panelListRow(insetLeading: 20)
                     .padding(.trailing, 20)
                 ForEach(items) { item in
@@ -93,11 +94,11 @@ struct SetlistContentsView: View {
         let isSelected = item.id.map(selection.contains) ?? false
         return HStack(spacing: 14) {
             if isEditing { SelectionCircle(isSelected: isSelected) }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 26) {
                 Text(score?.title ?? item.placeholderTitle ?? "Missing score")
                     .font(.system(size: 17))
                     .italic(score == nil)
-                    .foregroundStyle(score == nil ? Theme.panel.secondaryText : Theme.panel.primaryText)
+                    .foregroundStyle(titleColor(score))
                     .fixedSize(horizontal: false, vertical: true)
                 if let tempo = score?.tempo {
                     HStack(spacing: 4) {
@@ -116,7 +117,7 @@ struct SetlistContentsView: View {
                 InfoButton(identifier: "menu.setlist.info") { shell.showMetadata(for: [score]) }
             }
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, 6)
         .contentShape(Rectangle())
         .rowAction { activate(item, score: score) }
         .accessibilityIdentifier("menu.setlist.row.\(score?.title ?? item.placeholderTitle ?? "missing")")
@@ -134,6 +135,11 @@ struct SetlistContentsView: View {
             Button("Move to Bottom", systemImage: "arrow.down.to.line") { relocate([item], toTop: false) }
             Button("Remove", systemImage: "minus.circle", role: .destructive) { remove([item]) }
         }
+    }
+
+    private func titleColor(_ score: Score?) -> Color {
+        guard let score else { return Theme.panel.secondaryText }
+        return score.id == tabs.active?.score.id ? Theme.panel.accent : Theme.panel.primaryText
     }
 
     private func activate(_ item: SetlistItem, score: Score?) {
