@@ -1,9 +1,11 @@
 import SwiftUI
 
 struct SeekBar: View {
-    private static let thumbDiameter: CGFloat = 26
+    private static let thumbDiameter: CGFloat = 28
     private static let dotDiameter: CGFloat = 3.5
     private static let dotSpacing: CGFloat = 30
+    /// forScore gives each page its own dot this far apart while they fit, centred.
+    private static let pageSpacing: CGFloat = 50
     private static let trackInset: CGFloat = 17
     private static let barHeight: CGFloat = 44
 
@@ -49,7 +51,7 @@ struct SeekBar: View {
                     .accessibilityIdentifier("seekbar.slider")
             }
         }
-        .padding(.bottom, 2)
+        .padding(.bottom, -3)
         .animation(Motion.scrubPreview, value: scrubPage != nil)
     }
 
@@ -62,9 +64,13 @@ struct SeekBar: View {
     }
 
     private func track(width: CGFloat) -> some View {
-        let usable = max(1, width - 2 * Self.trackInset)
+        let available = max(1, width - 2 * Self.trackInset)
+        let perPage = CGFloat(lastIndex) * Self.pageSpacing <= available
+        let usable = perPage ? CGFloat(lastIndex) * Self.pageSpacing : available
+        // forScore's per-page track sits one track inset left of centre.
+        let inset = perPage ? (width - usable) / 2 - Self.trackInset : Self.trackInset
         let fraction = CGFloat(displayedPage) / CGFloat(lastIndex)
-        let dotCount = max(2, Int(usable / Self.dotSpacing) + 1)
+        let dotCount = perPage ? model.pageCount : max(2, Int(usable / Self.dotSpacing) + 1)
         return ZStack(alignment: .leading) {
             HStack(spacing: 0) {
                 ForEach(0..<dotCount, id: \.self) { index in
@@ -74,19 +80,20 @@ struct SeekBar: View {
                     if index < dotCount - 1 { Spacer(minLength: 0) }
                 }
             }
-            .padding(.horizontal, Self.trackInset)
+            .padding(.leading, inset)
+            .padding(.trailing, width - usable - inset)
             Circle()
                 .fill(Theme.chrome.seekThumb)
                 .shadow(color: Theme.shadow.opacity(0.25), radius: 3, y: 1)
                 .frame(width: Self.thumbDiameter, height: Self.thumbDiameter)
-                .offset(x: Self.trackInset + fraction * usable - Self.thumbDiameter / 2)
+                .offset(x: inset + fraction * usable - Self.thumbDiameter / 2)
         }
         .frame(width: width, height: Self.barHeight)
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
-                    let page = page(at: value.location.x, usable: usable)
+                    let page = page(at: value.location.x, inset: inset, usable: usable)
                     if scrubPage != page {
                         scrubPage = page
                         model.jump(page)
@@ -95,8 +102,8 @@ struct SeekBar: View {
                 .onEnded { _ in scrubPage = nil })
     }
 
-    private func page(at x: CGFloat, usable: CGFloat) -> Int {
-        let fraction = min(1, max(0, (x - Self.trackInset) / usable))
+    private func page(at x: CGFloat, inset: CGFloat, usable: CGFloat) -> Int {
+        let fraction = min(1, max(0, (x - inset) / usable))
         return Int((fraction * CGFloat(lastIndex)).rounded())
     }
 }

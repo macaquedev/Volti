@@ -7,7 +7,7 @@ enum TitleBarMetrics {
     static let edgeInset: CGFloat = 10
     static let topInset: CGFloat = 8
     static let readerClearance: CGFloat = topInset + height + 2
-    static let iconSize: CGFloat = 22
+    static let iconSize: CGFloat = 23
 }
 
 struct TitleBar: View {
@@ -16,19 +16,21 @@ struct TitleBar: View {
             HStack(spacing: 0) {
                 ScoresButton()
                 MenuButton(menu: .bookmarks, symbol: "book", label: "Bookmarks", identifier: "toolbar.bookmarks") { BookmarksMenu() }
-                MenuButton(menu: .setlists, symbol: "line.3.horizontal", label: "Setlists", identifier: "toolbar.setlists") { SetlistsMenu() }
+                MenuButton(menu: .setlists, symbol: "line.3.horizontal", weight: .semibold, label: "Setlists", identifier: "toolbar.setlists") { SetlistsMenu() }
                 ServicesButton()
             }
             .padding(.horizontal, 2)
             .chromeCapsule()
 
+            Spacer(minLength: 0)
             CentreCapsule()
+            Spacer(minLength: 0)
 
             HStack(spacing: 0) {
                 AnnotateButton()
                 MenuButton(menu: .search, symbol: "magnifyingglass", label: "Search", identifier: "toolbar.search") { SearchPanel() }
                 UtilityButton()
-                MenuButton(menu: .tools, symbol: "briefcase", label: "Tools", identifier: "toolbar.tools") { ToolsMenu() }
+                MenuButton(menu: .tools, symbol: "case", label: "Tools", identifier: "toolbar.tools") { ToolsMenu() }
             }
             .padding(.horizontal, 2)
             .chromeCapsule()
@@ -40,10 +42,11 @@ struct TitleBar: View {
 
 private struct ChromeIcon: View {
     let symbol: String
+    var weight: Font.Weight = .regular
 
     var body: some View {
         Image(systemName: symbol)
-            .font(.system(size: TitleBarMetrics.iconSize, weight: .light))
+            .font(.system(size: TitleBarMetrics.iconSize, weight: weight))
             .foregroundStyle(Theme.chrome.icon)
             .frame(width: TitleBarMetrics.buttonWidth, height: TitleBarMetrics.height)
             .contentShape(Rectangle())
@@ -53,13 +56,14 @@ private struct ChromeIcon: View {
 private struct MenuButton<Content: View>: View {
     let menu: ToolbarMenu
     let symbol: String
+    var weight: Font.Weight = .regular
     let label: String
     let identifier: String
     @ViewBuilder let content: () -> Content
     @Environment(ShellModel.self) private var shell
 
     var body: some View {
-        Button { shell.menu = shell.menu == menu ? nil : menu } label: { ChromeIcon(symbol: symbol) }
+        Button { shell.menu = shell.menu == menu ? nil : menu } label: { ChromeIcon(symbol: symbol, weight: weight) }
             .buttonStyle(.plain)
             .accessibilityLabel(label)
             .accessibilityIdentifier(identifier)
@@ -117,7 +121,7 @@ private struct AnnotateButton: View {
         Button {
             shell.dismissMenu()
             tabs.active?.beginAnnotating()
-        } label: { ChromeIcon(symbol: "scribble") }
+        } label: { ChromeIcon(symbol: "scribble.variable", weight: .medium) }
             .buttonStyle(.plain)
             .disabled(tabs.active == nil)
             .accessibilityLabel("Annotate")
@@ -156,25 +160,23 @@ private struct CentreCapsule: View {
 
             if let model = tabs.active {
                 Text(verbatim: "\(model.title), p. \(model.currentPage + 1) of \(max(model.pageCount, 1))")
-                    .font(.system(size: 17))
+                    .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Theme.chrome.icon)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.leading, 2)
                     .accessibilityIdentifier("toolbar.title")
                 TitleMenu(model: model)
             } else {
                 Text("Volti")
-                    .font(.system(size: 17))
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .font(.system(size: 16, weight: .semibold))
                     .padding(.leading, 2)
                     .accessibilityIdentifier("toolbar.title")
                 Color.clear.frame(width: 44, height: TitleBarMetrics.height)
             }
         }
         .padding(.horizontal, 4)
-        .frame(maxWidth: .infinity)
         .chromeCapsule()
+        .layoutPriority(1)
     }
 }
