@@ -87,11 +87,24 @@ enum AnnotationTool: Hashable {
 @MainActor
 enum PresetLibrary {
     private static let key = "annotation.presets"
+    private static let stampDefaultKey = "annotation.presets.halfNoteStampDefault"
 
     static func load() -> [AnnotationPreset] {
         guard let data = UserDefaults.standard.data(forKey: key),
               let presets = try? JSONDecoder().decode([AnnotationPreset].self, from: data), !presets.isEmpty
         else { return AnnotationPreset.defaults }
+        return migratingOldStampDefault(presets)
+    }
+
+    /// The first release defaulted the stamp tool to a sharp; forScore's is a half note.
+    private static func migratingOldStampDefault(_ presets: [AnnotationPreset]) -> [AnnotationPreset] {
+        guard !UserDefaults.standard.bool(forKey: stampDefaultKey) else { return presets }
+        UserDefaults.standard.set(true, forKey: stampDefaultKey)
+        var presets = presets
+        guard let index = presets.firstIndex(where: { $0.kind == .stamp && ["sharp", "music.sharp"].contains($0.stamp) })
+        else { return presets }
+        presets[index].stamp = StampLibrary.defaultID
+        save(presets)
         return presets
     }
 

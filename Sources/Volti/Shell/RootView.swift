@@ -37,6 +37,9 @@ struct RootView: View {
         .task { await app.observeLibrary() }
         .task { await app.rescan() }
         .onChange(of: library.hasLoaded) { app.restoreLastScoreIfNeeded() }
+        .onChange(of: tabs.active?.annotations?.isEditing ?? false) { wasEditing, isEditing in
+            if wasEditing && !isEditing { withAnimation(Motion.chrome) { shell.controlsVisible = false } }
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task { await app.rescan() }
