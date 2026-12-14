@@ -26,6 +26,7 @@ final class PageRenderer: @unchecked Sendable {
     private let metadata: PDFDocument
     private let aspectLock = NSLock()
     private var aspects: [Int: CGFloat] = [:]
+    private var crops: [Int: CGRect] = [:]
     private let foreground: RenderLane
     private let background: RenderLane
     private let images = NSCache<NSString, UIImage>()
@@ -48,7 +49,14 @@ final class PageRenderer: @unchecked Sendable {
         previews.totalCostLimit = 24 << 20
     }
 
+    /// Aspect of what the reader shows: the page's visible crop region.
     func aspect(of index: Int) -> CGFloat {
+        let crop = crop(of: index)
+        return pageAspect(of: index) * crop.width / crop.height
+    }
+
+    /// Aspect of the whole page, which annotation space is laid out against.
+    func pageAspect(of index: Int) -> CGFloat {
         guard (0..<pageCount).contains(index) else { return 0.77 }
         aspectLock.lock()
         defer { aspectLock.unlock() }
@@ -63,6 +71,24 @@ final class PageRenderer: @unchecked Sendable {
         return value
     }
 
+    func crop(of index: Int) -> CGRect {
+        aspectLock.lock()
+        defer { aspectLock.unlock() }
+        return crops[index] ?? PageCrop.full
+    }
+
+    /// Replaces every page's crop and drops images rendered for the old ones.
+    func setCrops(_ newCrops: [Int: CGRect]) {
+        aspectLock.lock()
+        crops = newCrops.filter { !PageCrop.isFull($0.value) }
+        aspectLock.unlock()
+        images.removeAllObjects()
+        previews.removeAllObjects()
+        generationLock.lock()
+        prefetchGeneration += 1
+        generationLock.unlock()
+    }
+
     func cachedImage(index: Int, pixelSize: CGSize) -> UIImage? {
         images.object(forKey: Self.key(index, pixelSize) as NSString)
     }
@@ -74,7 +100,7 @@ final class PageRenderer: @unchecked Sendable {
     func preview(index: Int, pixelSize: CGSize, token: RenderToken? = nil) async -> UIImage? {
         if let hit = cachedPreview(index: index) { return hit }
         let small = Self.previewSize(for: pixelSize)
-        let image = await foreground.render(index: index, size: small, token: token)
+        let image = await foreground.render(index: index, size: small, crop: crop(of: index), token: token)
         if let image { previews.setObject(image, forKey: NSNumber(value: index), cost: Self.cost(of: image)) }
         return image
     }
@@ -82,7 +108,7 @@ final class PageRenderer: @unchecked Sendable {
     func image(index: Int, pixelSize: CGSize, token: RenderToken? = nil) async -> UIImage? {
         let key = Self.key(index, pixelSize)
         if let hit = images.object(forKey: key as NSString) { return hit }
-        let image = await foreground.render(index: index, size: pixelSize, token: token)
+        let image = await foreground.render(index: index, size: pixelSize, crop: crop(of: index), token: token)
         if let image { images.setObject(image, forKey: key as NSString, cost: Self.cost(of: image)) }
         return image
     }
@@ -91,14 +117,15 @@ final class PageRenderer: @unchecked Sendable {
         let generation = bumpGeneration()
         for (index, size) in requests where (0..<pageCount).contains(index) {
             let key = Self.key(index, size)
+            let crop = crop(of: index)
             if images.object(forKey: key as NSString) != nil { continue }
             background.async { [self] document in
                 guard isCurrent(generation), images.object(forKey: key as NSString) == nil else { return }
-                guard let image = RenderLane.draw(document, index: index, size: size) else { return }
+                guard let image = RenderLane.draw(document, index: index, size: size, crop: crop) else { return }
                 images.setObject(image, forKey: key as NSString, cost: Self.cost(of: image))
                 if previews.object(forKey: NSNumber(value: index)) == nil {
                     let small = Self.previewSize(for: size)
-                    if let preview = RenderLane.draw(document, index: index, size: small) {
+                    if let preview = RenderLane.draw(document, index: index, size: small, crop: crop) {
                         previews.setObject(preview, forKey: NSNumber(value: index), cost: Self.cost(of: preview))
                     }
                 }
@@ -145,24 +172,31 @@ private final class RenderLane: @unchecked Sendable {
         queue.async { [self] in work(document) }
     }
 
-    func render(index: Int, size: CGSize, token: RenderToken?) async -> UIImage? {
+    func render(index: Int, size: CGSize, crop: CGRect, token: RenderToken?) async -> UIImage? {
         await withCheckedContinuation { continuation in
             queue.async { [self] in
                 if token?.isCancelled == true {
                     continuation.resume(returning: nil)
                     return
                 }
-                continuation.resume(returning: Self.draw(document, index: index, size: size))
+                continuation.resume(returning: Self.draw(document, index: index, size: size, crop: crop))
             }
         }
     }
 
     /// Other apps' annotations draw with the page; Volti's own, written into the file for
     /// other readers, are left to the annotation overlay.
-    static func draw(_ document: PDFDocument, index: Int, size: CGSize) -> UIImage? {
+    static func draw(_ document: PDFDocument, index: Int, size: CGSize, crop: CGRect) -> UIImage? {
         guard let page = document.page(at: index) else { return nil }
         for annotation in page.annotations where isVolti(annotation) { page.removeAnnotation(annotation) }
-        return page.thumbnail(of: size, for: .cropBox)
+        guard !PageCrop.isFull(crop) else { return page.thumbnail(of: size, for: .cropBox) }
+        let whole = CGSize(width: (size.width / crop.width).rounded(), height: (size.height / crop.height).rounded())
+        guard let full = page.thumbnail(of: whole, for: .cropBox).cgImage else { return nil }
+        let region = CGRect(
+            x: crop.minX * CGFloat(full.width), y: crop.minY * CGFloat(full.height),
+            width: crop.width * CGFloat(full.width), height: crop.height * CGFloat(full.height)).integral
+        guard let part = full.cropping(to: region) else { return nil }
+        return UIImage(cgImage: part, scale: 1, orientation: .up)
     }
 
     private static func isVolti(_ annotation: PDFAnnotation) -> Bool {

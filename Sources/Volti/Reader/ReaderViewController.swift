@@ -57,6 +57,11 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             self.preparedPrevious = nil
             self.showLinks(on: canvas)
         }
+        model.onCropsChange = { [weak self] in
+            guard let self, self.laidOutSize != .zero else { return }
+            self.preparedPrevious = nil
+            self.show(self.position, direction: nil)
+        }
         model.turn = { [weak self] in self?.turn($0) }
         model.tap = { [weak self] in self?.handleTap(atFraction: $0) }
         model.doubleTap = { [weak self] in self?.handleDoubleTap(atFraction: $0) }
@@ -288,7 +293,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     }
 
     private func showLinks(on target: PageCanvas) {
-        target.setLinks(model.links) { [weak model] in model?.follow($0) }
+        target.setLinks(model.links, crops: target.pages.map(renderer.crop(of:))) { [weak model] in model?.follow($0) }
     }
 
     private func profileTurn(_ body: (TurnProfiler) -> Void) {
@@ -311,7 +316,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         guard let annotations else { return }
         let scale = min(screenScale * zoom, screenScale * 3)
         for (overlay, page) in zip(target.annotationSlots, target.pages) {
-            overlay.image = annotations.overlayImage(page: page, size: overlay.bounds.size, scale: scale)
+            overlay.image = annotations.overlayImage(page: page, size: overlay.bounds.size, scale: scale, crop: renderer.crop(of: page))
         }
         editor?.reloadImage()
     }
@@ -342,6 +347,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     }
 
     private func removeEditor() {
+        (editor?.superview as? EditingClip)?.removeFromSuperview()
         editor?.removeFromSuperview()
         editor = nil
     }
@@ -351,8 +357,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         guard let annotations, let canvas, let layerID = annotations.activeLayerID,
               let slot = canvas.pages.firstIndex(of: annotations.editingPage) else { return }
         canvas.undoManager?.removeAllActions()
+        let crop = renderer.crop(of: annotations.editingPage)
         let editor = AnnotationEditorView(
-            frame: canvas.slots[slot].frame, model: annotations, page: annotations.editingPage, layerID: layerID)
+            frame: canvas.wholePageFrame(onSlot: slot, crop: crop), model: annotations, page: annotations.editingPage, layerID: layerID)
         editor.promptForText = { [weak self] initial, allowsDelete, completion in
             self?.presentTextPrompt(initial: initial, allowsDelete: allowsDelete, completion: completion)
         }

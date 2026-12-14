@@ -16,28 +16,34 @@ enum AnnotationRenderer {
         return CGAffineTransform(scaleX: scale, y: scale)
     }
 
-    static func image(of contents: [LayerContent], size: CGSize, scale: CGFloat, background: UIColor? = nil) -> UIImage? {
+    /// Draws page content into `size`; `crop` is the fraction of the page those pixels show.
+    static func image(
+        of contents: [LayerContent], size: CGSize, scale: CGFloat, background: UIColor? = nil, crop: CGRect = PageCrop.full
+    ) -> UIImage? {
         let hasContent = contents.contains { !$0.isEmpty }
         guard size.width > 0, size.height > 0, hasContent || background != nil else { return nil }
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = false
-        let transform = pageToView(size)
+        let pageSize = CGSize(width: size.width / crop.width, height: size.height / crop.height)
+        let visible = CGRect(x: crop.minX * pageSize.width, y: crop.minY * pageSize.height, width: size.width, height: size.height)
+        let transform = pageToView(pageSize)
         var result: UIImage?
         UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
             result = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                context.cgContext.translateBy(x: -visible.minX, y: -visible.minY)
                 if let background {
                     background.setFill()
-                    context.fill(CGRect(origin: .zero, size: size))
+                    context.fill(visible)
                 }
                 for content in contents {
                     if let image = content.image {
-                        UIImage(cgImage: image).draw(in: imageRect(image, width: size.width))
+                        UIImage(cgImage: image).draw(in: imageRect(image, width: pageSize.width))
                     }
                     if let drawing = content.drawing, !drawing.strokes.isEmpty {
                         drawing.transformed(using: transform)
-                            .image(from: CGRect(origin: .zero, size: size), scale: scale)
-                            .draw(in: CGRect(origin: .zero, size: size))
+                            .image(from: visible, scale: scale)
+                            .draw(in: visible)
                     }
                     for mark in content.marks { draw(mark, transform: transform) }
                 }

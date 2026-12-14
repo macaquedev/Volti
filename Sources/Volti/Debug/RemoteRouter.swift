@@ -301,7 +301,7 @@ final class RemoteRouter {
             throw CommandError(message: "the score has not finished loading")
         }
         let page = annotations.isEditing ? annotations.editingPage : reader.currentPage
-        let size = CGSize(width: 2700, height: (2700 / renderer.aspect(of: page)).rounded())
+        let size = CGSize(width: 2700, height: (2700 / renderer.pageAspect(of: page)).rounded())
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = false

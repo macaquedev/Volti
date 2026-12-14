@@ -17,6 +17,7 @@ final class ReaderModel: Identifiable {
     private(set) var flaggedPages: Set<Int> = []
     private(set) var links: [PageLink] = []
     @ObservationIgnored var onLinksChange: () -> Void = {}
+    @ObservationIgnored var onCropsChange: () -> Void = {}
     @ObservationIgnored private(set) var storage: ReaderStorage?
     @ObservationIgnored private(set) var annotations: AnnotationModel?
 
@@ -68,6 +69,34 @@ final class ReaderModel: Identifiable {
         self.annotations = annotations
         Task { flaggedPages = (try? await storage.flaggedPages(scoreID: scoreID)) ?? [] }
         Task { await reloadLinks() }
+        Task { await reloadCrops() }
+    }
+
+    func reloadCrops() async {
+        guard let storage, let scoreID = score.id, let renderer else { return }
+        let stored = (try? await storage.crops(scoreID: scoreID)) ?? [:]
+        guard stored != crops else { return }
+        applyCrops(stored, to: renderer)
+    }
+
+    var crops: [Int: CGRect] {
+        guard let renderer else { return [:] }
+        return Dictionary(uniqueKeysWithValues: (0..<pageCount).compactMap { page in
+            let rect = renderer.crop(of: page)
+            return PageCrop.isFull(rect) ? nil : (page, rect)
+        })
+    }
+
+    /// Persists and shows new crops. Nothing is rewritten in the PDF.
+    func setCrops(_ newCrops: [Int: CGRect]) {
+        guard let renderer, let storage, let scoreID = score.id else { return }
+        applyCrops(newCrops, to: renderer)
+        Task { try? await storage.setCrops(newCrops, scoreID: scoreID) }
+    }
+
+    private func applyCrops(_ newCrops: [Int: CGRect], to renderer: PageRenderer) {
+        renderer.setCrops(newCrops)
+        onCropsChange()
     }
 
     func reloadLinks() async {
