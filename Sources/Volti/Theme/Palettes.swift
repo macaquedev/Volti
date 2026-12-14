@@ -179,6 +179,7 @@ struct ChromeColours: Sendable {
 struct ReaderColours: Sendable {
     let text = Color.white
     let sepia = Color(red: 0.96, green: 0.86, blue: 0.68)
+    let chromeDim = Color(white: 217.0 / 255.0)
 
     var backdrop: Color { Color(uiColor: backdropUIColor) }
     var backdropUIColor: UIColor {

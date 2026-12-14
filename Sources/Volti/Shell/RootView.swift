@@ -15,6 +15,12 @@ struct RootView: View {
         ZStack {
             Theme.reader.backdrop.ignoresSafeArea()
             ReaderStage().modifier(DockedSidebarInset())
+            Rectangle()
+                .fill(Theme.reader.chromeDim)
+                .blendMode(.multiply)
+                .ignoresSafeArea()
+                .opacity(shell.controlsVisible && !settings.performanceMode ? 1 : 0)
+                .allowsHitTesting(false)
             ChromeLayer().chromeSurface()
             MenuOverlay()
             ZStack {
