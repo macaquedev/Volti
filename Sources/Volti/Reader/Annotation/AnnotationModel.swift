@@ -181,6 +181,10 @@ final class AnnotationModel {
         onContentChange()
     }
 
+    var hasSessionEdits: Bool {
+        !sessionTouchedDrawings.isEmpty || !sessionTouchedImages.isEmpty || !sessionTouchedMarkPages.isEmpty
+    }
+
     func finishEditing(saving: Bool) {
         guard isEditing else { return }
         if saving { persistDrawings() } else { revertSession() }

@@ -12,6 +12,7 @@ struct AnnotationToolbar: View {
     let reader: ReaderModel
     let annotations: AnnotationModel
     @State private var gripTranslation: CGFloat = 0
+    @State private var confirmingCancel = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -32,6 +33,10 @@ struct AnnotationToolbar: View {
         }
         .annotationBarSurface()
         .offset(y: gripTranslation)
+        .alert("Are you sure?", isPresented: $confirmingCancel) {
+            Button("Keep Working", role: .cancel) {}
+            Button("Do Not Save", role: .destructive) { annotations.finishEditing(saving: false) }
+        }
     }
 
     private var hairline: some View {
@@ -53,7 +58,7 @@ struct AnnotationToolbar: View {
             HStack(spacing: 0) {
                 grip
                 barButton("xmark", label: "Cancel", identifier: "annotation.cancel") {
-                    annotations.finishEditing(saving: false)
+                    if annotations.hasSessionEdits { confirmingCancel = true } else { annotations.finishEditing(saving: false) }
                 }
                 Spacer()
                 barButton("chevron.left", label: "Previous page", identifier: "annotation.previous") { reader.turn(.previous) }
