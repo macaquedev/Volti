@@ -23,6 +23,9 @@ struct RootView: View {
                 .allowsHitTesting(false)
             ChromeLayer().chromeSurface()
             MenuOverlay()
+            if shell.showsScoreOptions, let model = tabs.active {
+                TitleMenu(model: model, mode: .overlay).chromeSurface()
+            }
             ZStack {
                 if shell.showsDisplayOptions { DisplayOptionsOverlay() }
             }

@@ -38,6 +38,8 @@ final class ShellModel {
     var sheet: ShellSheet? { didSet { routeLegacySheet() } }
     var readerRequest: ReaderRequest?
     var showsScoreOptions = false
+    var choosingSetlist = false
+    @ObservationIgnored var titleMenuAnchor = CGRect.zero
     var showingImporter = false
 
     @ObservationIgnored let scoresMenu = ScoresMenuState()

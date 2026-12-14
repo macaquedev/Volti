@@ -7,9 +7,35 @@ struct TitleMenu: View {
     @Environment(ShellModel.self) private var shell
     @Environment(TabsModel.self) private var tabs
     @Environment(LibraryModel.self) private var library
-    @State private var choosingSetlist = false
+    var mode = Mode.button
+
+    enum Mode { case button, overlay }
 
     var body: some View {
+        switch mode {
+        case .button: button
+        case .overlay: overlay
+        }
+    }
+
+    private var overlay: some View {
+        GeometryReader { proxy in
+            let anchor = shell.titleMenuAnchor
+            ZStack(alignment: .topLeading) {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { shell.showsScoreOptions = false }
+                panel
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .shadow(color: .black.opacity(0.2), radius: 20, y: 6)
+                    .offset(x: anchor.maxX + 5 - 236 - proxy.frame(in: .global).minX,
+                            y: anchor.minY - 8 - proxy.frame(in: .global).minY)
+            }
+        }
+        .transition(.opacity)
+    }
+
+    private var button: some View {
         Button { shell.showsScoreOptions = true } label: {
             Image(systemName: "chevron.down.circle")
                 .font(.system(size: 22, weight: .light))
@@ -20,11 +46,8 @@ struct TitleMenu: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Score options")
         .accessibilityIdentifier("toolbar.scoreOptions")
-        .popover(isPresented: Bindable(shell).showsScoreOptions, arrowEdge: .top) {
-            panel
-                .presentationCompactAdaptation(.popover)
-        }
-        .sheet(isPresented: $choosingSetlist) { AddToSetlistSheet(score: model.score) }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { shell.titleMenuAnchor = $0 }
+        .sheet(isPresented: Bindable(shell).choosingSetlist) { AddToSetlistSheet(score: model.score) }
     }
 
     private var panel: some View {
@@ -44,7 +67,7 @@ struct TitleMenu: View {
                 .accessibilityLabel("Share")
                 .accessibilityIdentifier("menu.scoreOptions.share")
             }
-            .frame(height: 52)
+            .frame(height: 44)
             TitleMenuDivider()
             TitleMenuRow(title: "Show In Library", symbol: "doc.text.magnifyingglass", id: "menu.scoreOptions.showInLibrary") {
                 run(showInLibrary)
@@ -57,7 +80,7 @@ struct TitleMenu: View {
                 }
             }
             TitleMenuRow(title: "Add To Setlist…", symbol: "text.badge.plus", id: "menu.scoreOptions.addToSetlist") {
-                presentAfterDismiss { choosingSetlist = true }
+                presentAfterDismiss { shell.choosingSetlist = true }
             }
             TitleMenuDivider()
             TitleMenuRow(title: "New Tab", symbol: "plus.square.on.square", id: "menu.scoreOptions.newTab") { run(openInNewTab) }
