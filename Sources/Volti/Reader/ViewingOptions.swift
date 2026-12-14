@@ -6,7 +6,7 @@ struct ViewingOptions: Equatable, Sendable {
     var twoUp = false
     var halfPageTurns = false
     var sepia = false
-    var pageTransition: PageTransition = .slide
+    var pageTransition: PageTransition = .curl
     var flipBetweenScores = true
 }
 

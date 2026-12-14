@@ -33,7 +33,7 @@ final class ViewingSettings {
         halfPageTurns = flag("halfPageTurns", false)
         sepia = flag("sepia", false)
         performanceMode = flag("performanceMode", false)
-        pageTransition = defaults.string(forKey: "pageTransition").flatMap(PageTransition.init) ?? .slide
+        pageTransition = defaults.string(forKey: "pageTransition").flatMap(PageTransition.init) ?? .curl
         flipBetweenScores = flag("flipBetweenScores", true)
         upNext = flag("upNext", true)
         keepAwake = flag("keepAwake", true)

@@ -139,7 +139,7 @@ private struct SettingsRootPage: View {
                     SettingsLinkRow(title: "Page turners & shortcuts", symbol: "command", route: SettingsRoute.shortcuts)
                     SettingsPickerRow(
                         title: "Page transitions", symbol: "rectangle.on.rectangle",
-                        options: PageTransition.allCases.map { ($0, $0.shortTitle) }, selection: $settings.pageTransition)
+                        options: PageTransition.allCases.map { ($0, $0.title) }, selection: $settings.pageTransition)
                     SettingsPickerRow(
                         title: "Flip between scores", symbol: "text.line.first.and.arrowtriangle.forward",
                         options: FlipScope.allCases.map { ($0, $0.title) },
@@ -198,13 +198,3 @@ private struct SettingsRootPage: View {
     }
 }
 
-extension PageTransition {
-    var shortTitle: String {
-        switch self {
-        case .none: "None"
-        case .slide: "Slide"
-        case .fade: "Fade"
-        case .curl: "Curl"
-        }
-    }
-}

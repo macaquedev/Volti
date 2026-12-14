@@ -393,12 +393,20 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         }
         let sign: CGFloat = direction == .next ? 1 : -1
         switch options.pageTransition {
-        case .fade:
-            newCanvas.alpha = 0
+        case .stack:
+            let distance = host.bounds.width
+            let covering = direction == .next ? newCanvas : old
+            let revealed = direction == .next ? old : newCanvas
             host.addSubview(newCanvas)
+            host.bringSubviewToFront(covering)
+            if direction == .next { newCanvas.transform = CGAffineTransform(translationX: distance, y: 0) }
             UIView.animate(withDuration: Motion.pageTurnDuration, delay: 0, options: [Motion.pageTurnCurve]) {
-                newCanvas.alpha = 1
-            } completion: { _ in old.removeFromSuperview() }
+                covering.transform = direction == .next ? .identity : CGAffineTransform(translationX: distance, y: 0)
+            } completion: { _ in
+                old.removeFromSuperview()
+                revealed.transform = .identity
+                newCanvas.transform = .identity
+            }
         case .slide:
             let distance = host.bounds.width
             newCanvas.transform = CGAffineTransform(translationX: sign * distance, y: 0)

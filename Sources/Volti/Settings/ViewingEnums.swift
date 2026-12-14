@@ -23,16 +23,16 @@ enum DisplayMode: String, CaseIterable, Identifiable, Sendable {
 }
 
 enum PageTransition: String, CaseIterable, Identifiable, Sendable {
-    case none, slide, fade, curl
+    case none, curl, stack, slide
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .none: "None"
+        case .none: "Off"
+        case .curl: "Curl"
+        case .stack: "Stack"
         case .slide: "Slide"
-        case .fade: "Fade"
-        case .curl: "Page Curl"
         }
     }
 }
