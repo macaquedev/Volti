@@ -90,8 +90,8 @@ final class PanelState {
 extension ShellModel {
     var panels: PanelState { panelState }
 
-    func present(_ panel: ShellPanel) {
-        Motion.withoutAnimation { menu = nil }
+    func present(_ panel: ShellPanel, keepingMenu: Bool = false) {
+        if !keepingMenu { Motion.withoutAnimation { menu = nil } }
         withAnimation(Motion.sheetOpen) { panels.panel = panel }
     }
 
