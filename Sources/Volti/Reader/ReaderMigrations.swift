@@ -50,5 +50,16 @@ enum ReaderMigrations {
                 t.column("toY", .double).notNull()
             }
         }
+        migrator.registerMigration("reader-page-crops") { db in
+            try db.create(table: "pageCrop") { t in
+                t.column("scoreID", .integer).notNull().indexed().references("score", onDelete: .cascade)
+                t.column("page", .integer).notNull()
+                t.column("x", .double).notNull()
+                t.column("y", .double).notNull()
+                t.column("width", .double).notNull()
+                t.column("height", .double).notNull()
+                t.primaryKey(["scoreID", "page"])
+            }
+        }
     }
 }
