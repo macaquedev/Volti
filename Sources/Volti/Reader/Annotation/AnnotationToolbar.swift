@@ -308,7 +308,7 @@ struct PresetGlyph: View {
             }
             .frame(width: 26, height: 26)
         case .highlighter:
-            Circle().fill(preset.colour.color).frame(width: 13, height: 13)
+            Circle().fill(preset.colour.color.opacity(1)).frame(width: 13, height: 13)
         case .arc:
             Canvas { context, size in
                 var path = Path()

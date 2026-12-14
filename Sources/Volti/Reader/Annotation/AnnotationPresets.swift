@@ -11,7 +11,8 @@ struct RGBA: Codable, Hashable, Sendable {
     static let white = RGBA(red: 1, green: 1, blue: 1)
     static let red = RGBA(red: 0.86, green: 0.1, blue: 0.1)
     static let blue = RGBA(red: 0.1, green: 0.2, blue: 0.85)
-    static let yellow = RGBA(red: 1, green: 0.93, blue: 0.2, alpha: 0.6)
+    static let yellow = RGBA(red: 0.89, green: 0.973, blue: 0, alpha: 0.43)
+    static let legacyYellow = RGBA(red: 1, green: 0.93, blue: 0.2, alpha: 0.6)
 
     var uiColor: UIColor { UIColor(red: red, green: green, blue: blue, alpha: alpha) }
     var color: Color { Color(uiColor) }
@@ -88,12 +89,28 @@ enum AnnotationTool: Hashable {
 enum PresetLibrary {
     private static let key = "annotation.presets"
     private static let stampDefaultKey = "annotation.presets.halfNoteStampDefault"
+    private static let highlighterKey = "annotation.presets.forScoreHighlighterMonoline"
 
     static func load() -> [AnnotationPreset] {
         guard let data = UserDefaults.standard.data(forKey: key),
               let presets = try? JSONDecoder().decode([AnnotationPreset].self, from: data), !presets.isEmpty
         else { return AnnotationPreset.defaults }
-        return migratingOldStampDefault(presets)
+        return migratingOldHighlighter(migratingOldStampDefault(presets))
+    }
+
+    /// The first release drew the highlighter as a faint PencilKit marker with flat caps.
+    private static func migratingOldHighlighter(_ presets: [AnnotationPreset]) -> [AnnotationPreset] {
+        guard !UserDefaults.standard.bool(forKey: highlighterKey) else { return presets }
+        UserDefaults.standard.set(true, forKey: highlighterKey)
+        var presets = presets
+        var changed = false
+        for index in presets.indices where presets[index].kind == .highlighter && [.legacyYellow, .yellow].contains(presets[index].colour) {
+            presets[index].colour = .yellow
+            presets[index].width = 16
+            changed = true
+        }
+        if changed { save(presets) }
+        return presets
     }
 
     /// The first release defaulted the stamp tool to a sharp; forScore's is a half note.

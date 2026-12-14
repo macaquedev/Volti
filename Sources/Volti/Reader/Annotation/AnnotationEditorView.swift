@@ -204,7 +204,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
                 canvas.tool = PKInkingTool(.pen, color: preset.colour.uiColor, width: preset.width)
                 usesTouchLayer = false
             case .highlighter:
-                canvas.tool = PKInkingTool(.marker, color: preset.colour.uiColor, width: preset.width)
+                canvas.tool = PKInkingTool(.monoline, color: preset.colour.uiColor, width: preset.width)
                 usesTouchLayer = false
             case .arc, .stamp:
                 usesTouchLayer = true
@@ -226,7 +226,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
             pointerPoints = [(CGPoint(x: location.x - translation.x, y: location.y - translation.y), 0)]
             pointerPoints.append((location, CACurrentMediaTime()))
             pointerPoints[0].time = pointerPoints[1].time
-            pointerTrail.strokeColor = tool.color.withAlphaComponent(tool.inkType == .marker ? 0.5 : 1).cgColor
+            pointerTrail.strokeColor = tool.color.cgColor
             pointerTrail.lineWidth = tool.width
             drawPointerTrail()
         case .changed:
