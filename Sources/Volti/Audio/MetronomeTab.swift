@@ -26,6 +26,7 @@ struct MetronomeTab: View {
     @State private var lastDragAngle: Double?
     @State private var dragRemainder = 0.0
     @State private var flash = false
+    @State private var needleSwungOut = false
     @State private var editingTempo = false
     @State private var tempoText = ""
 
@@ -44,6 +45,12 @@ struct MetronomeTab: View {
         .onChange(of: audio.beatPulse) {
             flash = true
             withAnimation(Motion.metronomeFlash) { flash = false }
+            if audio.mode != .off || audio.isCountingIn {
+                withAnimation(.easeInOut(duration: 60 / audio.tempo)) { needleSwungOut.toggle() }
+            }
+        }
+        .onChange(of: audio.mode) {
+            if audio.mode == .off && !audio.isCountingIn { needleSwungOut = false }
         }
         .alert("Tempo", isPresented: $editingTempo) {
             TextField("Beats per minute", text: $tempoText).keyboardType(.numberPad).alertTextField()
@@ -92,7 +99,7 @@ struct MetronomeTab: View {
                 .overlay(
                     Capsule().fill(Theme.utility.knobIndicator)
                         .frame(width: 38, height: 2.5)
-                        .rotationEffect(.degrees(audio.knobAngle + 69)))
+                        .rotationEffect(.degrees(needleSwungOut ? -155 : -25)))
                 .shadow(color: Theme.shadow.opacity(0.4), radius: 3, y: 1)
                 .position(PolarPoint.point(centre: Wheel.centre, radius: Wheel.trackRadius, degrees: audio.knobAngle))
                 .allowsHitTesting(false)
