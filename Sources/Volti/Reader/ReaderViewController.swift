@@ -1,3 +1,4 @@
+import Metal
 import UIKit
 
 private enum TapZone {
@@ -17,6 +18,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private static let zoomedTapDelay: Duration = .milliseconds(280)
     private static let doubleTapWindow: TimeInterval = 0.5
     private static let maximumPixelEdge: CGFloat = 4096
+    private var flapPreparation: DispatchWorkItem?
     private static let curlCornerWidth: CGFloat = 140
     private static let curlCornerFraction: CGFloat = 0.3
 
@@ -227,6 +229,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         _ requested: ReadingPosition, direction: TurnDirection?, anchor: ScrollAnchor = .top,
         draggedFrom origin: PageCurlView.Origin? = nil
     ) {
+        profileTurn { $0.begin("\(options.pageTransition) \(position.page + 1)→\(requested.page + 1)") }
         var target = requested
         let current = layout(half: false)
         target.page = max(0, min(renderer.pageCount - 1, target.page))
@@ -236,13 +239,17 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         let spread = geometry(for: target, anchor: anchor)
         let newCanvas = PageCanvas(frame: host.bounds, pages: spread.pages, geometry: spread.geometry)
         newCanvas.onZoomSettled = { [weak self] canvas in self?.populate(canvas, zoom: canvas.zoomScale) }
+        newCanvas.onScrollSettled = { [weak self] _ in self?.scheduleFlapPreparation() }
         renderToken.cancel()
         renderToken = RenderToken()
+        profileTurn { $0.lap("canvas") }
         populate(newCanvas, zoom: 1)
         newCanvas.isEditingAnnotations = annotations?.isEditing == true
         transition(to: newCanvas, direction: direction, draggedFrom: origin)
+        profileTurn { $0.watchAnimation(for: Motion.pageTurnDuration) }
         model.positionDidChange(target)
         prefetchNeighbours()
+        profileTurn { $0.lap("after") }
         if annotations?.isEditing == true { editingPageDidAppear() }
     }
 
@@ -250,20 +257,32 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         let token = renderToken
         for (slot, page) in zip(target.slots, target.pages) {
             let size = pixelSize(slot.bounds.size, zoom: zoom)
+            defer { profileTurn { $0.lap("page \(page + 1) image") } }
             if let cached = renderer.cachedImage(index: page, pixelSize: size) {
                 slot.image = cached
                 continue
             }
             if slot.image == nil { slot.image = renderer.cachedPreview(index: page) }
-            Task { [renderer, weak slot] in
+            Task { [renderer, weak slot, weak self] in
                 if slot?.image == nil {
                     let preview = await renderer.preview(index: page, pixelSize: size, token: token)
                     if slot?.image == nil { slot?.image = preview }
                 }
-                if let full = await renderer.image(index: page, pixelSize: size, token: token) { slot?.image = full }
+                if let full = await renderer.image(index: page, pixelSize: size, token: token) {
+                    slot?.image = full
+                    self?.scheduleFlapPreparation()
+                }
             }
         }
         refreshAnnotations(on: target, zoom: zoom)
+        profileTurn { $0.lap("annotations") }
+        scheduleFlapPreparation()
+    }
+
+    private func profileTurn(_ body: (TurnProfiler) -> Void) {
+        #if VOLTI_REMOTE
+        body(TurnProfiler.shared)
+        #endif
     }
 
     // MARK: Annotations
@@ -394,8 +413,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     private func curl(from old: UIView, to newCanvas: PageCanvas, direction: TurnDirection, draggedFrom origin: PageCurlView.Origin?) {
         let flap = direction == .next ? old : newCanvas
-        guard let image = snapshot(flap), let curlView = PageCurlView(
-            frame: host.bounds, page: image, scale: screenScale, origin: origin ?? .bottomRight, lifted: direction == .previous)
+        guard let texture = flapTexture(flap), let curlView = PageCurlView(
+            frame: host.bounds, texture: texture, scale: screenScale, origin: origin ?? .bottomRight,
+            lifted: direction == .previous)
         else {
             host.addSubview(newCanvas)
             old.removeFromSuperview()
@@ -404,8 +424,10 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         newCanvas.isHidden = direction == .previous
         host.addSubview(newCanvas)
         if direction == .next { old.removeFromSuperview() } else { host.bringSubviewToFront(old) }
+        profileTurn { $0.lap("texture") }
         host.addSubview(curlView)
         curlView.render()
+        profileTurn { $0.lap("first render") }
         curlTurn = (curlView, { [weak self] in
             curlView.stopAnimating()
             newCanvas.isHidden = false
@@ -419,7 +441,49 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         }
     }
 
+    private func flapTexture(_ flap: UIView) -> MTLTexture? {
+        if let canvas = flap as? PageCanvas, let prepared = canvas.preparedFlap,
+           prepared.inputs == FlapInputs(canvas: canvas, scale: screenScale, backdrop: Theme.reader.backdropUIColor) {
+            profileTurn { $0.lap("prepared flap") }
+            return prepared.texture
+        }
+        let image = snapshot(flap)
+        profileTurn { $0.lap("snapshot") }
+        return image.flatMap(PageCurlView.texture(for:))
+    }
+
     private func snapshot(_ target: UIView) -> CGImage? {
+        if let canvas = target as? PageCanvas,
+           let inputs = FlapInputs(canvas: canvas, scale: screenScale, backdrop: Theme.reader.backdropUIColor) {
+            if let composed = inputs.compose() { return composed }
+        }
+        return layerSnapshot(target)
+    }
+
+    /// Composes the current canvas's flap in the background once it has settled, so a forward
+    /// curl starts without drawing the page on the main thread.
+    private func scheduleFlapPreparation() {
+        flapPreparation?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.prepareFlap() }
+        flapPreparation = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15, execute: work)
+    }
+
+    private func prepareFlap() {
+        if curlTurn != nil {
+            scheduleFlapPreparation()  // wait for the curl to finish: composing competes with it
+            return
+        }
+        guard options.pageTransition == .curl, let canvas,
+              let inputs = FlapInputs(canvas: canvas, scale: screenScale, backdrop: Theme.reader.backdropUIColor),
+              canvas.preparedFlap?.inputs != inputs else { return }
+        DispatchQueue.global(qos: .userInitiated).async { [weak canvas] in
+            guard let image = inputs.compose(), let texture = PageCurlView.texture(for: image) else { return }
+            DispatchQueue.main.async { canvas?.preparedFlap = (inputs, texture) }
+        }
+    }
+
+    private func layerSnapshot(_ target: UIView) -> CGImage? {
         let format = UIGraphicsImageRendererFormat()
         format.scale = screenScale
         format.opaque = true

@@ -115,10 +115,19 @@ final class PageCurlView: MTKView {
     private var displayLink: CADisplayLink?
     private var animation: (from: Pose, to: Pose, start: CFTimeInterval, duration: TimeInterval, completion: () -> Void)?
 
-    init?(frame: CGRect, page: CGImage, scale: CGFloat, origin: Origin, lifted: Bool) {
-        guard let pipeline = PageCurlPipeline.shared,
-              let texture = try? MTKTextureLoader(device: pipeline.device)
-                  .newTexture(cgImage: page, options: [.SRGB: false]) else { return nil }
+    /// Safe off the main thread, so a flap's texture can be made before the turn.
+    nonisolated static func texture(for page: CGImage) -> MTLTexture? {
+        guard let pipeline = PageCurlPipeline.shared else { return nil }
+        return try? MTKTextureLoader(device: pipeline.device).newTexture(cgImage: page, options: [.SRGB: false])
+    }
+
+    convenience init?(frame: CGRect, page: CGImage, scale: CGFloat, origin: Origin, lifted: Bool) {
+        guard let texture = Self.texture(for: page) else { return nil }
+        self.init(frame: frame, texture: texture, scale: scale, origin: origin, lifted: lifted)
+    }
+
+    init?(frame: CGRect, texture: MTLTexture, scale: CGFloat, origin: Origin, lifted: Bool) {
+        guard let pipeline = PageCurlPipeline.shared else { return nil }
         self.pipeline = pipeline
         self.texture = texture
         self.origin = origin

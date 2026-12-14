@@ -1,3 +1,4 @@
+import Metal
 import UIKit
 
 @MainActor
@@ -10,6 +11,9 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
     private(set) var slots: [UIImageView] = []
     private(set) var annotationSlots: [UIImageView] = []
     var onZoomSettled: ((PageCanvas) -> Void)?
+    var onScrollSettled: ((PageCanvas) -> Void)?
+    /// The curl's flap image for what the canvas currently shows, composed in the background.
+    var preparedFlap: (inputs: FlapInputs, texture: MTLTexture)?
 
     init(frame: CGRect, pages: [Int], geometry: SpreadGeometry) {
         self.pages = pages
@@ -74,6 +78,14 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
         let pansAtRest = geometry.scrollsVertically || geometry.content.width > bounds.width + 1
         isScrollEnabled = pansAtRest || isZoomed
     }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { onScrollSettled?(self) }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { onScrollSettled?(self) }
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { onScrollSettled?(self) }
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
         onZoomSettled?(self)
