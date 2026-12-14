@@ -7,6 +7,7 @@ struct MetadataPanel: View {
     @Environment(AppModel.self) private var app
     @Environment(LibraryModel.self) private var library
     @Environment(ShellModel.self) private var shell
+    @Environment(TabsModel.self) private var tabs
     @State private var editor: MetadataEditor?
     @State private var tab: MetadataTab = .properties
 
@@ -62,7 +63,7 @@ struct MetadataPanel: View {
                 let selected = item == tab
                 Button { tab = item } label: {
                     HStack(spacing: 16) {
-                        Image(systemName: item.symbol).font(.system(size: 22)).frame(width: 30)
+                        tabIcon(item).foregroundStyle(Theme.panel.accent).frame(width: 30)
                         Text(item.title).font(.system(size: 17))
                         Spacer()
                     }
@@ -85,22 +86,33 @@ struct MetadataPanel: View {
         .background(Theme.panel.ink.opacity(0.07).ignoresSafeArea(edges: .bottom))
     }
 
+    @ViewBuilder
+    private func tabIcon(_ item: MetadataTab) -> some View {
+        if item == .midi {
+            MIDIConnectorGlyph().frame(width: 22, height: 22)
+        } else {
+            Image(systemName: item.symbol).font(.system(size: 22))
+        }
+    }
+
     private func paneHeader(_ editor: MetadataEditor) -> some View {
         HStack(spacing: 12) {
             Text(tab.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
             Spacer()
             if tab == .properties {
                 Menu {
-                    Button("Copy Metadata", systemImage: "doc.on.doc") { copy(editor) }
-                    Button("Paste Metadata", systemImage: "doc.on.clipboard") { paste(editor) }
-                    Button("Use PDF Document Info", systemImage: "arrow.down.doc") { useEmbedded(editor) }
+                    ShareLink(items: editor.scores.map { app.store.fileURL(for: $0) }) {
+                        Label("Share", systemImage: "square.and.arrow.up")
+                    }
+                    Button("Fetch…", systemImage: "doc.viewfinder") { useEmbedded(editor) }
                     Divider()
-                    Button("Clear All Fields", systemImage: "xmark.circle", role: .destructive) { editor.clearAll() }
+                    Button("New Tab", systemImage: "plus.square.on.square") { openInNewTab(editor) }
                 } label: {
                     Image(systemName: "ellipsis").font(.system(size: 19, weight: .bold)).foregroundStyle(Theme.panel.primaryText)
                         .frame(width: 44, height: 44)
                         .background(Theme.panel.control, in: Circle())
                 }
+                .tint(Theme.panel.primaryText)
                 .accessibilityLabel("More")
                 .accessibilityIdentifier("menu.metadata.more")
             } else if tab == .setlists {
@@ -133,17 +145,10 @@ struct MetadataPanel: View {
         shell.dismissPanel()
     }
 
-    private func copy(_ editor: MetadataEditor) {
-        guard let data = try? JSONEncoder().encode(editor.values) else { return }
-        UIPasteboard.general.setData(data, forPasteboardType: MetadataValues.pasteboardType)
-    }
-
-    private func paste(_ editor: MetadataEditor) {
-        guard let data = UIPasteboard.general.data(forPasteboardType: MetadataValues.pasteboardType),
-              let values = try? JSONDecoder().decode(MetadataValues.self, from: data) else { return }
-        var fields = Set(MetadataField.allCases)
-        if !editor.isSingle { fields.remove(.title) }
-        editor.paste(values, fields: fields)
+    private func openInNewTab(_ editor: MetadataEditor) {
+        guard let score = editor.scores.first else { return }
+        tabs.open(score, inNewTab: true)
+        shell.dismissPanel()
     }
 
     private func useEmbedded(_ editor: MetadataEditor) {
@@ -214,7 +219,7 @@ private struct PropertiesPane: View {
                         stepButton("chevron.left", enabled: editor.previewPage > 0) { editor.previewPage -= 1 }
                         stepButton("chevron.right", enabled: editor.previewPage < pageCount - 1) { editor.previewPage += 1 }
                         Button { editor.coverPage = editor.previewPage } label: {
-                            Image(systemName: editor.coverPage == editor.previewPage ? "book.closed.fill" : "book.closed")
+                            Image(systemName: editor.coverPage == editor.previewPage ? "doc.fill" : "doc")
                                 .font(.system(size: 26))
                                 .foregroundStyle(Theme.panel.accent)
                         }
@@ -222,12 +227,8 @@ private struct PropertiesPane: View {
                         .accessibilityLabel("Use this page as the thumbnail")
                         .accessibilityIdentifier("menu.metadata.cover")
                     }
-                    Slider(
-                        value: Binding(get: { Double(editor.previewPage) }, set: { editor.previewPage = Int($0.rounded()) }),
-                        in: 0...Double(max(pageCount - 1, 1)))
-                        .tint(Theme.panel.scrubberTrack)
-                        .frame(width: 220)
-                        .disabled(pageCount < 2)
+                    PageScrubber(page: $editor.previewPage, count: pageCount)
+                        .frame(width: 220, height: 44)
                         .accessibilityIdentifier("menu.metadata.scrubber")
                 }
             }
@@ -353,7 +354,7 @@ private struct ScaleSelector: View {
                 Button { value = level } label: {
                     Image(systemName: symbol)
                         .font(.system(size: 18))
-                        .foregroundStyle(level <= value ? Theme.panel.accent : Theme.panel.inactiveGlyph)
+                        .foregroundStyle(level <= value ? Theme.panel.accent : Theme.panel.emptyScale)
                         .frame(width: 22, height: 44)
                 }
                 .buttonStyle(.plain)
@@ -494,5 +495,48 @@ private struct MIDIPane: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 52)
+    }
+}
+
+private struct PageScrubber: View {
+    @Binding var page: Int
+    let count: Int
+    private let thumb: CGFloat = 12
+
+    var body: some View {
+        GeometryReader { proxy in
+            let travel = max(proxy.size.width - thumb, 1)
+            let steps = max(count - 1, 1)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Theme.panel.scrubberTrack).frame(height: 10)
+                Circle().fill(Theme.panel.primaryText).frame(width: thumb, height: thumb)
+                    .offset(x: travel * CGFloat(page) / CGFloat(steps))
+            }
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                let fraction = min(max((value.location.x - thumb / 2) / travel, 0), 1)
+                page = Int((fraction * CGFloat(steps)).rounded())
+            })
+        }
+        .opacity(count < 2 ? 0.5 : 1)
+        .allowsHitTesting(count > 1)
+    }
+}
+
+private struct MIDIConnectorGlyph: View {
+    var body: some View {
+        Canvas { context, size in
+            let radius = min(size.width, size.height) / 2 - 1
+            let center = CGPoint(x: size.width / 2, y: size.height / 2 + 1)
+            let color = GraphicsContext.Shading.foreground
+            context.stroke(Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)),
+                           with: color, lineWidth: 1.8)
+            context.fill(Path(CGRect(x: center.x - radius * 0.16, y: center.y - radius - 1.5, width: radius * 0.32, height: 3.5)), with: color)
+            for (dx, dy) in [(-0.62, 0.17), (-0.4, 0.53), (0.0, 0.67), (0.4, 0.53), (0.62, 0.17)] {
+                let dot = CGPoint(x: center.x + dx * radius, y: center.y + dy * radius)
+                context.fill(Path(ellipseIn: CGRect(x: dot.x - 1.5, y: dot.y - 1.5, width: 3, height: 3)), with: color)
+            }
+        }
     }
 }

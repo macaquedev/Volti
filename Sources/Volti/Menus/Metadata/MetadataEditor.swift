@@ -160,16 +160,6 @@ final class MetadataEditor {
         if applied.contains(field) { applied.remove(field) } else { applied.insert(field) }
     }
 
-    func paste(_ pasted: MetadataValues, fields: Set<MetadataField>) {
-        values = pasted
-        applied = fields
-    }
-
-    func clearAll() {
-        values = MetadataValues()
-        applied = Set(MetadataField.allCases).subtracting([.title])
-    }
-
     private func markChangedFields(from old: MetadataValues) {
         let pairs: [(MetadataField, Bool)] = [
             (.title, old.title != values.title), (.composers, old.composers != values.composers),
@@ -200,10 +190,6 @@ final class MetadataEditor {
         let changed = setlistMembership.filter { originalMembership[$0.key] != $0.value }
         return (changed.filter(\.value).map(\.key), changed.filter { !$0.value }.map(\.key))
     }
-}
-
-extension MetadataValues {
-    static let pasteboardType = "com.macaque.volti.metadata"
 }
 
 enum MusicalKeys {

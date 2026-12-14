@@ -62,6 +62,7 @@ struct PanelColours: Sendable {
     let menuIndicator: Color
     let mutedIcon: Color
     let inactiveGlyph: Color
+    let emptyScale: Color
     let grip: Color
     let scrubberTrack: Color
     let thumbnailPlaceholder: Color
@@ -103,8 +104,9 @@ struct PanelColours: Sendable {
         menuIndicator = shade.grey(0.6)
         mutedIcon = shade.grey(0.5)
         inactiveGlyph = shade.grey(0.3)
+        emptyScale = shade.grey(0.2)
         grip = shade.grey(0.42)
-        scrubberTrack = shade.grey(0.25)
+        scrubberTrack = shade.grey(0.16)
         thumbnailPlaceholder = shade.ink(0.08)
     }
 }
