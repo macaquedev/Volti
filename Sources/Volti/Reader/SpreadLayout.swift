@@ -1,6 +1,6 @@
 import CoreGraphics
 
-struct SpreadGeometry {
+struct SpreadGeometry: Equatable {
     var content: CGSize
     var frames: [CGRect]
     var offset: CGPoint

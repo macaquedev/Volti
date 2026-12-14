@@ -19,6 +19,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private static let doubleTapWindow: TimeInterval = 0.5
     private static let maximumPixelEdge: CGFloat = 4096
     private var flapPreparation: DispatchWorkItem?
+    private var preparedPrevious: (position: ReadingPosition, canvas: PageCanvas)?
     private static let curlCornerWidth: CGFloat = 140
     private static let curlCornerFraction: CGFloat = 0.3
 
@@ -237,13 +238,13 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         position = target
 
         let spread = geometry(for: target, anchor: anchor)
-        let newCanvas = PageCanvas(frame: host.bounds, pages: spread.pages, geometry: spread.geometry)
-        newCanvas.onZoomSettled = { [weak self] canvas in self?.populate(canvas, zoom: canvas.zoomScale) }
-        newCanvas.onScrollSettled = { [weak self] _ in self?.scheduleFlapPreparation() }
+        let prepared = direction == .previous ? takePreparedPrevious(target, geometry: spread.geometry) : nil
+        preparedPrevious = nil
+        let newCanvas = prepared ?? makeCanvas(pages: spread.pages, geometry: spread.geometry)
         renderToken.cancel()
         renderToken = RenderToken()
-        profileTurn { $0.lap("canvas") }
-        populate(newCanvas, zoom: 1)
+        profileTurn { $0.lap(prepared == nil ? "canvas" : "prepared canvas") }
+        if prepared == nil { populate(newCanvas, zoom: 1) }
         newCanvas.isEditingAnnotations = annotations?.isEditing == true
         transition(to: newCanvas, direction: direction, draggedFrom: origin)
         profileTurn { $0.watchAnimation(for: Motion.pageTurnDuration) }
@@ -290,6 +291,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private var screenScale: CGFloat { view.window?.screen.scale ?? traitCollection.displayScale }
 
     private func refreshAnnotations() {
+        preparedPrevious = nil
         guard let canvas else { return }
         refreshAnnotations(on: canvas, zoom: canvas.zoomScale)
     }
@@ -474,13 +476,49 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             scheduleFlapPreparation()  // wait for the curl to finish: composing competes with it
             return
         }
-        guard options.pageTransition == .curl, let canvas,
-              let inputs = FlapInputs(canvas: canvas, scale: screenScale, backdrop: Theme.reader.backdropUIColor),
+        guard options.pageTransition == .curl, annotations?.isEditing != true, let canvas else { return }
+        composeFlap(of: canvas)
+        preparePrevious()
+    }
+
+    private func composeFlap(of canvas: PageCanvas) {
+        guard let inputs = FlapInputs(canvas: canvas, scale: screenScale, backdrop: Theme.reader.backdropUIColor),
               canvas.preparedFlap?.inputs != inputs else { return }
         DispatchQueue.global(qos: .userInitiated).async { [weak canvas] in
             guard let image = inputs.compose(), let texture = PageCurlView.texture(for: image) else { return }
             DispatchQueue.main.async { canvas?.preparedFlap = (inputs, texture) }
         }
+    }
+
+    /// A backward curl lifts the incoming page, so its canvas is built off screen ahead of time
+    /// and its flap composed in the background; the turn then shows that canvas as is.
+    private func preparePrevious() {
+        guard let canvas, !canvas.isZoomed else { return }
+        let scrolls = layout(half: false).scrollsLandscape
+        if scrolls && !canvas.isAtTop { return }
+        guard let previous = rules.previous(before: position) else { return }
+        let spread = geometry(for: previous, anchor: scrolls ? .bottom : .top)
+        if let ready = preparedPrevious, ready.position == previous, ready.canvas.geometry == spread.geometry,
+           ready.canvas.bounds.size == host.bounds.size {
+            composeFlap(of: ready.canvas)
+            return
+        }
+        let offscreen = makeCanvas(pages: spread.pages, geometry: spread.geometry)
+        preparedPrevious = (previous, offscreen)
+        populate(offscreen, zoom: 1)
+    }
+
+    private func takePreparedPrevious(_ target: ReadingPosition, geometry: SpreadGeometry) -> PageCanvas? {
+        guard let ready = preparedPrevious, ready.position == target, ready.canvas.geometry == geometry,
+              ready.canvas.bounds.size == host.bounds.size else { return nil }
+        return ready.canvas
+    }
+
+    private func makeCanvas(pages: [Int], geometry: SpreadGeometry) -> PageCanvas {
+        let canvas = PageCanvas(frame: host.bounds, pages: pages, geometry: geometry)
+        canvas.onZoomSettled = { [weak self] canvas in self?.populate(canvas, zoom: canvas.zoomScale) }
+        canvas.onScrollSettled = { [weak self] _ in self?.scheduleFlapPreparation() }
+        return canvas
     }
 
     private func layerSnapshot(_ target: UIView) -> CGImage? {
