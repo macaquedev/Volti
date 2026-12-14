@@ -85,7 +85,7 @@ struct LayersPanel: View {
             .font(.system(size: 18, weight: .regular))
             .foregroundStyle(Theme.panel.sectionCaption)
             .textCase(nil)
-            .padding(.top, 18)
+            .padding(.top, 4)
             .padding(.bottom, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
             .listRowInsets(EdgeInsets(top: 0, leading: LayersMetrics.leading, bottom: 0, trailing: 0))
@@ -110,6 +110,7 @@ struct LayersPanel: View {
         .listRowInsets(EdgeInsets(top: 0, leading: LayersMetrics.leading, bottom: 0, trailing: 14))
         .listRowBackground(Theme.panel.sidebar)
         .listRowSeparatorTint(Theme.panel.hairline)
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         .moveDisabled(true)
         .deleteDisabled(true)
     }
