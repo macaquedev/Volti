@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Close the other reader and open this one through Spotlight (needs ipad-hid; see ~/apps/ipad-hid).
+case "$1" in
+  forscore|forScore) open=forScore; close=Volti ;;
+  volti|Volti) open=Volti; close=forScore ;;
+  *) echo "usage: switch-app forscore|volti" >&2; exit 2 ;;
+esac
+"$(dirname "$0")/close-app" "$close"
+ipadctl --wait key esc >/dev/null
+ipadctl --wait key cmd+space >/dev/null; sleep 0.8
+ipadctl --wait type "$open" >/dev/null; sleep 1.8
+ipadctl --wait key return >/dev/null; sleep 3

@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Build, stamp, install and reopen Volti on the iPad without touching it.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+. ~/.local/share/swiftly/env.sh
+xtool dev build --ipa 2>&1 | grep -E 'error:|Build complete' || true
+test xtool/Volti.ipa -nt Package.swift
+scripts/stamp-sdk xtool/Volti.ipa >/dev/null
+scripts/close-app Volti
+timeout 300 xtool install --usb xtool/Volti.ipa 2>&1 | tail -1
+scripts/switch-app volti
