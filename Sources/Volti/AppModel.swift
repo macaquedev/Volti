@@ -1,3 +1,4 @@
+import SwiftUI
 import GRDB
 import Foundation
 import Observation
@@ -92,5 +93,6 @@ final class AppModel {
         DebugLog.write("open score \(score.title)")
         tabs.open(score, queue: queue ?? FlipScope.browsingQueue(library.scoresByTitle), inNewTab: inNewTab)
         shell.dismissMenu()
+        withAnimation(Motion.chrome) { shell.controlsVisible = false }
     }
 }
