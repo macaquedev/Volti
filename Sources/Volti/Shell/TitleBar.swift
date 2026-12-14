@@ -2,8 +2,8 @@ import SwiftUI
 
 enum TitleBarMetrics {
     static let height: CGFloat = 44
-    static let buttonWidth: CGFloat = 55
-    static let capsuleSpacing: CGFloat = 12
+    static let buttonWidth: CGFloat = 56
+    static let capsuleSpacing: CGFloat = 14
     static let edgeInset: CGFloat = 10
     static let topInset: CGFloat = 8
     static let readerClearance: CGFloat = topInset + height + 2
@@ -22,9 +22,7 @@ struct TitleBar: View {
             .padding(.horizontal, 2)
             .chromeCapsule()
 
-            Spacer(minLength: 0)
             CentreCapsule()
-            Spacer(minLength: 0)
 
             HStack(spacing: 0) {
                 AnnotateButton()
@@ -164,7 +162,7 @@ private struct CentreCapsule: View {
                     .foregroundStyle(Theme.chrome.icon)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .padding(.leading, 2)
+                    .minimumScaleFactor(0.85)
                     .accessibilityIdentifier("toolbar.title")
                 TitleMenu(model: model)
             } else {
@@ -175,7 +173,8 @@ private struct CentreCapsule: View {
                 Color.clear.frame(width: 44, height: TitleBarMetrics.height)
             }
         }
-        .padding(.horizontal, 4)
+        .padding(.horizontal, 2)
+        .frame(maxWidth: .infinity)
         .chromeCapsule()
         .layoutPriority(1)
     }
