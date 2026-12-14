@@ -3,7 +3,7 @@ import UIKit
 @MainActor
 enum StampLibrary {
     nonisolated static let defaultID = "music.half"
-    static let comingSoonSetTitles = ["Pro"]
+    static let comingSoonSetTitles = ["Pro Stamps"]
 
     static let sets: [StampSet] = {
         let symbolSets = [
@@ -12,7 +12,7 @@ enum StampLibrary {
         ].map { id, title in
             StampSet(id: id, title: title, stamps: availableSymbols(in: id).map(Stamp.symbol))
         }
-        return [StampSet(id: "music", title: "Music", stamps: musicStamps)] + symbolSets
+        return [StampSet(id: "music", title: "Stamps", stamps: musicStamps)] + symbolSets
     }()
 
     private static let stampsByID: [String: Stamp] = Dictionary(

@@ -51,6 +51,13 @@ struct ChromeLayer: View {
                     if !annotations.barAtBottom { Spacer(minLength: 0).allowsHitTesting(false) }
                 }
                 .transition(.opacity)
+                if annotations.showsStampPanel, annotations.selectedPreset?.kind == .stamp {
+                    StampPanel(annotations: annotations)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .padding(.leading, 6)
+                        .padding(.top, 330)
+                        .transition(.opacity)
+                }
                 if annotations.showsLayers {
                     LayersPanel(reader: reader, annotations: annotations)
                         .transition(.opacity)

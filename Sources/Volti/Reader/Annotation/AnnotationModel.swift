@@ -38,6 +38,16 @@ final class AnnotationModel {
     var tool: AnnotationTool { didSet { onToolChange() } }
     var isRulerActive = false { didSet { onToolChange() } }
     var showsLayers = false
+    var showsStampPanel = false
+    var eraserWidth: CGFloat = {
+        let stored = UserDefaults.standard.double(forKey: "annotation.eraserWidth")
+        return stored > 0 ? stored : PKEraserTool.EraserType.bitmap.defaultWidth
+    }() {
+        didSet {
+            UserDefaults.standard.set(Double(eraserWidth), forKey: "annotation.eraserWidth")
+            onToolChange()
+        }
+    }
     var barAtBottom: Bool {
         didSet {
             UserDefaults.standard.set(barAtBottom, forKey: "annotation.barAtBottom")
@@ -178,6 +188,7 @@ final class AnnotationModel {
         isEditing = false
         onEditingChange(false)
         showsLayers = false
+        showsStampPanel = false
         isRulerActive = false
         undoManager?.removeAllActions()
         onSessionChange()
@@ -412,7 +423,7 @@ final class AnnotationModel {
             marks.append(inserted)
             autoCreatedLayerIDs.remove(layerID)
             sessionTouchedMarkPages.insert(editingPage)
-            registerUndo { $0.deleteMark(inserted, registeringUndo: false) }
+            registerUndo { $0.deleteMark(inserted) }
             marksChanged()
         } catch { report(error) }
     }
@@ -427,14 +438,12 @@ final class AnnotationModel {
         marksChanged()
     }
 
-    func deleteMark(_ mark: AnnotationMark, registeringUndo: Bool = true) {
+    func deleteMark(_ mark: AnnotationMark) {
         guard let id = mark.id else { return }
         do { try store.deleteMark(id: id) } catch { report(error) }
         marks.removeAll { $0.id == id }
         sessionTouchedMarkPages.insert(mark.page)
-        if registeringUndo {
-            registerUndo { $0.restoreMark(mark) }
-        }
+        registerUndo { $0.restoreMark(mark) }
         marksChanged()
     }
 
@@ -444,7 +453,7 @@ final class AnnotationModel {
                 id: nil, layerID: mark.layerID, page: mark.page, kind: mark.kind, content: mark.content,
                 x: mark.x, y: mark.y, size: mark.size, colour: mark.colour))
             marks.append(inserted)
-            registerUndo { $0.deleteMark(inserted, registeringUndo: false) }
+            registerUndo { $0.deleteMark(inserted) }
             marksChanged()
         } catch { report(error) }
     }

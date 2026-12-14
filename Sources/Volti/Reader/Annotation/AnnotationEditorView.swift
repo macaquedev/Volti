@@ -193,7 +193,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
             usesImageLasso = model.hasImage(layerID: layerID, page: page)
             usesTouchLayer = usesImageLasso
         case .eraser:
-            canvas.tool = PKEraserTool(.bitmap)
+            canvas.tool = PKEraserTool(.bitmap, width: model.eraserWidth)
             usesTouchLayer = false
         case .text:
             usesTouchLayer = true

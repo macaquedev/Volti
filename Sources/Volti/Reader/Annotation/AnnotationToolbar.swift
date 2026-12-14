@@ -133,9 +133,7 @@ struct AnnotationToolbar: View {
             toolButton("character.cursor.ibeam", label: "Text", identifier: "annotation.text", isSelected: annotations.tool == .text) {
                 annotations.tool = .text
             }
-            toolButton("eraser", label: "Eraser", identifier: "annotation.eraser", isSelected: annotations.tool == .eraser) {
-                annotations.tool = .eraser
-            }
+            EraserButton(annotations: annotations)
             ClearLayerButton(annotations: annotations)
             divider
             toolButton("arrow.uturn.backward", label: "Undo", identifier: "annotation.undo", isSelected: false) {
@@ -200,6 +198,62 @@ private struct ClearLayerButton: View {
     }
 }
 
+private struct EraserButton: View {
+    let annotations: AnnotationModel
+    @State private var editing = false
+
+    private var isSelected: Bool { annotations.tool == .eraser }
+
+    var body: some View {
+        Button {
+            if isSelected { editing = true } else { annotations.tool = .eraser }
+        } label: {
+            Image(systemName: "eraser")
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(Theme.annotationBar.accent)
+                .frame(width: AnnotationToolbarMetrics.toolWidth, height: AnnotationToolbarMetrics.toolRowHeight)
+                .background(isSelected ? Theme.annotationBar.selection : .clear)
+                .overlay(alignment: .bottom) {
+                    if isSelected {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Theme.annotationBar.presetMenuIndicator)
+                            .padding(.bottom, 2)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Eraser")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("annotation.eraser")
+        .popover(isPresented: $editing) {
+            EraserSizePopover(annotations: annotations)
+        }
+    }
+}
+
+private struct EraserSizePopover: View {
+    let annotations: AnnotationModel
+
+    private var range: ClosedRange<CGFloat> { 2...60 }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Slider(value: Bindable(annotations).eraserWidth, in: range)
+                .tint(Theme.annotationBar.accent)
+                .accessibilityIdentifier("annotation.eraser.size")
+            Circle()
+                .fill(Theme.annotationBar.accent)
+                .frame(width: 8 + annotations.eraserWidth * 0.3, height: 8 + annotations.eraserWidth * 0.3)
+                .frame(width: 30, height: 30)
+        }
+        .padding(.horizontal, 18)
+        .frame(width: 330, height: 64)
+        .presentationCompactAdaptation(.popover)
+    }
+}
+
 private struct PresetButton: View {
     let preset: AnnotationPreset
     let annotations: AnnotationModel
@@ -209,7 +263,9 @@ private struct PresetButton: View {
 
     var body: some View {
         Button {
-            if isSelected { editing = true } else { annotations.tool = .preset(preset.id) }
+            if !isSelected { annotations.tool = .preset(preset.id) }
+            else if preset.kind == .stamp { annotations.showsStampPanel.toggle() }
+            else { editing = true }
         } label: {
             PresetGlyph(preset: preset)
                 .frame(width: AnnotationToolbarMetrics.presetWidth, height: AnnotationToolbarMetrics.toolRowHeight)
