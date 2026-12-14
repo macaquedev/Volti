@@ -162,7 +162,7 @@ struct MetronomeTab: View {
             .accessibilityIdentifier("menu.metronome.tempo")
             .position(x: width - margin - 40, y: 118)
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
                 Menu {
                     Picker("Beats before turning", selection: $audio.autoturnBeats) {
                         ForEach([0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64], id: \.self) { Text(verbatim: "\($0)").tag($0) }
@@ -178,7 +178,7 @@ struct MetronomeTab: View {
             .frame(width: 120, alignment: .leading)
             .position(x: margin + 60, y: 408)
 
-            VStack(alignment: .trailing, spacing: 8) {
+            VStack(alignment: .trailing, spacing: 4) {
                 Menu {
                     Picker("Count-in measures", selection: $audio.countInMeasures) {
                         ForEach(0...8, id: \.self) { Text(verbatim: "\($0)").tag($0) }
@@ -211,7 +211,7 @@ private struct Readout: View {
     let alignment: HorizontalAlignment
 
     var body: some View {
-        VStack(alignment: alignment, spacing: -2) {
+        VStack(alignment: alignment, spacing: -9) {
             Text(value).font(.system(size: 34, weight: .bold)).monospacedDigit()
             Text(caption).font(.system(size: 14, weight: .medium))
         }
@@ -230,9 +230,9 @@ private struct PillButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(isOn ? Theme.utility.toggleOnText : Theme.utility.text)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 11)
                 .frame(height: 25)
                 .background(isOn ? Theme.utility.toggleOn : Theme.utility.control, in: Capsule())
         }
