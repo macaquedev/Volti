@@ -68,6 +68,7 @@ struct FindField: View {
     var prompt = "Find"
     var identifier = "menu.find"
     var focus: FocusState<Bool>.Binding?
+    var capitalization: TextInputAutocapitalization = .never
 
     var body: some View {
         HStack(spacing: 8) {
@@ -77,7 +78,7 @@ struct FindField: View {
             field
                 .font(.system(size: 17))
                 .foregroundStyle(Theme.panel.primaryText)
-                .textInputAutocapitalization(.never)
+                .textInputAutocapitalization(capitalization)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .accessibilityIdentifier(identifier)

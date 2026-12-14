@@ -13,9 +13,10 @@ struct SearchPanel: View {
             if let documentQuery, let model = tabs.active {
                 DocumentSearchResults(model: model, query: documentQuery)
             } else {
-                FindField(text: $query, prompt: "", identifier: "menu.search.field", focus: $isFocused)
-                    .padding(.horizontal, 8)
-                    .padding(.bottom, 14)
+                FindField(text: $query, prompt: "Search", identifier: "menu.search.field", focus: $isFocused, capitalization: .sentences)
+                    .padding(.horizontal, 20)
+                    .padding(.top, -6)
+                    .padding(.bottom, -4)
                 SearchResultsList(query: query) { documentQuery = query }
             }
         }
@@ -35,13 +36,14 @@ struct SearchPanel: View {
                         .accessibilityIdentifier("menu.search.back")
                 }
                 Spacer()
-                SearchScopeMenu()
+                SearchFiltersButton()
                 CircleIconButton(symbol: "xmark", label: "Close") { shell.dismissMenu() }
                     .accessibilityIdentifier("menu.search.close")
             }
         }
         .padding(.horizontal, 12)
         .frame(height: 60)
+        .offset(y: -8)
     }
 }
 
@@ -69,32 +71,12 @@ enum SearchCategory: String, CaseIterable, Identifiable {
     var isIncluded: Bool { UserDefaults.standard.object(forKey: storageKey) as? Bool ?? true }
 }
 
-private struct SearchScopeMenu: View {
-    @State private var revision = 0
+private struct SearchFiltersButton: View {
+    @Environment(ShellModel.self) private var shell
 
     var body: some View {
-        Menu {
-            Section("Search Results") {
-                ForEach(SearchCategory.allCases) { category in
-                    Toggle(isOn: Binding(
-                        get: { _ = revision; return category.isIncluded },
-                        set: { UserDefaults.standard.set($0, forKey: category.storageKey); revision += 1 })
-                    ) {
-                        Label(category.title, systemImage: category.symbol)
-                    }
-                }
-            }
-        } label: {
-            Image(systemName: "line.3.horizontal.decrease")
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(Theme.panel.primaryText)
-                .frame(width: 44, height: 44)
-                .background(Theme.panel.control, in: Circle())
-                .overlay(Circle().strokeBorder(Theme.panel.controlOutline))
-        }
-        .menuActionDismissBehavior(.disabled)
-        .accessibilityLabel("Search options")
-        .accessibilityIdentifier("menu.search.settings")
+        CircleIconButton(symbol: "line.3.horizontal.decrease", label: "Filters") { shell.present(.filters, keepingMenu: true) }
+            .accessibilityIdentifier("menu.search.settings")
     }
 }
 
@@ -116,11 +98,16 @@ private struct SearchResultsList: View {
     @Environment(ViewingSettings.self) private var settings
 
     private static let contentInset: CGFloat = 85
+    private static let trailingInset: CGFloat = 64
+
+    private var filter: ScoreFilter { shell.panels.scoreFilter }
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
 
+    private var allScores: [Score] { library.scoresByTitle.filter(filter.matches) }
+
     private var recent: [Score] {
-        Array(library.scores.filter { $0.lastOpenedAt != nil }
+        Array(library.scores.filter { $0.lastOpenedAt != nil && $0.id != tabs.active?.score.id && filter.matches($0) }
             .sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) }
             .prefix(settings.showRecentItems))
     }
@@ -134,14 +121,14 @@ private struct SearchResultsList: View {
                     }
                 }
                 section("All Scores") {
-                    ForEach(library.scoresByTitle) { plainRow($0, queue: library.scoresByTitle) }
+                    ForEach(allScores) { plainRow($0, queue: allScores) }
                 }
             } else {
                 if tabs.active != nil {
                     section("This Document") {
                         hitRow(SearchHit(
                             id: "document", symbol: "doc.text.magnifyingglass",
-                            title: "Find \u{2018}\(trimmed)\u{2019} in the current document\u{2026}", subtitle: nil,
+                            title: "Find '\(trimmed)' in the current document\u{2026}", subtitle: nil,
                             action: onFindInDocument))
                         .listRowSeparator(.hidden)
                         .accessibilityIdentifier("menu.search.findInDocument")
@@ -150,18 +137,12 @@ private struct SearchResultsList: View {
                 let hits = results
                 section("Search Results") {
                     ForEach(hits) { hitRow($0) }
-                    if hits.isEmpty {
-                        Text("No results")
-                            .font(.system(size: 17))
-                            .foregroundStyle(Theme.panel.secondaryText)
-                            .listRowSeparator(.hidden)
-                            .panelListRow()
-                    }
                 }
             }
         }
         .darkPanelList()
-        .contentMargins(.horizontal, Self.contentInset, for: .scrollContent)
+        .contentMargins(.leading, Self.contentInset, for: .scrollContent)
+        .contentMargins(.trailing, Self.trailingInset, for: .scrollContent)
         .scrollDismissesKeyboard(.interactively)
     }
 
@@ -169,8 +150,8 @@ private struct SearchResultsList: View {
         Section {
             content()
         } header: {
-            PanelSectionHeader(title: title)
-                .padding(.top, 10)
+            PanelSectionHeader(title: title, size: 17)
+                .padding(.top, -2)
                 .padding(.bottom, 4)
                 .panelSectionHeader(leading: Self.contentInset, background: Theme.panel.sidebar)
         }
@@ -181,7 +162,7 @@ private struct SearchResultsList: View {
         Text(score.title)
             .font(.system(size: 17))
             .foregroundStyle(Theme.panel.primaryText)
-            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
             .contentShape(Rectangle())
             .rowAction { app.open(score, queue: FlipScope.browsingQueue(queue)) }
             .accessibilityIdentifier("menu.search.row.\(score.title)")
@@ -189,11 +170,11 @@ private struct SearchResultsList: View {
     }
 
     private func hitRow(_ hit: SearchHit) -> some View {
-        HStack(spacing: 18) {
+        HStack(spacing: 14) {
             Image(systemName: hit.symbol)
-                .font(.system(size: 26, weight: .light))
+                .font(.system(size: 24, weight: .light))
                 .foregroundStyle(Theme.panel.accent)
-                .frame(width: 30)
+                .frame(width: 26)
             VStack(alignment: .leading, spacing: 2) {
                 Text(hit.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
                 if let subtitle = hit.subtitle {
@@ -203,7 +184,7 @@ private struct SearchResultsList: View {
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer(minLength: 0)
         }
-        .frame(minHeight: 56)
+        .frame(minHeight: hit.subtitle == nil ? 54 : 68)
         .contentShape(Rectangle())
         .rowAction(hit.action)
         .accessibilityIdentifier("menu.search.hit.\(hit.id)")
@@ -214,20 +195,10 @@ private struct SearchResultsList: View {
 
     private var results: [SearchHit] {
         var hits: [SearchHit] = []
-        if SearchCategory.scores.isIncluded {
-            let scores = library.scoresByTitle.filter { matches($0.title) }
-            hits += scores.map { score in
-                SearchHit(id: "score-\(score.id ?? 0)", symbol: "doc", title: score.title, subtitle: nil) {
-                    app.open(score, queue: FlipScope.browsingQueue(scores))
-                }
-            }
-        }
-        for segment in [ScoresSegment.composers, .genres, .tags, .labels] {
-            guard SearchCategory(rawValue: segment.rawValue)?.isIncluded ?? true else { continue }
-            let names = Set(library.scores.flatMap(segment.values(of:))).filter(matches)
-            hits += names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { name in
-                SearchHit(id: "\(segment.rawValue)-\(name)", symbol: segment.symbol, title: name, subtitle: segment.title) {
-                    show(segment, name)
+        if SearchCategory.actions.isIncluded {
+            hits += SearchAction.allCases.filter { matches($0.title) }.map { action in
+                SearchHit(id: "action-\(action.rawValue)", symbol: action.symbol, title: action.title, subtitle: "Actions") {
+                    perform(action)
                 }
             }
         }
@@ -247,10 +218,20 @@ private struct SearchResultsList: View {
                 }
             }
         }
-        if SearchCategory.actions.isIncluded {
-            hits += SearchAction.allCases.filter { matches($0.title) }.map { action in
-                SearchHit(id: "action-\(action.rawValue)", symbol: action.symbol, title: action.title, subtitle: "Actions") {
-                    perform(action)
+        if SearchCategory.scores.isIncluded {
+            let scores = library.scoresByTitle.filter { filter.matches($0) && matches($0.title) }
+            hits += scores.map { score in
+                SearchHit(id: "score-\(score.id ?? 0)", symbol: "doc", title: score.title, subtitle: nil) {
+                    app.open(score, queue: FlipScope.browsingQueue(scores))
+                }
+            }
+        }
+        for segment in [ScoresSegment.composers, .genres, .tags, .labels] {
+            guard SearchCategory(rawValue: segment.rawValue)?.isIncluded ?? true else { continue }
+            let names = Set(library.scores.flatMap(segment.values(of:))).filter(matches)
+            hits += names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { name in
+                SearchHit(id: "\(segment.rawValue)-\(name)", symbol: segment.symbol, title: name, subtitle: segment.title) {
+                    show(segment, name)
                 }
             }
         }
