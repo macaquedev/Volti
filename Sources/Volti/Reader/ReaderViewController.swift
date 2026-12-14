@@ -123,7 +123,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
                 : UIEdgeInsets(top: safeAreaInsets.top + bar, left: 0, bottom: 0, right: 0)
         }
         guard reservesTitleBar else { return .zero }
-        return UIEdgeInsets(top: safeAreaInsets.top + TitleBarMetrics.readerClearance, left: 0, bottom: 0, right: 0)
+        let padsPageTop = view.bounds.width > view.bounds.height && options.landscapeScroll && !options.twoUp
+        let top = safeAreaInsets.top + TitleBarMetrics.readerClearance - (padsPageTop ? SpreadLayout.landscapeScrollTopPad : 0)
+        return UIEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
     }
 
     private func refit(animated: Bool) {

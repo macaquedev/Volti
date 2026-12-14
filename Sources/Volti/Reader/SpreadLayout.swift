@@ -12,6 +12,8 @@ enum ScrollAnchor { case top, bottom }
 struct SpreadLayout {
     static let standardAspect: CGFloat = 0.75
     static let zoomedScale: CGFloat = 1.12
+    static let landscapeScrollTopPad: CGFloat = 32
+    static let landscapeScrollBottomPad: CGFloat = 25.5
 
     let container: CGSize
     let options: ViewingOptions
@@ -77,8 +79,9 @@ struct SpreadLayout {
     private func singleGeometry(_ aspect: CGFloat, anchor: ScrollAnchor) -> SpreadGeometry {
         if scrollsLandscape {
             let size = CGSize(width: container.width, height: container.width / aspect)
-            let content = CGSize(width: container.width, height: max(size.height, container.height))
-            let frame = CGRect(x: 0, y: (content.height - size.height) / 2, width: size.width, height: size.height)
+            let padded = Self.landscapeScrollTopPad + size.height + Self.landscapeScrollBottomPad
+            let content = CGSize(width: container.width, height: max(padded, container.height))
+            let frame = CGRect(x: 0, y: Self.landscapeScrollTopPad, width: size.width, height: size.height)
             let offset = CGPoint(x: 0, y: anchor == .bottom ? max(0, content.height - container.height) : 0)
             return SpreadGeometry(content: content, frames: [frame], offset: offset, scrollsVertically: true)
         }
