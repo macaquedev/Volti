@@ -4,7 +4,7 @@ import UIKit
 private enum TapZone {
     case left, centre, right
 
-    static let sideFraction: CGFloat = 0.25
+    static let sideFraction: CGFloat = 0.3
 
     init(fraction: CGFloat) {
         if fraction < Self.sideFraction { self = .left }
