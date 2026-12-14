@@ -36,7 +36,7 @@ final class ViewingSettings {
         pageTransition = defaults.string(forKey: "pageTransition").flatMap(PageTransition.init) ?? .curl
         flipBetweenScores = flag("flipBetweenScores", true)
         upNext = flag("upNext", true)
-        keepAwake = flag("keepAwake", true)
+        keepAwake = flag("keepAwake", false)
         showStatusBar = flag("showStatusBar", true)
         keepSeekBarVisible = flag("keepSeekBarVisible", false)
         showIndexStrip = flag("showIndexStrip", true)

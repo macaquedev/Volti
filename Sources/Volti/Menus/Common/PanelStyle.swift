@@ -217,6 +217,8 @@ struct CenteredCard<Content: View>: View {
 
 struct CardHeader<Leading: View, Trailing: View>: View {
     let title: String
+    var topInset: CGFloat = 16
+    var height: CGFloat = 76
     @ViewBuilder let leading: () -> Leading
     @ViewBuilder let trailing: () -> Trailing
 
@@ -234,8 +236,8 @@ struct CardHeader<Leading: View, Trailing: View>: View {
             }
         }
         .padding(.horizontal, 16)
-        .padding(.top, 16)
-        .frame(height: 76, alignment: .top)
+        .padding(.top, topInset)
+        .frame(height: height, alignment: .top)
     }
 }
 

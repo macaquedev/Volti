@@ -53,7 +53,7 @@ private struct SettingsHeader<Leading: View>: View {
     @Environment(ShellModel.self) private var shell
 
     var body: some View {
-        CardHeader(title: title, leading: leading) {
+        CardHeader(title: title, topInset: 10, height: 71, leading: leading) {
             CircleIconButton(symbol: "xmark", label: "Close", action: shell.dismissPanel)
                 .accessibilityIdentifier("settings.close")
         }

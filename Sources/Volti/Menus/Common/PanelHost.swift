@@ -24,7 +24,8 @@ struct PanelHost: View {
     private func content(for panel: ShellPanel) -> some View {
         switch panel {
         case .settings(let page):
-            CenteredCard(width: 470, height: 835) { SettingsPanel(initialPage: page) }
+            CenteredCard(width: 470, height: 843) { SettingsPanel(initialPage: page) }
+                .offset(y: -4)
         case .backups:
             CenteredCard(width: 580, height: 650) { BackupsPanel() }
         case .bookmark(let draft):
