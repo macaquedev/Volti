@@ -29,6 +29,9 @@ struct ServicesScreen: View {
     @State private var showingCodeEntry = false
     @State private var importingFiles = false
     @State private var pendingRemoval: DropboxAccount?
+    @State private var loginProvider: ContentProvider?
+    @State private var loginEmail = ""
+    @State private var loginPassword = ""
 
     private var service: DropboxService { app.dropbox }
 
@@ -40,8 +43,8 @@ struct ServicesScreen: View {
         HStack(spacing: 0) {
             sidebar
                 .frame(width: 320)
-                .padding(.leading, 10)
-                .padding(.vertical, 4)
+                .frame(maxHeight: .infinity)
+                .background(Color(red: 26 / 255, green: 30 / 255, blue: 32 / 255).ignoresSafeArea())
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -84,11 +87,14 @@ struct ServicesScreen: View {
                 Button(isEditingAccounts ? "Done" : "Edit") { withAnimation(Motion.editToggle) { isEditingAccounts.toggle() } }
                     .font(.system(size: 17))
                     .foregroundStyle(Theme.panel.primaryText)
+                    .padding(.horizontal, 16)
+                    .frame(height: 44)
+                    .background(Theme.panel.ink.opacity(0.12), in: Capsule())
                     .disabled(service.accounts.isEmpty && !isEditingAccounts)
                     .accessibilityIdentifier("menu.services.editAccounts")
             }
-            .padding(.horizontal, 16)
             .frame(height: 60)
+            .offset(y: -9)
             HStack {
                 PanelSectionHeader(title: "Cloud Storage", size: 17)
                 Spacer()
@@ -103,9 +109,9 @@ struct ServicesScreen: View {
                 .accessibilityLabel("Add Account")
                 .accessibilityIdentifier("menu.services.add")
             }
-            .padding(.leading, 26)
-            .padding(.trailing, 20)
-            .padding(.top, 18)
+            .padding(.leading, 16)
+            .padding(.trailing, 4)
+            .padding(.top, 6)
             ForEach(service.accounts) { account in accountRow(account) }
             sidebarRow(title: "Files", symbol: "folder", isSelected: false, identifier: "menu.services.files") {
                 importingFiles = true
@@ -115,12 +121,27 @@ struct ServicesScreen: View {
                     .font(.system(size: 13)).foregroundStyle(Theme.panel.secondaryText)
                     .padding(.horizontal, 26).padding(.top, 12)
             }
+            PanelSectionHeader(title: "Content Providers", size: 17)
+                .padding(.leading, 16).padding(.top, 24).padding(.bottom, 6)
+            ForEach(ContentProvider.all) { provider in
+                sidebarRow(title: provider.name, isSelected: false, identifier: "menu.services.provider.\(provider.id)",
+                           icon: { provider.icon }) {
+                    loginEmail = ""
+                    loginPassword = ""
+                    loginProvider = provider
+                }
+            }
             Spacer()
         }
-        .padding(.horizontal, 10)
-        .frame(maxHeight: .infinity)
-        .background(Theme.panel.splitSidebar, in: RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(Theme.panel.ink.opacity(0.07)))
+        .padding(.horizontal, 16)
+        .alert(loginProvider?.name ?? "", isPresented: Binding(get: { loginProvider != nil }, set: { if !$0 { loginProvider = nil } })) {
+            TextField("Email Address", text: $loginEmail).textContentType(.emailAddress).keyboardType(.emailAddress)
+            SecureField("Password", text: $loginPassword)
+            Button("Cancel", role: .cancel) {}
+            Button("Log In") {}
+        } message: {
+            Text("Log in to your \(loginProvider?.name ?? "") account to continue, or visit \(loginProvider?.name ?? "").com to learn more and create an account.")
+        }
     }
 
     private func accountRow(_ account: DropboxAccount) -> some View {
@@ -148,9 +169,17 @@ struct ServicesScreen: View {
         title: String, symbol: String, isSelected: Bool, subtitle: String? = nil, identifier: String,
         action: @escaping () -> Void
     ) -> some View {
+        sidebarRow(title: title, isSelected: isSelected, subtitle: subtitle, identifier: identifier,
+                   icon: { Image(systemName: symbol).font(.system(size: 22)) }, action: action)
+    }
+
+    private func sidebarRow<Icon: View>(
+        title: String, isSelected: Bool, subtitle: String? = nil, identifier: String,
+        @ViewBuilder icon: () -> Icon, action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
             HStack(spacing: 14) {
-                Image(systemName: symbol).font(.system(size: 22)).frame(width: 30)
+                icon().frame(width: 30)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.system(size: 17))
                     if let subtitle {
@@ -218,4 +247,31 @@ struct ServicesScreen: View {
             }
         }
     }
+}
+
+@MainActor
+struct ContentProvider: Identifiable {
+    let id: String
+    let name: String
+    let icon: AnyView
+
+    private static func disc(_ symbol: String, _ colour: Color) -> AnyView {
+        AnyView(Image(systemName: symbol).font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+            .frame(width: 28, height: 28).background(colour, in: Circle()))
+    }
+
+    private static func glyph(_ symbol: String) -> AnyView {
+        AnyView(Image(systemName: symbol).font(.system(size: 22)).foregroundStyle(.white))
+    }
+
+    static let all: [ContentProvider] = [
+        ContentProvider(id: "musicnotes", name: "Musicnotes", icon: disc("music.note", Color(red: 0.1, green: 0.5, blue: 0.75))),
+        ContentProvider(id: "vsm", name: "Virtual Sheet Music", icon: glyph("ear")),
+        ContentProvider(id: "presto", name: "Presto Music", icon: disc("forward.fill", Color(red: 0.1, green: 0.5, blue: 0.75))),
+        ContentProvider(id: "carlfischer", name: "Carl Fischer", icon: glyph("music.note.list")),
+        ContentProvider(id: "presser", name: "Presser", icon: disc("globe", Color(red: 0.1, green: 0.5, blue: 0.75))),
+        ContentProvider(id: "brilee", name: "BriLee", icon: AnyView(
+            Text("BL").font(.system(size: 17, weight: .semibold, design: .serif).italic()).foregroundStyle(Color(red: 0.2, green: 0.55, blue: 0.85)))),
+        ContentProvider(id: "noteflight", name: "Noteflight", icon: glyph("eye")),
+    ]
 }
