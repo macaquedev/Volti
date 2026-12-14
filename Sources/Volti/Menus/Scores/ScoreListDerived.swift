@@ -25,10 +25,10 @@ struct ScoreListDerived {
             case .tempo:
                 ordered = filtered.sorted { lhs, rhs in
                     switch (lhs.tempo, rhs.tempo) {
-                    case let (left?, right?): left == right ? lhs.sortableTitle < rhs.sortableTitle : left < right
+                    case let (left?, right?): left == right ? lhs.addedAt > rhs.addedAt : left < right
                     case (.some, nil): true
                     case (nil, .some): false
-                    case (nil, nil): lhs.sortableTitle.localizedStandardCompare(rhs.sortableTitle) == .orderedAscending
+                    case (nil, nil): lhs.addedAt > rhs.addedAt
                     }
                 }
             }

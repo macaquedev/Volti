@@ -4,6 +4,7 @@ struct ScoreRowView: View {
     let score: Score
     let isEditing: Bool
     let isSelected: Bool
+    var showsTempo = false
     let onInfo: () -> Void
 
     var body: some View {
@@ -14,6 +15,7 @@ struct ScoreRowView: View {
                     .font(.system(size: 17))
                     .foregroundStyle(Theme.panel.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
+                if showsTempo, let tempo = score.tempo { TempoCaption(tempo: tempo) }
             }
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer(minLength: 4)
@@ -57,26 +59,58 @@ struct PageThumbnail: View {
     }
 }
 
+struct TempoCaption: View {
+    let tempo: Int
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "metronome")
+            Text("\(tempo)")
+        }
+        .font(.system(size: 10))
+        .foregroundStyle(Theme.panel.secondaryText)
+        .padding(.top, 2)
+    }
+}
+
 struct ScoreGridCell: View {
     let score: Score
     let isEditing: Bool
     let isSelected: Bool
+    var showsTempo = false
+    let onInfo: () -> Void
 
     var body: some View {
-        VStack(spacing: 6) {
-            PageThumbnail(score: score, page: score.coverPage, size: CGSize(width: 96, height: 128))
-                .clipShape(RoundedRectangle(cornerRadius: 3))
-                .shadow(color: Theme.shadow.opacity(0.5), radius: 2)
+        VStack(spacing: 8) {
+            PageThumbnail(score: score, page: score.coverPage, size: CGSize(width: 175, height: 247))
+                .frame(width: 175, height: 82, alignment: .top)
+                .clipped()
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
                 .overlay(alignment: .bottomTrailing) {
-                    if isEditing { SelectionCircle(isSelected: isSelected).padding(4) }
+                    if isEditing {
+                        SelectionCircle(isSelected: isSelected).padding(6)
+                    } else {
+                        Button(action: onInfo) {
+                            Image(systemName: "info.circle.fill")
+                                .font(.system(size: 24))
+                                .foregroundStyle(.white, Theme.panel.accent)
+                                .padding(6)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Info")
+                    }
                 }
-            Text(score.title)
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.panel.primaryText)
-                .lineLimit(2)
-                .multilineTextAlignment(.center)
-                .frame(height: 34, alignment: .top)
+            VStack(spacing: 0) {
+                Text(score.title)
+                    .font(.system(size: 17))
+                    .foregroundStyle(Theme.panel.primaryText)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                if showsTempo, let tempo = score.tempo { TempoCaption(tempo: tempo) }
+            }
+            .frame(minHeight: 56, alignment: .top)
         }
+        .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
     }
 }
