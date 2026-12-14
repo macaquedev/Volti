@@ -78,8 +78,8 @@ final class PanelState {
     var panel: ShellPanel? {
         didSet { DebugLog.write("panel \(panel?.id ?? "closed")") }
     }
-    var sidebarWidth: CGFloat = UserDefaults.standard.object(forKey: "menu.sidebarWidth") as? CGFloat ?? 420 {
-        didSet { UserDefaults.standard.set(sidebarWidth, forKey: "menu.sidebarWidth") }
+    var sidebarWidth: CGFloat = UserDefaults.standard.object(forKey: "menu.sidebarWidth.v2") as? CGFloat ?? 420 {
+        didSet { UserDefaults.standard.set(sidebarWidth, forKey: "menu.sidebarWidth.v2") }
     }
     var sidebarDocked = UserDefaults.standard.bool(forKey: "menu.sidebarDocked") {
         didSet { UserDefaults.standard.set(sidebarDocked, forKey: "menu.sidebarDocked") }

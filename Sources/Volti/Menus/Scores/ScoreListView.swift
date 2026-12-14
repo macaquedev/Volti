@@ -94,7 +94,7 @@ struct ScoreListView: View {
                         } header: {
                             PanelSectionHeader(title: section.letter)
                                 .padding(.leading, 20)
-                                .padding(.top, 14)
+                                .padding(.top, 6)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(Theme.panel.sidebar)
                                 .listRowInsets(EdgeInsets())

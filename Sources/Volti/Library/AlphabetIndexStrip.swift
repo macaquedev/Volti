@@ -4,7 +4,7 @@ struct AlphabetIndexStrip: View {
     let letters: [String]
     let onSelect: (String) -> Void
 
-    private static let letterHeight: CGFloat = 24
+    private static let letterHeight: CGFloat = 18
 
     var body: some View {
         GeometryReader { proxy in
@@ -13,7 +13,7 @@ struct AlphabetIndexStrip: View {
             VStack(spacing: 0) {
                 ForEach(letters, id: \.self) { letter in
                     Text(letter)
-                        .font(.system(size: 11, weight: .semibold))
+                        .font(.system(size: 10, weight: .semibold))
                         .frame(width: 22, height: height)
                 }
             }

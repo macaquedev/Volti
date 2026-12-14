@@ -16,8 +16,8 @@ enum SectionBuilder {
             grouped[letter, default: []].append(score)
         }
         let letters = order.sorted { lhs, rhs in
-            if lhs == "#" { return false }
-            if rhs == "#" { return true }
+            if lhs == "#" { return true }
+            if rhs == "#" { return false }
             return lhs < rhs
         }
         return letters.map { IndexedSection(letter: $0, rows: grouped[$0] ?? []) }

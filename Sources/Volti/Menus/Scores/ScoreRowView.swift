@@ -9,17 +9,11 @@ struct ScoreRowView: View {
     var body: some View {
         HStack(spacing: 14) {
             if isEditing { SelectionCircle(isSelected: isSelected) }
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 0) {
                 Text(score.title)
                     .font(.system(size: 17))
                     .foregroundStyle(Theme.panel.primaryText)
                     .fixedSize(horizontal: false, vertical: true)
-                if let composer = score.composer, !composer.isEmpty {
-                    Text(composer)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.panel.secondaryText)
-                        .lineLimit(1)
-                }
             }
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer(minLength: 4)
@@ -27,8 +21,8 @@ struct ScoreRowView: View {
                 InfoButton(identifier: "menu.scores.properties", action: onInfo)
             }
         }
-        .padding(.vertical, 10)
-        .frame(minHeight: 52)
+        .padding(.vertical, 6)
+        .frame(minHeight: 56)
         .contentShape(Rectangle())
     }
 }
