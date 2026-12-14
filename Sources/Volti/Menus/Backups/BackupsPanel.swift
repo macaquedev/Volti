@@ -176,7 +176,7 @@ private struct BackupsRoot: View {
                 Spacer()
                 Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.panel.tertiaryText)
             }
-            .frame(minHeight: 64)
+            .frame(minHeight: 73)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -196,7 +196,7 @@ private struct BackupsRoot: View {
                 Spacer()
                 if forScoreProgress != nil { ProgressView().tint(Theme.panel.primaryText) }
             }
-            .frame(minHeight: 64)
+            .frame(minHeight: 73)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -221,7 +221,7 @@ private struct BackupsRoot: View {
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer()
         }
-        .frame(minHeight: 64)
+        .frame(minHeight: 73)
         .contentShape(Rectangle())
         .onTapGesture {
             if isEditing {
