@@ -83,7 +83,9 @@ struct FindField: View {
                 .accessibilityIdentifier(identifier)
             if !text.isEmpty {
                 Button { text = "" } label: {
-                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.panel.secondaryText)
+                    Image(systemName: "xmark.circle.fill")
+                        .symbolRenderingMode(.palette)
+                        .foregroundStyle(Theme.panel.field, Theme.panel.primaryText)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Clear")

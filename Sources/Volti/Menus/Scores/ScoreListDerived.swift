@@ -10,9 +10,7 @@ struct ScoreListDerived {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let filtered = scores.filter { score in
             filter.matches(score)
-                && (trimmed.isEmpty
-                    || score.title.localizedCaseInsensitiveContains(trimmed)
-                    || (score.composer?.localizedCaseInsensitiveContains(trimmed) ?? false))
+                && (trimmed.isEmpty || score.title.localizedCaseInsensitiveContains(trimmed))
         }
         let ordered: [Score]
         if recentOnly {

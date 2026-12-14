@@ -14,6 +14,7 @@ struct ScoreListView: View {
     @State private var isEditing = false
     @State private var selection = Set<Int64>()
     @State private var query = ""
+    @State private var findRevealed = false
     @State private var derived = ScoreListDerived()
     @State private var pendingDelete: [Score] = []
 
@@ -67,7 +68,10 @@ struct ScoreListView: View {
         @Bindable var state = state
         return VStack(alignment: .leading, spacing: 16) {
             SidebarTitle(title: title)
-            FindField(text: $query, identifier: "menu.scores.find")
+            if findRevealed || !query.isEmpty {
+                FindField(text: $query, identifier: "menu.scores.find")
+                    .transition(.opacity)
+            }
             if showsSegments {
                 IconSegmentBar(items: ScoresSegment.items, selection: $state.segment)
             }
@@ -106,6 +110,7 @@ struct ScoreListView: View {
                 Color.clear.frame(height: 72).listRowSeparator(.hidden).panelListRow()
             }
             .darkPanelList()
+            .revealsFindOnPull($findRevealed)
             .overlay(alignment: .trailing) {
                 if settings.showIndexStrip, !derived.sections.isEmpty, query.isEmpty {
                     AlphabetIndexStrip(letters: derived.sections.map(\.letter)) { letter in
@@ -174,6 +179,7 @@ struct ScoreListView: View {
             .padding(.horizontal, 20)
             .padding(.bottom, 90)
         }
+        .revealsFindOnPull($findRevealed)
     }
 
     // MARK: Menus
@@ -283,6 +289,19 @@ struct ScoresBottomBar: View {
                 .accessibilityLabel("Libraries")
                 .accessibilityIdentifier("menu.scores.libraries")
             }
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func revealsFindOnPull(_ revealed: Binding<Bool>) -> some View {
+        if #available(iOS 18, *) {
+            onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+                if offset < -12, !revealed.wrappedValue { withAnimation(.easeOut(duration: 0.2)) { revealed.wrappedValue = true } }
+            }
+        } else {
+            onAppear { revealed.wrappedValue = true }
         }
     }
 }
