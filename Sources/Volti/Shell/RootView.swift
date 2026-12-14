@@ -19,7 +19,7 @@ struct RootView: View {
                 .fill(Theme.reader.chromeDim)
                 .blendMode(.multiply)
                 .ignoresSafeArea()
-                .opacity(shell.controlsVisible && !settings.performanceMode ? 1 : 0)
+                .opacity(shell.controlsVisible && !settings.performanceMode && !(tabs.active?.annotations?.isEditing ?? false) ? 1 : 0)
                 .allowsHitTesting(false)
             ChromeLayer().chromeSurface()
             MenuOverlay()
