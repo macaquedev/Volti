@@ -62,6 +62,7 @@ struct BookmarkCard: View {
             preview
             Spacer(minLength: 24)
         }
+        .onAppear { titleFocused = true }
     }
 
     private var kindPicker: some View {
@@ -98,14 +99,6 @@ struct BookmarkCard: View {
                         .padding(.horizontal, 10)
                         .frame(height: 44)
                         .background(Theme.panel.inset)
-                        .overlay(alignment: .topTrailing) {
-                            if trimmedTitle.isEmpty {
-                                Circle().fill(Theme.status.invalid)
-                                    .frame(width: 16, height: 16)
-                                    .offset(x: 6, y: -6)
-                                    .accessibilityLabel("Invalid")
-                            }
-                        }
                         .accessibilityIdentifier("menu.bookmark.title")
                 }
                 labelled("From:") { pageField(Binding(get: { draft.startPage }, set: setStart), identifier: "from") }
