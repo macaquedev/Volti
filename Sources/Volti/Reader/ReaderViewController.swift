@@ -1,5 +1,6 @@
 import Metal
 import UIKit
+import SwiftUI
 
 private enum TapZone {
     case left, centre, right
@@ -363,6 +364,15 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         editor.promptForText = { [weak self] initial, allowsDelete, completion in
             self?.presentTextPrompt(initial: initial, allowsDelete: allowsDelete, completion: completion)
         }
+        editor.presentTextFormat = { [weak self, weak editor] mark, rect in
+            guard let self, let editor, let annotations = self.annotations else { return }
+            let format = UIHostingController(rootView: TextFormatView(mark: mark, annotations: annotations))
+            format.modalPresentationStyle = .popover
+            format.preferredContentSize = CGSize(width: 300, height: 260)
+            format.popoverPresentationController?.sourceView = editor
+            format.popoverPresentationController?.sourceRect = rect
+            self.present(format, animated: true)
+        }
         canvas.addEditingOverlay(editor, onSlot: slot)
         self.editor = editor
         refreshAnnotations()
@@ -379,6 +389,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         }
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completion(.cancel) })
         if allowsDelete {
+            alert.addAction(UIAlertAction(title: "Format…", style: .default) { _ in completion(.format) })
             alert.addAction(UIAlertAction(title: "Delete", style: .destructive) { _ in completion(.delete) })
         }
         alert.addAction(UIAlertAction(title: "Done", style: .default) { [weak alert] _ in

@@ -44,8 +44,10 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     private var undoObservers: [NSObjectProtocol] = []
     var promptForText: (_ initial: String, _ allowsDelete: Bool, _ completion: @escaping (TextPromptResult) -> Void) -> Void = { _, _, _ in }
 
+    var presentTextFormat: (_ mark: AnnotationMark, _ sourceRect: CGRect) -> Void = { _, _ in }
+
     enum TextPromptResult {
-        case cancel, delete, text(String)
+        case cancel, delete, format, text(String)
     }
 
     private var toView: CGAffineTransform { AnnotationRenderer.pageToView(bounds.size) }
@@ -560,6 +562,9 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
                         switch result {
                         case .text(let text): self?.model.updateMark(existing, content: text)
                         case .delete: self?.model.deleteMark(existing)
+                        case .format:
+                            guard let self else { return }
+                            presentTextFormat(existing, AnnotationRenderer.markBounds(existing).applying(toView))
                         case .cancel: break
                         }
                     }
@@ -570,7 +575,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
             }
             promptForText("", false) { [weak self] result in
                 guard case .text(let text) = result, !text.isEmpty else { return }
-                self?.model.addMark(kind: .text, content: text, at: point, size: 26, colour: .black)
+                self?.model.addMark(kind: .text, content: text, at: point, size: TextStyleDefaults.size, colour: TextStyleDefaults.colour)
             }
         case .preset:
             guard let preset = model.selectedPreset, preset.kind == .stamp else { return }

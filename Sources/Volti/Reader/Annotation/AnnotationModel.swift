@@ -438,6 +438,17 @@ final class AnnotationModel {
         marksChanged()
     }
 
+    func restyleMark(_ mark: AnnotationMark, size: Double, colour: RGBA) {
+        guard let index = marks.firstIndex(where: { $0.id == mark.id }) else { return }
+        let previous = marks[index]
+        marks[index].size = size
+        marks[index].colour = colour.hex
+        do { try store.update(marks[index]) } catch { report(error) }
+        sessionTouchedMarkPages.insert(mark.page)
+        registerUndo { $0.restyleMark(previous, size: previous.size, colour: RGBA(hex: previous.colour)) }
+        marksChanged()
+    }
+
     func deleteMark(_ mark: AnnotationMark) {
         guard let id = mark.id else { return }
         do { try store.deleteMark(id: id) } catch { report(error) }
