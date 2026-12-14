@@ -39,5 +39,5 @@ enum BookmarkSort: String, CaseIterable, Identifiable {
 @Observable
 final class BookmarksMenuState {
     var segment: BookmarksSegment = .bookmarks
-    var sort: BookmarkSort = .page
+    var sort: BookmarkSort = .title
 }

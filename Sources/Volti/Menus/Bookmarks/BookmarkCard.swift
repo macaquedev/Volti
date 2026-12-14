@@ -88,6 +88,9 @@ struct BookmarkCard: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
+    private static let pageNote = "No errors. This will create a simple page reference that will allow you to navigate to this page without making any other changes."
+    private static let itemNote = "No errors. This will create a virtual score in your library from the specified pages. The original PDF file will not be affected."
+
     private var fields: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(alignment: .bottom, spacing: 10) {
@@ -101,7 +104,7 @@ struct BookmarkCard: View {
                         .background(Theme.panel.inset)
                         .accessibilityIdentifier("menu.bookmark.title")
                 }
-                labelled("From:") { pageField(Binding(get: { draft.startPage }, set: setStart), identifier: "from") }
+                labelled(draft.endPage == nil ? "Page:" : "From:") { pageField(Binding(get: { draft.startPage }, set: setStart), identifier: "from") }
                     .frame(width: 66)
                 if let end = draft.endPage {
                     labelled("To:") {
@@ -114,6 +117,9 @@ struct BookmarkCard: View {
                 Text("A title is required.").font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
             } else if let end = draft.endPage, end < draft.startPage {
                 Text("The last page must come after the first.").font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
+            } else {
+                Text(draft.endPage == nil ? Self.pageNote : Self.itemNote)
+                    .font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
             }
         }
     }

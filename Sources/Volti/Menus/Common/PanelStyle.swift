@@ -105,12 +105,13 @@ struct FindField: View {
 }
 
 struct InfoButton: View {
+    var symbol = "info.circle"
     var identifier = "menu.info"
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: "info.circle")
+            Image(systemName: symbol)
                 .font(.system(size: 22, weight: .light))
                 .foregroundStyle(Theme.panel.accent)
                 .frame(width: 44, height: 44)

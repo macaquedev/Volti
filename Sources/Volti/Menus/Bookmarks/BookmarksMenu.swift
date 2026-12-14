@@ -50,7 +50,7 @@ struct BookmarksMenu: View {
                 .panelListRow(insetLeading: 20)
 
                 switch state.segment {
-                case .bookmarks: ForEach(bookmarks) { bookmarkRow($0) }
+                case .bookmarks: bookmarkRows
                 case .flags: ForEach(flags) { flagRow($0) }
                 case .indexes: ForEach(indexes) { indexRow($0) }
                 }
@@ -69,6 +69,36 @@ struct BookmarksMenu: View {
 
     // MARK: Rows
 
+    @ViewBuilder
+    private var bookmarkRows: some View {
+        if state.sort == .title {
+            ForEach(bookmarkSections, id: \.letter) { section in
+                Section {
+                    ForEach(section.rows) { bookmarkRow($0) }
+                } header: {
+                    PanelSectionHeader(title: section.letter, size: 16)
+                        .padding(.leading, 20)
+                        .padding(.top, 6)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Theme.panel.sidebar)
+                        .listRowInsets(EdgeInsets())
+                }
+            }
+        } else {
+            ForEach(bookmarks) { bookmarkRow($0) }
+        }
+    }
+
+    private var bookmarkSections: [(letter: String, rows: [PageBookmark])] {
+        var sections: [(letter: String, rows: [PageBookmark])] = []
+        for bookmark in bookmarks {
+            let first = bookmark.title.first.map { String($0).uppercased() } ?? "#"
+            let letter = first.first?.isLetter == true ? first : "#"
+            if sections.last?.letter == letter { sections[sections.count - 1].rows.append(bookmark) } else { sections.append((letter, [bookmark])) }
+        }
+        return sections
+    }
+
     private func bookmarkRow(_ bookmark: PageBookmark) -> some View {
         let isSelected = bookmark.id.map(selection.contains) ?? false
         return HStack(spacing: 14) {
@@ -80,7 +110,7 @@ struct BookmarksMenu: View {
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer(minLength: 4)
             if !isEditing {
-                InfoButton(identifier: "menu.bookmarks.edit") { edit(bookmark) }
+                InfoButton(symbol: "location.circle", identifier: "menu.bookmarks.edit") { edit(bookmark) }
             }
         }
         .padding(.vertical, 8)
