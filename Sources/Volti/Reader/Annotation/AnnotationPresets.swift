@@ -75,7 +75,7 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
         AnnotationPreset(kind: .pen, colour: .black, width: 1.5),
         AnnotationPreset(kind: .pen, colour: .black, width: 6),
         AnnotationPreset(kind: .pen, colour: .white, width: 14),
-        AnnotationPreset(kind: .highlighter, colour: .yellow, width: 22),
+        AnnotationPreset(kind: .highlighter, colour: .yellow, width: 16),
     ]
 }
 
