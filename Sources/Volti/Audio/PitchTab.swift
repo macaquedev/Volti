@@ -2,6 +2,7 @@ import SwiftUI
 
 private enum PitchWheel {
     static let centre = CGPoint(x: 160, y: 287)
+    static let centreWithSettings = CGPoint(x: 160, y: 166)
     static let radius: CGFloat = 151
     static let labelRadius: CGFloat = 100
     static let hubRadius: CGFloat = 42
@@ -30,9 +31,25 @@ private struct TeardropShape: Shape {
 
 struct PitchTab: View {
     @Environment(AudioToolsModel.self) private var audio
+    @State private var showsSettings = false
+
+    private var wheelCentre: CGPoint { showsSettings ? PitchWheel.centreWithSettings : PitchWheel.centre }
 
     var body: some View {
         @Bindable var audio = audio
+        ZStack(alignment: .topLeading) {
+            if !showsSettings { header }
+            wheel
+            gearButton
+                .position(x: UtilityPanelMetrics.size.width - UtilityPanelMetrics.margin - 30, y: showsSettings ? 355 : 477)
+            if showsSettings { settingsControls }
+        }
+        .frame(width: UtilityPanelMetrics.size.width, height: UtilityPanelMetrics.size.height)
+        .animation(Motion.pitchNote, value: showsSettings)
+        .onDisappear { audio.stopPitch() }
+    }
+
+    private var header: some View {
         ZStack(alignment: .topLeading) {
             Text(PitchName.sharps[audio.pitchNote])
                 .font(.system(size: 20, weight: .medium))
@@ -43,14 +60,7 @@ struct PitchTab: View {
 
             octaveControl
                 .position(x: UtilityPanelMetrics.size.width - UtilityPanelMetrics.margin - 57, y: 97)
-
-            wheel
-
-            settingsMenu
-                .position(x: UtilityPanelMetrics.size.width - UtilityPanelMetrics.margin - 30, y: 477)
         }
-        .frame(width: UtilityPanelMetrics.size.width, height: UtilityPanelMetrics.size.height)
-        .onDisappear { audio.stopPitch() }
     }
 
     private var octaveControl: some View {
@@ -59,10 +69,10 @@ struct PitchTab: View {
                 .disabled(audio.pitchOctave <= PitchWheel.octaves.lowerBound)
                 .accessibilityLabel("Octave down")
                 .accessibilityIdentifier("menu.metronome.pitch.octaveDown")
-            Button { audio.pitchOctave = 4 } label: {
+            Button { audio.pitchOctave = 3 } label: {
                 ZStack {
                     Image(systemName: "circle").font(.system(size: 24, weight: .regular)).foregroundStyle(Theme.utility.text)
-                    if audio.pitchOctave != 4 {
+                    if audio.pitchOctave != 3 {
                         Text(verbatim: "\(audio.pitchOctave)").font(.system(size: 12, weight: .bold)).foregroundStyle(Theme.utility.text)
                     }
                 }
@@ -91,7 +101,7 @@ struct PitchTab: View {
                     DragGesture(minimumDistance: 0)
                         .onChanged { select(at: $0.location, startPlaying: false) }
                         .onEnded { select(at: $0.location, startPlaying: true) })
-                .position(PitchWheel.centre)
+                .position(wheelCentre)
                 .accessibilityElement()
                 .accessibilityLabel("Note")
                 .accessibilityValue(PitchName.sharps[audio.pitchNote])
@@ -101,18 +111,18 @@ struct PitchTab: View {
                 .accessibilityIdentifier("menu.metronome.pitch.wheel")
 
             ForEach(0..<12, id: \.self) { index in
+                let degrees = Double(index - audio.pitchNote) * 30
                 noteLabel(index)
-                    .rotationEffect(.degrees(Double(index) * 30))
-                    .position(PolarPoint.point(centre: PitchWheel.centre, radius: PitchWheel.labelRadius, degrees: Double(index) * 30))
+                    .rotationEffect(.degrees(degrees))
+                    .position(PolarPoint.point(centre: wheelCentre, radius: PitchWheel.labelRadius, degrees: degrees))
                     .allowsHitTesting(false)
             }
+            .animation(Motion.pitchNote, value: audio.pitchNote)
 
             TeardropShape(hubRadius: PitchWheel.hubRadius, tipDistance: PitchWheel.tipDistance)
                 .fill(Theme.utility.pointer)
                 .frame(width: PitchWheel.tipDistance * 2, height: PitchWheel.tipDistance * 2)
-                .rotationEffect(.degrees(Double(audio.pitchNote) * 30))
-                .animation(Motion.pitchNote, value: audio.pitchNote)
-                .position(PitchWheel.centre)
+                .position(wheelCentre)
                 .allowsHitTesting(false)
 
             Button { audio.togglePitch() } label: {
@@ -124,7 +134,7 @@ struct PitchTab: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .position(PitchWheel.centre)
+            .position(wheelCentre)
             .accessibilityLabel(audio.isPlayingTone ? "Stop" : "Play")
             .accessibilityIdentifier("menu.metronome.pitch.play")
         }
@@ -146,31 +156,75 @@ struct PitchTab: View {
         guard distance > PitchWheel.hubRadius else { return }
         var angle = PolarPoint.degrees(from: centre, to: location)
         if angle < 0 { angle += 360 }
-        let index = Int((angle / 30).rounded()) % 12
+        let index = (audio.pitchNote + Int((angle / 30).rounded())) % 12
         if audio.pitchNote != index { audio.pitchNote = index }
         if startPlaying && !audio.isPlayingTone { audio.togglePitch() }
     }
 
-    private var settingsMenu: some View {
-        @Bindable var audio = audio
-        return Menu {
-            Picker("Sound", selection: $audio.timbre) {
-                ForEach(ToneTimbre.allCases) { Text($0.title).tag($0) }
-            }
-            Picker("Reference", selection: $audio.referenceA4) {
-                ForEach(Array(stride(from: 415.0, through: 466.0, by: 1)), id: \.self) { value in
-                    Text(verbatim: "A = \(Int(value)) Hz").tag(value)
-                }
-            }
-            .pickerStyle(.menu)
-        } label: {
+    private var gearButton: some View {
+        Button { showsSettings.toggle() } label: {
             Image(systemName: "gearshape")
                 .font(.system(size: 24))
                 .foregroundStyle(Theme.utility.text)
                 .frame(width: 46, height: 46)
                 .background(Theme.utility.control, in: Circle())
         }
+        .buttonStyle(.plain)
         .accessibilityLabel("Pitch settings")
         .accessibilityIdentifier("menu.metronome.pitch.settings")
+    }
+
+    private var settingsControls: some View {
+        @Bindable var audio = audio
+        let width = UtilityPanelMetrics.size.width
+        let margin = UtilityPanelMetrics.margin
+        return ZStack {
+            Rectangle().fill(Theme.utility.mutedText.opacity(0.25)).frame(height: 1)
+                .position(x: width / 2, y: 390)
+            PanelSegmented(
+                items: ToneTimbre.allCases, selection: $audio.timbre, title: \.title,
+                identifier: { "menu.metronome.pitch.sound.\($0.rawValue)" })
+                .frame(width: width - 2 * margin)
+                .position(x: width / 2, y: 423)
+            HStack(spacing: 0) {
+                modeButton(symbol: "arrow.right", repeats: false)
+                modeButton(symbol: "arrow.triangle.2.circlepath", repeats: true)
+            }
+            .padding(3)
+            .background(Theme.utility.control, in: Capsule())
+            .position(x: margin + 52, y: 473)
+            Text(verbatim: "\(Int(audio.referenceA4)) Hz").font(.system(size: 15))
+                .position(x: width - margin - 135, y: 473)
+            HStack(spacing: 0) {
+                stepButton(symbol: "minus", delta: -1)
+                Rectangle().fill(Theme.utility.mutedText.opacity(0.4)).frame(width: 1, height: 20)
+                stepButton(symbol: "plus", delta: 1)
+            }
+            .background(Theme.utility.control, in: Capsule())
+            .position(x: width - margin - 44, y: 473)
+        }
+    }
+
+    private func modeButton(symbol: String, repeats: Bool) -> some View {
+        Button { audio.repeatsTone = repeats } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 16, weight: .medium))
+                .frame(width: 48, height: 34)
+                .background(audio.repeatsTone == repeats ? Theme.utility.segmentSelection : .clear, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("menu.metronome.pitch.repeat.\(repeats)")
+    }
+
+    private func stepButton(symbol: String, delta: Double) -> some View {
+        Button { audio.referenceA4 = min(466, max(415, audio.referenceA4 + delta)) } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 18, weight: .medium))
+                .frame(width: 44, height: 38)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("menu.metronome.pitch.reference.\(symbol)")
     }
 }

@@ -62,6 +62,7 @@ final class AudioToolsModel {
     var pitchNote: Int { didSet { defaults.set(pitchNote, forKey: "pitch.note"); syncTone() } }
     var pitchOctave: Int { didSet { defaults.set(pitchOctave, forKey: "pitch.octave"); syncTone() } }
     var timbre: ToneTimbre { didSet { defaults.set(timbre.rawValue, forKey: "pitch.timbre"); syncTone() } }
+    var repeatsTone: Bool { didSet { defaults.set(repeatsTone, forKey: "pitch.repeats"); syncTone() } }
     var referenceA4: Double { didSet { defaults.set(referenceA4, forKey: "audio.referenceA4"); syncTone() } }
     private(set) var isPlayingTone = false
     @ObservationIgnored private var tone: ToneSynth?
@@ -85,8 +86,9 @@ final class AudioToolsModel {
         autoturnBeats = number("metronome.autoturnBeats", 0)
         countInMeasures = number("metronome.countInMeasures", 0)
         pitchNote = number("pitch.note", 0)
-        pitchOctave = number("pitch.octave", 4)
-        timbre = defaults.string(forKey: "pitch.timbre").flatMap(ToneTimbre.init) ?? .pipe
+        pitchOctave = number("pitch.octave", 3)
+        timbre = defaults.string(forKey: "pitch.timbre").flatMap(ToneTimbre.init) ?? .clarinet
+        repeatsTone = number("pitch.repeats", false)
         referenceA4 = number("audio.referenceA4", 440.0)
         transposition = number("tuner.transposition", 0)
     }
@@ -211,7 +213,7 @@ final class AudioToolsModel {
     func stopPitch() { if isPlayingTone { togglePitch() } }
 
     private func syncTone() {
-        tone?.set(frequency: pitchFrequency, timbre: timbre, playing: isPlayingTone)
+        tone?.set(frequency: pitchFrequency, timbre: timbre, playing: isPlayingTone, repeats: repeatsTone)
     }
 
     // MARK: Tuner

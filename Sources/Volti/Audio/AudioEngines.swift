@@ -98,35 +98,40 @@ final class ClickSynth: @unchecked Sendable {
 }
 
 enum ToneTimbre: String, CaseIterable, Identifiable, Sendable {
-    case sine, pipe, organ
+    case clarinet, piano, tone
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .sine: "Sine"
-        case .pipe: "Pitch Pipe"
-        case .organ: "Organ"
+        case .clarinet: "Clarinet"
+        case .piano: "Piano"
+        case .tone: "Tone"
         }
     }
 
     var harmonics: [Double] {
         switch self {
-        case .sine: [1]
-        case .pipe: [1, 0.55, 0.35, 0.22, 0.14, 0.09]
-        case .organ: [1, 0.7, 0.3, 0.45, 0, 0.2, 0, 0.15]
+        case .clarinet: [1, 0, 0.5, 0, 0.3, 0, 0.15]
+        case .piano: [1, 0.5, 0.3, 0.2, 0.1, 0.05]
+        case .tone: [1]
         }
     }
+
+    var decaySeconds: Double { self == .piano ? 0.85 : 0 }
 }
 
-/// A continuous reference tone with short fades so starting, stopping and retuning never click.
+/// A reference tone with a short attack and release so starting, stopping and retuning never click.
 final class ToneSynth: @unchecked Sendable {
     private struct State {
         var frequency: Double = 261.63
         var harmonics: [Double] = [1]
+        var decaySeconds: Double = 0
+        var repeatSeconds: Double = 0
         var targetGain: Double = 0
         var gain: Double = 0
         var phase: Double = 0
+        var age: Double = 0
     }
 
     private let lock = OSAllocatedUnfairLock(initialState: State())
@@ -134,12 +139,15 @@ final class ToneSynth: @unchecked Sendable {
 
     init(sampleRate: Double) { self.sampleRate = sampleRate }
 
-    func set(frequency: Double, timbre: ToneTimbre, playing: Bool) {
+    func set(frequency: Double, timbre: ToneTimbre, playing: Bool, repeats: Bool) {
         let harmonics = timbre.harmonics
         let total = harmonics.reduce(0, +)
         lock.withLock { state in
             state.frequency = frequency
             state.harmonics = harmonics.map { $0 / total }
+            state.decaySeconds = timbre.decaySeconds
+            state.repeatSeconds = repeats ? 2 : 0
+            if playing && state.targetGain == 0 { state.age = 0 }
             state.targetGain = playing ? 0.45 : 0
         }
     }
@@ -147,15 +155,19 @@ final class ToneSynth: @unchecked Sendable {
     func render(frames: Int, into buffers: UnsafeMutableAudioBufferListPointer) {
         lock.withLock { state in
             let step = 2 * Double.pi * state.frequency / sampleRate
-            let fade = 1 / (sampleRate * 0.03)
+            let attack = 1 / (sampleRate * 0.06)
+            let release = 1 / (sampleRate * 0.03)
             for frame in 0..<frames {
-                if state.gain < state.targetGain { state.gain = min(state.targetGain, state.gain + fade) }
-                if state.gain > state.targetGain { state.gain = max(state.targetGain, state.gain - fade) }
+                if state.gain < state.targetGain { state.gain = min(state.targetGain, state.gain + attack) }
+                if state.gain > state.targetGain { state.gain = max(state.targetGain, state.gain - release) }
+                state.age += 1 / sampleRate
+                if state.repeatSeconds > 0 && state.age >= state.repeatSeconds { state.age = 0 }
                 var value = 0.0
                 if state.gain > 0 {
                     for (index, weight) in state.harmonics.enumerated() where weight > 0 {
                         value += sin(state.phase * Double(index + 1)) * weight
                     }
+                    if state.decaySeconds > 0 { value *= exp(-state.age / state.decaySeconds) }
                 }
                 state.phase += step
                 if state.phase > 2 * .pi * 1000 { state.phase -= 2 * .pi * 1000 }
