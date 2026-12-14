@@ -35,6 +35,9 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         var offset: CGPoint = .zero
     }
     private let touchLayer = UIView()
+    private lazy var pointerInk = UIPanGestureRecognizer(target: self, action: #selector(handlePointerInk(_:)))
+    private let pointerTrail = CAShapeLayer()
+    private var pointerPoints: [(point: CGPoint, time: TimeInterval)] = []
     private let arcPreview = CAShapeLayer()
     private var arcStart: CGPoint?
     private var isLoading = false
@@ -86,6 +89,14 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         eraseTracker.onEnded = { [weak self] in self?.finishErasing() }
         eraseTracker.onCancelled = { [weak self] in self?.cancelErasing() }
         canvas.addGestureRecognizer(eraseTracker)
+
+        pointerInk.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        pointerInk.maximumNumberOfTouches = 1
+        canvas.addGestureRecognizer(pointerInk)
+        pointerTrail.fillColor = UIColor.clear.cgColor
+        pointerTrail.lineCap = .round
+        pointerTrail.lineJoin = .round
+        layer.addSublayer(pointerTrail)
 
         arcPreview.fillColor = UIColor.clear.cgColor
         arcPreview.lineCap = .round
@@ -202,6 +213,54 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         touchLayer.isUserInteractionEnabled = usesTouchLayer
         canvas.isUserInteractionEnabled = !usesTouchLayer
         eraseTracker.isEnabled = model.tool == .eraser
+        pointerInk.isEnabled = canvas.tool is PKInkingTool && !usesTouchLayer
+    }
+
+    /// PencilKit ignores indirect pointers, so a mouse or trackpad drag is turned into a stroke here.
+    @objc private func handlePointerInk(_ recognizer: UIPanGestureRecognizer) {
+        guard let tool = canvas.tool as? PKInkingTool else { return }
+        let location = recognizer.location(in: canvas)
+        switch recognizer.state {
+        case .began:
+            let translation = recognizer.translation(in: canvas)
+            pointerPoints = [(CGPoint(x: location.x - translation.x, y: location.y - translation.y), 0)]
+            pointerPoints.append((location, CACurrentMediaTime()))
+            pointerPoints[0].time = pointerPoints[1].time
+            pointerTrail.strokeColor = tool.color.withAlphaComponent(tool.inkType == .marker ? 0.5 : 1).cgColor
+            pointerTrail.lineWidth = tool.width
+            drawPointerTrail()
+        case .changed:
+            pointerPoints.append((location, CACurrentMediaTime()))
+            drawPointerTrail()
+        case .ended:
+            pointerPoints.append((location, CACurrentMediaTime()))
+            commitPointerStroke(with: tool)
+        default:
+            pointerPoints = []
+            withoutAnimation { pointerTrail.path = nil }
+        }
+    }
+
+    private func drawPointerTrail() {
+        let path = CGMutablePath()
+        path.addLines(between: pointerPoints.map(\.point))
+        withoutAnimation { pointerTrail.path = path }
+    }
+
+    private func commitPointerStroke(with tool: PKInkingTool) {
+        defer {
+            pointerPoints = []
+            withoutAnimation { pointerTrail.path = nil }
+        }
+        guard let start = pointerPoints.first?.time else { return }
+        let size = CGSize(width: tool.width, height: tool.width)
+        let controlPoints = pointerPoints.map {
+            PKStrokePoint(location: $0.point, timeOffset: $0.time - start, size: size, opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+        }
+        let path = PKStrokePath(controlPoints: controlPoints, creationDate: Date())
+        var drawing = canvas.drawing
+        drawing.strokes.append(PKStroke(ink: tool.ink, path: path))
+        replaceDrawing(drawing)
     }
 
     // MARK: Pixel eraser
@@ -590,3 +649,4 @@ func withoutAnimation(_ changes: () -> Void) {
     changes()
     CATransaction.commit()
 }
+
