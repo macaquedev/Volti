@@ -13,8 +13,7 @@ struct MetadataPanel: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-                .frame(width: 320)
-                .padding(10)
+                .frame(width: 262)
             if let editor {
                 VStack(spacing: 0) {
                     paneHeader(editor)
@@ -67,7 +66,7 @@ struct MetadataPanel: View {
                         Text(item.title).font(.system(size: 17))
                         Spacer()
                     }
-                    .foregroundStyle(selected ? Theme.panel.accent : Theme.panel.primaryText)
+                    .foregroundStyle(Theme.panel.primaryText)
                     .padding(.horizontal, 16)
                     .frame(height: 44)
                     .background(selected ? Theme.panel.selectedRow : Color.clear, in: Capsule())
@@ -80,15 +79,15 @@ struct MetadataPanel: View {
             }
             Spacer()
         }
-        .padding(14)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 14)
         .frame(maxHeight: .infinity)
-        .background(Theme.panel.splitSidebar.opacity(0.6), in: RoundedRectangle(cornerRadius: 30, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 30, style: .continuous).strokeBorder(Theme.panel.ink.opacity(0.06)))
+        .background(Theme.panel.ink.opacity(0.07).ignoresSafeArea(edges: .bottom))
     }
 
     private func paneHeader(_ editor: MetadataEditor) -> some View {
         HStack(spacing: 12) {
-            Text(tab.title).font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
+            Text(tab.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
             Spacer()
             if tab == .properties {
                 Menu {
