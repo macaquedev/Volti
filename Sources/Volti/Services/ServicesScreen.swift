@@ -30,8 +30,6 @@ struct ServicesScreen: View {
     @State private var importingFiles = false
     @State private var pendingRemoval: DropboxAccount?
     @State private var loginProvider: ContentProvider?
-    @State private var loginEmail = ""
-    @State private var loginPassword = ""
 
     private var service: DropboxService { app.dropbox }
 
@@ -126,8 +124,6 @@ struct ServicesScreen: View {
             ForEach(ContentProvider.all) { provider in
                 sidebarRow(title: provider.name, isSelected: false, identifier: "menu.services.provider.\(provider.id)",
                            icon: { provider.icon }) {
-                    loginEmail = ""
-                    loginPassword = ""
                     loginProvider = provider
                 }
             }
@@ -135,12 +131,9 @@ struct ServicesScreen: View {
         }
         .padding(.horizontal, 16)
         .alert(loginProvider?.name ?? "", isPresented: Binding(get: { loginProvider != nil }, set: { if !$0 { loginProvider = nil } })) {
-            TextField("Email Address", text: $loginEmail).textContentType(.emailAddress).keyboardType(.emailAddress)
-            SecureField("Password", text: $loginPassword)
-            Button("Cancel", role: .cancel) {}
-            Button("Log In") {}
+            Button("OK", role: .cancel) {}
         } message: {
-            Text("Log in to your \(loginProvider?.name ?? "") account to continue, or visit \(loginProvider?.name ?? "").com to learn more and create an account.")
+            Text("\(loginProvider?.name ?? "") isn't available in Volti yet.")
         }
     }
 
