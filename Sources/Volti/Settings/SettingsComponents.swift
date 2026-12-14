@@ -160,6 +160,7 @@ struct SettingsButtonRow: View {
     var symbol: String?
     var value: String?
     var role: ButtonRole?
+    var showsChevron = false
     let action: () -> Void
 
     var body: some View {
@@ -168,6 +169,11 @@ struct SettingsButtonRow: View {
                 SettingsLabel(title: title, symbol: symbol)
                 Spacer()
                 if let value { Text(value).font(.system(size: 17)).foregroundStyle(Theme.panel.secondaryText) }
+                if showsChevron {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.panel.mutedIcon)
+                }
             }
             .modifier(SettingsRowFrame(hasIcon: symbol != nil))
         }

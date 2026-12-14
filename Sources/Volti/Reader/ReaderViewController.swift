@@ -714,6 +714,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private func handleTap(atFraction fraction: CGFloat) {
         let now = ProcessInfo.processInfo.systemUptime
         guard now >= suppressTapsUntil else { return }
+        guard UserDefaults.standard.object(forKey: SettingsKeys.gestureTap) as? Bool ?? true else { return }
         let zone = TapZone(fraction: fraction)
         if canvas?.isZoomed == true {
             pendingTap?.cancel()
@@ -740,7 +741,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         suppressTapsUntil = ProcessInfo.processInfo.systemUptime + 0.05
         if canvas?.isZoomed == true {
             canvas?.resetZoom()
-        } else if TapZone(fraction: fraction) == .centre {
+        } else if TapZone(fraction: fraction) == .centre, UserDefaults.standard.string(forKey: SettingsKeys.gestureDoubleTap) != DoubleTapAction.off.rawValue {
             lastCentreToggle = -.infinity
             model.onShowDisplayOptions()
         }
@@ -762,6 +763,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     @objc private func handleSwipeRight() { handleSwipe(.previous) }
 
     private func handleSwipe(_ direction: TurnDirection) {
+        guard UserDefaults.standard.object(forKey: SettingsKeys.gestureSwipe) as? Bool ?? true else { return }
         if canvas?.isZoomed != true { turn(direction) }
     }
 

@@ -2,6 +2,13 @@ import SwiftUI
 
 enum SettingsKeys {
     static let splitView = "setting.splitView"
+    static let gestureSwipe = "setting.gesture.swipe"
+    static let gestureTap = "setting.gesture.tap"
+    static let gestureDoubleTap = "setting.gesture.doubleTap"
+    static let gestureUndo = "setting.gesture.undo"
+    static let gestureRedo = "setting.gesture.redo"
+    static let gestureShowSidebar = "setting.gesture.showSidebar"
+    static let gestureTopCorners = "setting.gesture.topCorners"
     static let externalAudio = "setting.useExternalAudio"
     static let pdfAnnotations = "setting.pdfAnnotations"
     static let exitTwoUp = "setting.exitTwoUpToAnnotate"
@@ -104,6 +111,9 @@ struct AboutPage: View {
 
     var body: some View {
         SettingsScroll {
+            SettingsGroup(header: "Settings") {
+                SettingsLinkRow(title: "Face gestures", route: SettingsRoute.faceGestures)
+            }
             SettingsGroup(footer: "Volti is free and open source. Every feature is included; there is no subscription. Music symbols use the Bravura and Leland fonts, licensed under the SIL Open Font License 1.1.") {
                 SettingsButtonRow(title: "Version", value: version) {}
                 SettingsButtonRow(title: "Licence", value: "Open source") {}
@@ -112,24 +122,50 @@ struct AboutPage: View {
     }
 }
 
+enum DoubleTapAction: String, CaseIterable {
+    case showViewOptions, off
+
+    var title: String { self == .showViewOptions ? "Show view options" : "Off" }
+}
+
 struct GesturesPage: View {
-    private let gestures = [
-        ("Tap left or right edge", "Previous or next page"),
-        ("Tap centre", "Show or hide controls"),
-        ("Double-tap centre", "Display Options"),
-        ("Swipe left or right", "Turn the page"),
-        ("Long press", "Annotate"),
-    ]
+    @AppStorage(SettingsKeys.gestureSwipe) private var swipe = true
+    @AppStorage(SettingsKeys.gestureTap) private var tap = true
+    @AppStorage(SettingsKeys.gestureDoubleTap) private var doubleTap = DoubleTapAction.showViewOptions
+    @AppStorage(SettingsKeys.gestureUndo) private var undo = false
+    @AppStorage(SettingsKeys.gestureRedo) private var redo = false
+    @AppStorage(SettingsKeys.gestureShowSidebar) private var showSidebar = true
+    @AppStorage(SettingsKeys.gestureTopCorners) private var topCorners = false
 
     var body: some View {
         SettingsScroll {
-            SettingsGroup {
-                SettingsLinkRow(title: "Face Gestures", symbol: "face.smiling", route: SettingsRoute.faceGestures)
+            SettingsGroup(header: "Navigation", tint: Theme.settingsTint.navigation) {
+                SettingsToggleRow(title: "Swipe", symbol: "arrow.right", isOn: $swipe)
+                SettingsToggleRow(title: "Tap", symbol: "circle.fill", isOn: $tap)
             }
-            SettingsGroup(header: "Touch", footer: "Touch gestures can't be remapped yet.") {
-                ForEach(gestures, id: \.0) { gesture in
-                    SettingsButtonRow(title: gesture.0, value: gesture.1) {}
-                }
+            SettingsGroup(header: "General", tint: Theme.settingsTint.navigation) {
+                SettingsPickerRow(
+                    title: "Double tap", symbol: "circle.fill",
+                    options: DoubleTapAction.allCases.map { ($0, $0.title) }, selection: $doubleTap)
+                SettingsButtonRow(title: "Two finger single tap", symbol: "circle.grid.2x1.fill", value: "Off", showsChevron: true) {}
+                SettingsButtonRow(title: "Three finger single tap", symbol: "ellipsis", value: "Off", showsChevron: true) {}
+                SettingsButtonRow(title: "Tap and hold", symbol: "smallcircle.filled.circle", value: "Annotate", showsChevron: true) {}
+                SettingsButtonRow(title: "Tap and hold with two fingers", symbol: "circle.grid.2x1", value: "Off", showsChevron: true) {}
+                SettingsButtonRow(title: "Tap and hold with three fingers", symbol: "ellipsis.circle", value: "Off", showsChevron: true) {}
+            }
+            SettingsGroup(header: "Annotation mode", tint: Theme.settingsTint.navigation) {
+                SettingsToggleRow(title: "Undo", symbol: "circle.grid.2x1.fill", isOn: $undo)
+                SettingsToggleRow(title: "Redo", symbol: "ellipsis", isOn: $redo)
+            }
+            SettingsGroup(header: "Split View", tint: Theme.settingsTint.navigation) {
+                SettingsToggleRow(title: "Show sidebar", symbol: "sidebar.left", isOn: $showSidebar)
+            }
+            SettingsGroup(
+                header: "Shortcuts",
+                footer: "Tap the top left or right corner of the page to access the last-used item on that side of the toolbar",
+                tint: Theme.settingsTint.navigation
+            ) {
+                SettingsToggleRow(title: "Top corners", symbol: "circle.fill", isOn: $topCorners)
             }
         }
     }
