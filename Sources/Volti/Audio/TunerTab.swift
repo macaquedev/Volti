@@ -14,7 +14,9 @@ struct TunerTab: View {
         return max(-50, min(50, reading.cents)) * Needle.degreesPerCent
     }
 
-    private var isInTune: Bool { abs(audio.reading?.cents ?? 99) < 3 }
+    private var isInTune: Bool { abs(audio.reading?.cents ?? 0) < 3 }
+
+    private var readoutColor: Color { isInTune ? Theme.utility.accent : Theme.utility.mutedText }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -29,7 +31,7 @@ struct TunerTab: View {
                 .position(x: Needle.pivot.x, y: 388)
 
             Capsule()
-                .fill(isInTune ? Theme.utility.inTune : Theme.utility.accent)
+                .fill(readoutColor)
                 .frame(width: 4, height: Needle.length)
                 .offset(y: -Needle.length / 2)
                 .rotationEffect(.degrees(angle), anchor: .center)
@@ -70,9 +72,9 @@ struct TunerTab: View {
 
     private var noteDisplay: some View {
         let reading = audio.reading
-        let ink = Theme.utility.mutedText
+        let ink = readoutColor
         return ZStack(alignment: .topLeading) {
-            Text(reading?.letter ?? "–")
+            Text(reading?.letter ?? "A")
                 .font(.system(size: 150, weight: .regular))
                 .foregroundStyle(ink)
                 .position(x: 160, y: 210)
@@ -81,7 +83,7 @@ struct TunerTab: View {
                 .font(.system(size: 36, weight: .regular))
                 .foregroundStyle(ink)
                 .position(x: 242, y: 166)
-            Text(reading.map { "\($0.octave)" } ?? "")
+            Text(reading.map { "\($0.octave)" } ?? "4")
                 .font(.system(size: 30, weight: .regular))
                 .foregroundStyle(ink)
                 .position(x: 241, y: 250)
