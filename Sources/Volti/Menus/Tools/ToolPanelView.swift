@@ -3,6 +3,7 @@ import SwiftUI
 extension ToolPanel {
     var title: String {
         switch self {
+        case .store: "Store"
         case .scan: "Scan"
         case .templates: "Templates"
         case .piano: "Piano"
@@ -21,6 +22,7 @@ extension ToolPanel {
 
     var symbol: String {
         switch self {
+        case .store: "briefcase"
         case .scan: "camera"
         case .templates: "doc.badge.plus"
         case .piano: "pianokeys"
@@ -60,6 +62,9 @@ struct ToolPanelView: View {
     @ViewBuilder
     private var content: some View {
         switch tool {
+        case .store:
+            ToolInfo(symbol: tool.symbol, message: "The Store sells scores and books to add to your library.",
+                     status: "Not available in Volti. Import PDFs from Services or Files.")
         case .scan: ScanTool()
         case .templates: TemplatesTool()
         case .piano: PianoTool()

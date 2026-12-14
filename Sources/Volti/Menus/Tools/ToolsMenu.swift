@@ -2,7 +2,7 @@ import SwiftUI
 
 private enum Tool: String, Identifiable {
     case annotate, links, buttons, rearrange, crop, share
-    case services, scan, templates
+    case store, services, scan, templates
     case piano, record, cue, devices, dashboard, sync, backup, support, settings
 
     var id: String { rawValue }
@@ -17,6 +17,7 @@ private enum Tool: String, Identifiable {
         case .rearrange: "square.grid.3x3"
         case .crop: "crop"
         case .share: "square.and.arrow.up"
+        case .store: "briefcase"
         case .services: "cloud"
         case .scan: "camera"
         case .templates: "doc.badge.plus"
@@ -48,7 +49,7 @@ private struct ToolSection: Identifiable {
 
 private let toolSections = [
     ToolSection(title: "Edit This Score", tools: [.annotate, .links, .buttons, .rearrange, .crop, .share]),
-    ToolSection(title: "Add Scores", tools: [.services, .scan, .templates]),
+    ToolSection(title: "Add Scores", tools: [.store, .services, .scan, .templates]),
     ToolSection(title: "More", tools: [.piano, .record, .cue, .devices, .dashboard, .sync, .backup, .support, .settings]),
 ]
 
@@ -62,12 +63,12 @@ struct ToolsMenu: View {
             VStack(alignment: .leading, spacing: 0) {
                 SidebarTitle(title: "Tools")
                     .padding(.top, 58)
-                    .padding(.bottom, 14)
+                    .padding(.bottom, 9)
                 ForEach(toolSections) { section in
                     PanelSectionHeader(title: section.title, size: 17)
                         .padding(.leading, 12)
                         .padding(.top, 10)
-                        .padding(.bottom, 8)
+                        .padding(.bottom, section.id == toolSections.first?.id ? 12 : 8)
                     ForEach(section.tools) { tool in
                         row(tool).accessibilityIdentifier("menu.tools.\(tool.rawValue)")
                     }
@@ -95,7 +96,7 @@ struct ToolsMenu: View {
     }
 
     private func label(_ tool: Tool, isAvailable: Bool) -> some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 6) {
             Image(systemName: tool.symbol)
                 .font(.system(size: 24))
                 .foregroundStyle(Theme.panel.accent)
@@ -122,6 +123,7 @@ struct ToolsMenu: View {
         case .buttons: shell.present(.tool(.buttons))
         case .rearrange: shell.present(.tool(.rearrange))
         case .crop: shell.present(.tool(.crop))
+        case .store: shell.present(.tool(.store))
         case .scan: shell.present(.tool(.scan))
         case .templates: shell.present(.tool(.templates))
         case .piano: shell.present(.tool(.piano))

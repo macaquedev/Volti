@@ -65,7 +65,7 @@ enum ShellPanel: Identifiable {
 }
 
 enum ToolPanel: String, Identifiable {
-    case scan, templates, piano, record, dashboard, links, buttons, rearrange, crop, cue, devices, sync, support
+    case store, scan, templates, piano, record, dashboard, links, buttons, rearrange, crop, cue, devices, sync, support
     var id: String { rawValue }
 }
 

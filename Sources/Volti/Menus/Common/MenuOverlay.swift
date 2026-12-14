@@ -5,7 +5,7 @@ struct MenuOverlay: View {
     @Environment(AppModel.self) private var app
     @Environment(ShellModel.self) private var shell
     @State private var shownMenu: ToolbarMenu?
-    private static let toolsWidth: CGFloat = 260
+    private static let toolsWidth: CGFloat = 240
 
     var body: some View {
         ZStack {
