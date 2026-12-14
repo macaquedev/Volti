@@ -35,6 +35,9 @@ struct PanelHost: View {
         case .tool(.rearrange):
             RearrangeScreen()
                 .panelSurface()
+        case .tool(.crop):
+            CropScreen()
+                .panelSurface()
         case .tool(.share):
             ShareSheetFrame { ShareSheet() }
         case .tool(let tool):

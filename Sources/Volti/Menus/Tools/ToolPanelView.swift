@@ -78,9 +78,7 @@ struct ToolPanelView: View {
         case .buttons:
             ToolInfo(symbol: tool.symbol, message: "Buttons are tappable spots that open another score, a bookmark or a web page.",
                      status: "Not available yet in Volti.")
-        case .crop:
-            ToolInfo(symbol: tool.symbol, message: "Crop trims the margins of every page so the music fills the screen.",
-                     status: "Not available yet in Volti. Display Options can zoom to fit the page width meanwhile.")
+        case .crop: EmptyView()
         case .cue:
             ToolInfo(symbol: tool.symbol, message: "Cue lets one iPad turn pages or open scores on others nearby.",
                      status: "Not available in Volti.")
