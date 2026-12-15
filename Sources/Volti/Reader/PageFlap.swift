@@ -23,7 +23,7 @@ struct FlapInputs: Equatable, @unchecked Sendable {
     @MainActor
     init?(canvas: PageCanvas, scale: CGFloat, backdrop: UIColor) {
         guard !canvas.isZoomed, canvas.slots.allSatisfy({ $0.image?.cgImage != nil }) else { return nil }
-        let views = canvas.slots + canvas.annotationSlots
+        let views = canvas.slots + canvas.annotationSlots + canvas.highlightSlots
         guard let content = canvas.slots.first?.superview,
               content.subviews.allSatisfy({ view in views.contains { $0 === view } }) else { return nil }
         let offset = canvas.contentOffset

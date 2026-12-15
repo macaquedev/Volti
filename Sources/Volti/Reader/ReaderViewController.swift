@@ -329,8 +329,11 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private func refreshAnnotations(on target: PageCanvas, zoom: CGFloat) {
         guard let annotations else { return }
         let scale = min(screenScale * zoom, screenScale * 3)
-        for (overlay, page) in zip(target.annotationSlots, target.pages) {
-            overlay.image = annotations.overlayImage(page: page, size: overlay.bounds.size, scale: scale, crop: renderer.crop(of: page))
+        for (index, page) in target.pages.enumerated() {
+            let overlay = target.annotationSlots[index]
+            let crop = renderer.crop(of: page)
+            overlay.image = annotations.overlayImage(page: page, size: overlay.bounds.size, scale: scale, crop: crop, ink: .withoutHighlighter)
+            target.highlightSlots[index].image = annotations.overlayImage(page: page, size: overlay.bounds.size, scale: scale, crop: crop, ink: .highlighterOnly)
         }
         editor?.reloadImage()
     }

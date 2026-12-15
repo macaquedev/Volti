@@ -10,6 +10,7 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
     private let host = UIView()
     private(set) var slots: [UIImageView] = []
     private(set) var annotationSlots: [UIImageView] = []
+    private(set) var highlightSlots: [UIImageView] = []
     var onZoomSettled: ((PageCanvas) -> Void)?
     var onScrollSettled: ((PageCanvas) -> Void)?
     /// The curl's flap image for what the canvas currently shows, composed in the background.
@@ -44,6 +45,12 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
             annotation.isUserInteractionEnabled = false
             host.addSubview(annotation)
             annotationSlots.append(annotation)
+            let highlight = UIImageView(frame: frame)
+            highlight.contentMode = .scaleToFill
+            highlight.isUserInteractionEnabled = false
+            highlight.layer.compositingFilter = "multiplyBlendMode"
+            host.addSubview(highlight)
+            highlightSlots.append(highlight)
         }
         if geometry.frames.count == 2 { host.addSubview(GutterShadow(frame: gutterFrame)) }
         updateScrollability()
