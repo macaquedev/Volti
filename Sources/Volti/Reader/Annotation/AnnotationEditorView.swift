@@ -47,8 +47,13 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     var presentTextFormat: (_ mark: AnnotationMark, _ sourceRect: CGRect) -> Void = { _, _ in }
 
     enum TextPromptResult {
-        case cancel, delete, format, text(String)
+        case cancel, text(String)
     }
+
+    private var selectedTextID: Int64? {
+        didSet { updateTextHandle() }
+    }
+    private let textMenuButton = UIButton(type: .system)
 
     private var toView: CGAffineTransform { AnnotationRenderer.pageToView(bounds.size) }
     private var toPage: CGAffineTransform { toView.inverted() }
@@ -167,6 +172,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     }
 
     func reloadImage() {
+        updateTextHandle()
         guard erasePath == nil, selection == nil else { return }
         show(model.image(layerID: layerID, page: page))
         if model.tool == .lasso, usesImageLasso != model.hasImage(layerID: layerID, page: page) { applyTool() }
@@ -216,6 +222,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         canvas.isUserInteractionEnabled = !usesTouchLayer
         eraseTracker.isEnabled = model.tool == .eraser
         pointerInk.isEnabled = canvas.tool is PKInkingTool && !usesTouchLayer
+        updateTextHandle()
     }
 
     /// PencilKit ignores indirect pointers, so a mouse or trackpad drag is turned into a stroke here.
@@ -548,6 +555,49 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
 
     // MARK: Stamps, text, arcs
 
+    private var selectedText: AnnotationMark? {
+        guard model.tool == .text, let id = selectedTextID else { return nil }
+        return model.marks.first { $0.id == id && $0.kind == .text }
+    }
+
+    /// forScore's blue ⋯ button beside a selected text box: Format…, Layers…, Delete….
+    private func updateTextHandle() {
+        guard let mark = selectedText else {
+            textMenuButton.removeFromSuperview()
+            if model.tool != .text, selectedTextID != nil { selectedTextID = nil }
+            return
+        }
+        if textMenuButton.superview == nil {
+            textMenuButton.setImage(UIImage(systemName: "ellipsis.circle.fill"), for: .normal)
+            textMenuButton.tintColor = .systemBlue
+            textMenuButton.backgroundColor = .white
+            textMenuButton.layer.cornerRadius = 20
+            textMenuButton.accessibilityLabel = "Text options"
+            textMenuButton.accessibilityIdentifier = "annotation.text.more"
+            textMenuButton.showsMenuAsPrimaryAction = true
+            addSubview(textMenuButton)
+        }
+        textMenuButton.menu = UIMenu(children: [
+            UIAction(title: "Format…", image: UIImage(systemName: "textformat")) { [weak self] _ in
+                guard let self, let mark = selectedText else { return }
+                presentTextFormat(mark, AnnotationRenderer.markBounds(mark).applying(toView))
+            },
+            UIAction(title: "Layers…", image: UIImage(systemName: "square.3.layers.3d")) { [weak self] _ in
+                self?.model.showsLayers = true
+            },
+            UIMenu(title: "Delete…", image: UIImage(systemName: "trash"), children: [
+                UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                    guard let self, let mark = selectedText else { return }
+                    selectedTextID = nil
+                    model.deleteMark(mark)
+                },
+                UIAction(title: "Cancel", image: UIImage(systemName: "trash.slash")) { _ in },
+            ]),
+        ])
+        let box = AnnotationRenderer.markBounds(mark).applying(toView)
+        textMenuButton.frame = CGRect(x: box.maxX + 8, y: box.midY - 20, width: 40, height: 40)
+    }
+
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
         if model.tool == .lasso {
             if !selectionContains(recognizer.location(in: self)) { commitSelection() }
@@ -557,25 +607,27 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         switch model.tool {
         case .text:
             if let existing = model.mark(at: point) {
-                if existing.kind == .text {
-                    promptForText(existing.content, true) { [weak self] result in
-                        switch result {
-                        case .text(let text): self?.model.updateMark(existing, content: text)
-                        case .delete: self?.model.deleteMark(existing)
-                        case .format:
-                            guard let self else { return }
-                            presentTextFormat(existing, AnnotationRenderer.markBounds(existing).applying(toView))
-                        case .cancel: break
-                        }
-                    }
-                } else {
+                guard existing.kind == .text else {
                     model.deleteMark(existing)
+                    return
+                }
+                guard selectedTextID == existing.id else {
+                    selectedTextID = existing.id
+                    return
+                }
+                promptForText(existing.content, true) { [weak self] result in
+                    if case .text(let text) = result { self?.model.updateMark(existing, content: text) }
                 }
                 return
             }
+            if selectedTextID != nil {
+                selectedTextID = nil
+                return
+            }
             promptForText("", false) { [weak self] result in
-                guard case .text(let text) = result, !text.isEmpty else { return }
-                self?.model.addMark(kind: .text, content: text, at: point, size: TextStyleDefaults.size, colour: TextStyleDefaults.colour)
+                guard let self, case .text(let text) = result, !text.isEmpty else { return }
+                model.addMark(kind: .text, content: text, at: point, size: TextStyleDefaults.size, colour: TextStyleDefaults.colour)
+                selectedTextID = model.marks.last?.id
             }
         case .preset:
             guard let preset = model.selectedPreset, preset.kind == .stamp else { return }

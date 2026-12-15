@@ -55,6 +55,8 @@ struct AnnotationMark: Codable, Identifiable, Hashable, FetchableRecord, Mutable
     var y: Double
     var size: Double
     var colour: String
+    var fontFamily: String = TextFont.defaultFamily
+    var fontStyle: String = TextFont.defaultStyle
 
     mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }

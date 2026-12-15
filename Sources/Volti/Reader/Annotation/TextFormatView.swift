@@ -1,9 +1,11 @@
 import SwiftUI
 
-/// forScore's text Format popover: size and colour choices applied live to one text box.
+/// forScore's text Format popover: font, style, size and colour applied live to one text box.
 struct TextFormatView: View {
     let mark: AnnotationMark
     let annotations: AnnotationModel
+    @State private var family: String
+    @State private var style: String
     @State private var size: Double
     @State private var colour: String
 
@@ -16,43 +18,62 @@ struct TextFormatView: View {
     init(mark: AnnotationMark, annotations: AnnotationModel) {
         self.mark = mark
         self.annotations = annotations
+        _family = State(initialValue: mark.fontFamily)
+        _style = State(initialValue: mark.fontStyle)
         _size = State(initialValue: mark.size)
         _colour = State(initialValue: mark.colour)
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Size").font(.headline)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), spacing: 8) {
-                ForEach(Self.sizes, id: \.self) { value in
-                    Button("\(Int(value))") { apply(size: value, colour: colour) }
-                        .buttonStyle(.bordered)
-                        .tint(value == size ? .accentColor : .gray)
-                        .accessibilityIdentifier("text.size.\(Int(value))")
+        VStack(spacing: 14) {
+            HStack(spacing: 0) {
+                Picker("Font", selection: $family) {
+                    ForEach(TextFont.families, id: \.self) { name in
+                        Text(name).font(Font(TextFont.font(family: name, style: TextFont.defaultStyle, size: 17))).tag(name)
+                    }
                 }
+                .pickerStyle(.wheel)
+                .frame(width: 180)
+                .accessibilityIdentifier("text.family")
+                Picker("Style", selection: $style) {
+                    ForEach(TextFont.styles(of: family), id: \.self) { name in Text(name).tag(name) }
+                }
+                .pickerStyle(.wheel)
+                .frame(width: 130)
+                .accessibilityIdentifier("text.style")
+                Picker("Size", selection: $size) {
+                    ForEach(Self.sizes, id: \.self) { value in Text("\(Int(value))").tag(value) }
+                }
+                .pickerStyle(.wheel)
+                .frame(width: 50)
+                .accessibilityIdentifier("text.size")
             }
-            Text("Colour").font(.headline)
+            .frame(height: 140)
+            .onChange(of: family) { _, newFamily in
+                if !TextFont.styles(of: newFamily).contains(style) { style = TextFont.styles(of: newFamily).first ?? TextFont.defaultStyle }
+                apply()
+            }
+            .onChange(of: style) { _, _ in apply() }
+            .onChange(of: size) { _, _ in apply() }
             HStack(spacing: 14) {
                 ForEach(Self.colours, id: \.hex) { option in
-                    Button { apply(size: size, colour: option.hex) } label: {
+                    Button { colour = option.hex; apply() } label: {
                         Circle().fill(option.color).frame(width: 30, height: 30)
                             .overlay(Circle().stroke(Color.accentColor, lineWidth: option.hex == colour ? 3 : 0).padding(-4))
                     }
                     .accessibilityIdentifier("text.colour.\(option.hex)")
                 }
             }
-            Button("Make Default Style") { TextStyleDefaults.save(size: size, colour: colour) }
+            Button("Make Default Style") { TextStyleDefaults.save(size: size, colour: colour, family: family, style: style) }
                 .buttonStyle(.borderedProminent)
                 .accessibilityIdentifier("text.makeDefault")
         }
         .padding(20)
-        .frame(width: 300)
+        .frame(width: 400)
     }
 
-    private func apply(size: Double, colour: String) {
-        self.size = size
-        self.colour = colour
-        annotations.restyleMark(current, size: size, colour: RGBA(hex: colour))
+    private func apply() {
+        annotations.restyleMark(current, size: size, colour: RGBA(hex: colour), family: family, style: style)
     }
 
     private var current: AnnotationMark {
@@ -64,6 +85,8 @@ struct TextFormatView: View {
 enum TextStyleDefaults {
     private static let sizeKey = "annotation.text.size"
     private static let colourKey = "annotation.text.colour"
+    private static let familyKey = "annotation.text.family"
+    private static let styleKey = "annotation.text.style"
 
     static var size: Double {
         let stored = UserDefaults.standard.double(forKey: sizeKey)
@@ -74,8 +97,13 @@ enum TextStyleDefaults {
         UserDefaults.standard.string(forKey: colourKey).map(RGBA.init(hex:)) ?? .black
     }
 
-    static func save(size: Double, colour: String) {
+    static var family: String { UserDefaults.standard.string(forKey: familyKey) ?? TextFont.defaultFamily }
+    static var style: String { UserDefaults.standard.string(forKey: styleKey) ?? TextFont.defaultStyle }
+
+    static func save(size: Double, colour: String, family: String, style: String) {
         UserDefaults.standard.set(size, forKey: sizeKey)
         UserDefaults.standard.set(colour, forKey: colourKey)
+        UserDefaults.standard.set(family, forKey: familyKey)
+        UserDefaults.standard.set(style, forKey: styleKey)
     }
 }

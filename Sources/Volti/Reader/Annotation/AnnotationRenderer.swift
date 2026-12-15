@@ -84,7 +84,7 @@ enum AnnotationRenderer {
         switch mark.kind {
         case .text:
             let attributes: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: size, weight: .medium), .foregroundColor: colour,
+                .font: TextFont.font(family: mark.fontFamily, style: mark.fontStyle, size: size), .foregroundColor: colour,
             ]
             let text = NSAttributedString(string: mark.content, attributes: attributes)
             let bounds = text.boundingRect(with: CGSize(width: 10_000, height: 10_000), options: [.usesLineFragmentOrigin], context: nil)
@@ -116,7 +116,7 @@ enum AnnotationRenderer {
         let width: CGFloat
         switch mark.kind {
         case .text:
-            let font = UIFont.systemFont(ofSize: mark.size, weight: .medium)
+            let font = mark.font
             width = (mark.content as NSString).size(withAttributes: [.font: font]).width
         case .stamp:
             width = mark.size

@@ -58,7 +58,7 @@ enum AnnotationAppearance {
         let centre = CGPoint(x: mark.x, y: mark.y)
         switch mark.kind {
         case .text:
-            let font = UIFont.systemFont(ofSize: mark.size, weight: .medium)
+            let font = mark.font
             guard var draft = glyphDraft(mark.content, font: font, centre: centre, colour: colour, multiline: true)
                     ?? rasterDraft(mark, colour: colour) else { return nil }
             draft.subtype = .freeText

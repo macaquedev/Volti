@@ -421,7 +421,9 @@ final class AnnotationModel {
         guard let layerID = activeLayerID else { return }
         let mark = AnnotationMark(
             id: nil, layerID: layerID, page: editingPage, kind: kind, content: content,
-            x: point.x, y: point.y, size: size, colour: colour.hex)
+            x: point.x, y: point.y, size: size, colour: colour.hex,
+            fontFamily: kind == .text ? TextStyleDefaults.family : TextFont.defaultFamily,
+            fontStyle: kind == .text ? TextStyleDefaults.style : TextFont.defaultStyle)
         do {
             let inserted = try store.insert(mark)
             marks.append(inserted)
@@ -442,14 +444,18 @@ final class AnnotationModel {
         marksChanged()
     }
 
-    func restyleMark(_ mark: AnnotationMark, size: Double, colour: RGBA) {
+    func restyleMark(_ mark: AnnotationMark, size: Double, colour: RGBA, family: String, style: String) {
         guard let index = marks.firstIndex(where: { $0.id == mark.id }) else { return }
         let previous = marks[index]
         marks[index].size = size
         marks[index].colour = colour.hex
+        marks[index].fontFamily = family
+        marks[index].fontStyle = style
         do { try store.update(marks[index]) } catch { report(error) }
         sessionTouchedMarkPages.insert(mark.page)
-        registerUndo { $0.restyleMark(previous, size: previous.size, colour: RGBA(hex: previous.colour)) }
+        registerUndo {
+            $0.restyleMark(previous, size: previous.size, colour: RGBA(hex: previous.colour), family: previous.fontFamily, style: previous.fontStyle)
+        }
         marksChanged()
     }
 
@@ -466,7 +472,8 @@ final class AnnotationModel {
         do {
             let inserted = try store.insert(AnnotationMark(
                 id: nil, layerID: mark.layerID, page: mark.page, kind: mark.kind, content: mark.content,
-                x: mark.x, y: mark.y, size: mark.size, colour: mark.colour))
+                x: mark.x, y: mark.y, size: mark.size, colour: mark.colour,
+                fontFamily: mark.fontFamily, fontStyle: mark.fontStyle))
             marks.append(inserted)
             registerUndo { $0.deleteMark(inserted) }
             marksChanged()
