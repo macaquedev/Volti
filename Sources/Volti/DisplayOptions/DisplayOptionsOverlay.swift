@@ -24,7 +24,7 @@ struct DisplayOptionsOverlay: View {
                     .accessibilityIdentifier("displayOptions.dismiss")
                 VStack(alignment: .leading, spacing: 0) {
                     header("Display Mode")
-                    displayModeRow
+                    if isLandscape && !settings.twoUp { landscapeFitRow } else { displayModeRow }
                     header("Options").padding(.top, 14)
                     optionsRow(isLandscape: isLandscape)
                     header("Navigation").padding(.top, 14)
@@ -60,6 +60,21 @@ struct DisplayOptionsOverlay: View {
         }
     }
 
+    private var landscapeFitRow: some View {
+        HStack(spacing: OverlayMetrics.spacing) {
+            ForEach([false, true], id: \.self) { scrolls in
+                OptionPill(
+                    label: scrolls ? "Fit Width" : "Fit Page", identifier: "displayOptions.fit.\(scrolls ? "width" : "page")",
+                    isSelected: settings.landscapeScroll == scrolls, width: 154
+                ) { selected in
+                    LandscapeFitGlyph(fitsWidth: scrolls, ink: selected ? Theme.overlay.selectedTileInk : Theme.overlay.tileInk)
+                } action: {
+                    settings.landscapeScroll = scrolls
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     private func optionsRow(isLandscape: Bool) -> some View {
         HStack(spacing: OverlayMetrics.spacing) {
@@ -67,9 +82,10 @@ struct DisplayOptionsOverlay: View {
                 OptionPill(label: "Two-Up", identifier: "displayOptions.tile.two-up", isSelected: settings.twoUp, width: 98) { selected in
                     TwoUpGlyph(ink: selected ? Theme.overlay.selectedTileInk : Theme.overlay.tileInk)
                 } action: { settings.twoUp.toggle() }
-                OptionPill(label: "Scroll", identifier: "displayOptions.tile.scroll", isSelected: settings.landscapeScroll, width: 98) { _ in
-                    Image(systemName: "arrow.up.and.down.text.horizontal").font(.system(size: 26, weight: .light))
-                } action: { settings.landscapeScroll.toggle() }
+                OptionPill(label: "Half Page", identifier: "displayOptions.tile.half page", isSelected: false, width: 98) { _ in
+                    HalfPageGlyph(ink: Theme.overlay.tileInk.opacity(0.5))
+                } action: {}
+                .allowsHitTesting(settings.twoUp)
                 sepiaPill(width: 98)
             } else {
                 OptionPill(label: "Half Page", identifier: "displayOptions.tile.half page", isSelected: settings.halfPageTurns, width: 154) { selected in
@@ -228,9 +244,21 @@ private struct TwoUpGlyph: View {
     let ink: Color
 
     var body: some View {
-        HStack(spacing: 3) {
-            PageOutline(ink: ink, width: 26, height: 36)
-            PageOutline(ink: ink, width: 26, height: 36)
+        PageOutline(ink: ink, fill: .clear, width: 48, height: 27)
+            .overlay { Rectangle().fill(ink).frame(width: 1.8, height: 27) }
+    }
+}
+
+private struct LandscapeFitGlyph: View {
+    let fitsWidth: Bool
+    let ink: Color
+
+    var body: some View {
+        ZStack {
+            Rectangle()
+                .fill(Theme.overlay.glyphShade.opacity(0.6))
+                .frame(width: fitsWidth ? 44 : 25, height: fitsWidth ? 52 : 25)
+            PageOutline(ink: ink, fill: .clear, width: 47, height: 25)
         }
     }
 }
