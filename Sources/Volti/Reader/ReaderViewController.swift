@@ -123,7 +123,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
                 : UIEdgeInsets(top: safeAreaInsets.top + bar, left: 0, bottom: 0, right: 0)
         }
         guard reservesTitleBar else { return .zero }
-        let padsPageTop = view.bounds.width > view.bounds.height && options.landscapeScroll && !options.twoUp
+        let padsPageTop = view.bounds.width > view.bounds.height && (options.landscapeScroll || options.twoUp)
         let top = safeAreaInsets.top + TitleBarMetrics.readerClearance - (padsPageTop ? SpreadLayout.landscapeScrollTopPad : 0)
         return UIEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
     }
@@ -252,6 +252,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         position = target
 
         let spread = geometry(for: target, anchor: anchor)
+        model.visiblePageCount = spread.pages.count
         let prepared = direction == .previous ? takePreparedPrevious(target, geometry: spread.geometry) : nil
         preparedPrevious = nil
         let newCanvas = prepared ?? makeCanvas(pages: spread.pages, geometry: spread.geometry)

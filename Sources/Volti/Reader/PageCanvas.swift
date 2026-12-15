@@ -45,7 +45,15 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
             host.addSubview(annotation)
             annotationSlots.append(annotation)
         }
+        if geometry.frames.count == 2 { host.addSubview(GutterShadow(frame: gutterFrame)) }
         updateScrollability()
+    }
+
+    private var gutterFrame: CGRect {
+        let spine = geometry.frames[1].minX
+        let top = SpreadLayout.landscapeScrollTopPad
+        return CGRect(x: spine - GutterShadow.halfWidth, y: top, width: 2 * GutterShadow.halfWidth,
+                      height: geometry.content.height - top - SpreadLayout.landscapeScrollBottomPad)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
@@ -128,6 +136,26 @@ final class LinkDot: UIButton {
         layer.borderColor = UIColor.white.cgColor
         accessibilityLabel = "Link to page \(link.toPage + 1)"
         addAction(UIAction { _ in follow(link) }, for: .touchUpInside)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+}
+
+
+private final class GutterShadow: UIView {
+    static let halfWidth: CGFloat = 7
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        let gradient = CAGradientLayer()
+        gradient.frame = bounds
+        gradient.startPoint = CGPoint(x: 0, y: 0.5)
+        gradient.endPoint = CGPoint(x: 1, y: 0.5)
+        let ink = UIColor.black
+        gradient.colors = [ink.withAlphaComponent(0), ink.withAlphaComponent(0.045), ink.withAlphaComponent(0)].map(\.cgColor)
+        gradient.locations = [0, 0.5, 1]
+        layer.addSublayer(gradient)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }

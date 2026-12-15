@@ -58,7 +58,7 @@ struct SpreadLayout {
         for (index, aspect) in aspects.enumerated() {
             let size = pageSize(aspect: aspect, in: slot)
             let x = index == 0 ? slot.width - size.width : slot.width
-            frames.append(CGRect(x: x, y: (slot.height - size.height) / 2, width: size.width, height: size.height))
+            frames.append(CGRect(x: x, y: Self.landscapeScrollTopPad, width: size.width, height: size.height))
         }
         return centeredPair(frames)
     }

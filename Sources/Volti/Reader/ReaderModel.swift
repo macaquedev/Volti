@@ -12,6 +12,7 @@ final class ReaderModel: Identifiable {
     private(set) var isLoading = true
     private(set) var currentPage: Int
     private(set) var isHalfStep = false
+    var visiblePageCount = 1
     private(set) var pageCount = 0
     var queue: [Score] = []
     private(set) var flaggedPages: Set<Int> = []
@@ -116,6 +117,12 @@ final class ReaderModel: Identifiable {
     }
 
     func follow(_ link: PageLink) { jump(link.toPage) }
+
+    var pageRangeLabel: String {
+        let first = currentPage + 1
+        guard visiblePageCount > 1 else { return "p. \(first) of \(max(pageCount, 1))" }
+        return "pp. \(first)-\(first + visiblePageCount - 1) of \(pageCount)"
+    }
 
     var isCurrentPageFlagged: Bool { flaggedPages.contains(currentPage) }
 

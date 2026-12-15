@@ -157,7 +157,7 @@ private struct CentreCapsule: View {
             .accessibilityIdentifier("toolbar.displayOptions")
 
             if let model = tabs.active {
-                Text(verbatim: "\(model.title), p. \(model.currentPage + 1) of \(max(model.pageCount, 1))")
+                Text(verbatim: "\(model.title), \(model.pageRangeLabel)")
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(Theme.chrome.icon)
                     .lineLimit(1)
