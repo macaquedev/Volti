@@ -13,6 +13,10 @@ struct StampGlyph: View {
             }
         case .symbol(let name):
             Image(systemName: name).font(.system(size: 18)).foregroundStyle(colour)
+        case .image(let url):
+            if let image = UIImage(contentsOfFile: url.path) {
+                Image(uiImage: image).resizable().scaledToFit().frame(width: 30, height: 30)
+            }
         }
     }
 }

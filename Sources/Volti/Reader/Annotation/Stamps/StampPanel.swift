@@ -1,10 +1,22 @@
+import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// The floating panel forScore opens when the selected stamp tool is tapped again.
 struct StampPanel: View {
     let annotations: AnnotationModel
     @State private var set: StampSet
     @State private var page = 0
+    @State private var custom = CustomStamps.shared
+    @State private var editMode: EditMode = .none
+    @State private var chosen = Set<String>()
+    @State private var showsPhotos = false
+    @State private var showsFiles = false
+    @State private var showsSymbolPrompt = false
+    @State private var symbolName = ""
+    @State private var photo: PhotosPickerItem?
+
+    private enum EditMode { case none, select, rearrange }
 
     private static let columns = 5
     private static let rowsPerPage = 7
@@ -17,9 +29,12 @@ struct StampPanel: View {
 
     private var preset: AnnotationPreset? { annotations.selectedPreset }
 
+    private var current: StampSet { self.set.id == CustomStamps.setID ? custom.set : self.set }
+
     private var pages: [[Stamp]] {
         let size = Self.columns * Self.rowsPerPage
-        return stride(from: 0, to: set.stamps.count, by: size).map { Array(set.stamps[$0..<min($0 + size, set.stamps.count)]) }
+        let stamps = current.stamps
+        return stride(from: 0, to: stamps.count, by: size).map { Array(stamps[$0..<min($0 + size, stamps.count)]) }
     }
 
     var body: some View {
@@ -38,6 +53,7 @@ struct StampPanel: View {
             .tabViewStyle(.page(indexDisplayMode: .always))
             .indexViewStyle(.page(backgroundDisplayMode: .always))
             .id(set.id)
+            if editMode != .none { editBar }
             controls
         }
         .padding(.horizontal, 8)
@@ -46,6 +62,14 @@ struct StampPanel: View {
         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
         .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
         .accessibilityIdentifier("annotation.stampPanel")
+        .photosPicker(isPresented: $showsPhotos, selection: $photo, matching: .images)
+        .onChange(of: photo) { _, item in importPhoto(item) }
+        .fileImporter(isPresented: $showsFiles, allowedContentTypes: [.image]) { importFile($0) }
+        .alert("Add Symbol", isPresented: $showsSymbolPrompt) {
+            TextField("SF Symbol name", text: $symbolName).textInputAutocapitalization(.never).autocorrectionDisabled()
+            Button("Add") { addSymbol() }
+            Button("Cancel", role: .cancel) {}
+        }
         .annotationBarSurface()
     }
 
@@ -53,10 +77,17 @@ struct StampPanel: View {
         HStack {
             Menu {
                 Section("Add Stamp") {
-                    ForEach(["Draw", "Photo Library", "Files", "Browse Images", "Symbol"], id: \.self) { Button($0) {}.disabled(true) }
+                    Button("Draw", systemImage: "pencil.tip") {}.disabled(true)
+                    Button("Photo Library", systemImage: "photo.on.rectangle") { showsPhotos = true }
+                    Button("Files", systemImage: "folder") { showsFiles = true }
+                    Button("Browse Images", systemImage: "photo.stack") { showsFiles = true }
+                    Button("Symbol", systemImage: "star") { symbolName = ""; showsSymbolPrompt = true }
                 }
                 Section("Edit") {
-                    ForEach(["Rearrange...", "Select..."], id: \.self) { Button($0) {}.disabled(true) }
+                    Button("Rearrange...", systemImage: "arrow.up.arrow.down") { startEditing(.rearrange) }
+                        .disabled(custom.ids.count < 2)
+                    Button("Select...", systemImage: "checkmark.circle") { startEditing(.select) }
+                        .disabled(custom.ids.isEmpty)
                 }
             } label: {
                 circleLabel("ellipsis")
@@ -66,15 +97,19 @@ struct StampPanel: View {
             Spacer()
             Menu {
                 ForEach(StampLibrary.sets) { option in
-                    Button(option.title) { set = option; page = 0 }
+                    Button(option.title) { show(option) }
                         .accessibilityIdentifier("annotation.stampSet.\(option.id)")
+                }
+                if !custom.ids.isEmpty {
+                    Button("Custom") { show(custom.set) }
+                        .accessibilityIdentifier("annotation.stampSet.custom")
                 }
                 ForEach(StampLibrary.comingSoonSetTitles, id: \.self) { title in
                     Button(title) {}.disabled(true)
                 }
             } label: {
                 HStack(spacing: 4) {
-                    Text(set.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary)
+                    Text(current.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary)
                     Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
                 }
             }
@@ -100,19 +135,95 @@ struct StampPanel: View {
 
     private func cell(_ stamp: Stamp) -> some View {
         let isSelected = preset.map { StampLibrary.stamp(id: $0.stamp).id == stamp.id } ?? false
+        let isChosen = chosen.contains(stamp.id)
         return Button {
-            guard var updated = preset else { return }
-            updated.stamp = stamp.id
-            annotations.update(updated)
+            tap(stamp)
         } label: {
             StampGlyph(stamp: stamp, colour: .primary)
                 .frame(width: 48, height: 46)
-                .background(isSelected ? Theme.annotationBar.selection : .clear, in: RoundedRectangle(cornerRadius: 8))
+                .background(isSelected || isChosen ? Theme.annotationBar.selection : .clear, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(alignment: .topTrailing) {
+                    if editMode == .select {
+                        Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 14)).foregroundStyle(Theme.annotationBar.accent)
+                    }
+                }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(stamp.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("annotation.stamp.\(stamp.id)")
+    }
+
+    private var editBar: some View {
+        HStack {
+            Text(editMode == .select ? "\(chosen.count) selected" : "Tap a stamp to move it first")
+                .font(.system(size: 13)).foregroundStyle(.secondary)
+            Spacer()
+            if editMode == .select {
+                Button("Delete", role: .destructive) {
+                    custom.remove(chosen)
+                    chosen = []
+                    if custom.ids.isEmpty { editMode = .none; show(StampLibrary.sets[0]) }
+                }
+                .disabled(chosen.isEmpty)
+            }
+            Button("Done") { editMode = .none; chosen = [] }.fontWeight(.semibold)
+        }
+        .padding(.horizontal, 6)
+        .accessibilityIdentifier("annotation.stampPanel.editBar")
+    }
+
+    private func show(_ option: StampSet) {
+        set = option
+        page = 0
+        editMode = .none
+        chosen = []
+    }
+
+    private func startEditing(_ mode: EditMode) {
+        show(custom.set)
+        editMode = mode
+    }
+
+    private func tap(_ stamp: Stamp) {
+        switch editMode {
+        case .none:
+            guard var updated = preset else { return }
+            updated.stamp = stamp.id
+            annotations.update(updated)
+        case .select:
+            if chosen.contains(stamp.id) { chosen.remove(stamp.id) } else { chosen.insert(stamp.id) }
+        case .rearrange:
+            custom.moveToFront(stamp.id)
+        }
+    }
+
+    private func use(_ id: String?) {
+        guard let id else { return }
+        show(custom.set)
+        guard var updated = preset else { return }
+        updated.stamp = id
+        annotations.update(updated)
+    }
+
+    private func importPhoto(_ item: PhotosPickerItem?) {
+        guard let item else { return }
+        Task {
+            if let data = try? await item.loadTransferable(type: Data.self) { use(custom.addImage(data)) }
+            photo = nil
+        }
+    }
+
+    private func importFile(_ result: Result<URL, Error>) {
+        guard case .success(let url) = result else { return }
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        if let data = try? Data(contentsOf: url) { use(custom.addImage(data)) }
+    }
+
+    private func addSymbol() {
+        use(custom.addSymbol(named: symbolName))
     }
 
     private var controls: some View {

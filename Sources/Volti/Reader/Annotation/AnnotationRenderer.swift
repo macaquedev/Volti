@@ -84,6 +84,11 @@ enum AnnotationRenderer {
             guard let image = UIImage(systemName: name, withConfiguration: configuration)?
                 .withTintColor(colour, renderingMode: .alwaysOriginal) else { return }
             image.draw(at: CGPoint(x: centre.x - image.size.width / 2, y: centre.y - image.size.height / 2))
+        case .image(let url):
+            guard let image = UIImage(contentsOfFile: url.path) else { return }
+            let fitted = min(box / image.size.width, box / image.size.height)
+            let size = CGSize(width: image.size.width * fitted, height: image.size.height * fitted)
+            image.draw(in: CGRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height))
         }
     }
 

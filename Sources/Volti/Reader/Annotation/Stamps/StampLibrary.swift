@@ -29,12 +29,15 @@ enum StampLibrary {
     static func stamp(id: String) -> Stamp {
         let resolved = legacyIDs[id] ?? id
         if let stamp = stampsByID[resolved] { return stamp }
+        if resolved.hasPrefix("img.") { return CustomStamps.shared.stamp(id: resolved) }
         if resolved.hasPrefix("sf.") { return .symbol(String(resolved.dropFirst(3))) }
         return stampsByID[defaultID]!
     }
 
     static func set(containing id: String) -> StampSet {
         let resolved = stamp(id: id).id
+        let custom = CustomStamps.shared.set
+        if custom.stamps.contains(where: { $0.id == resolved }) { return custom }
         return sets.first { set in set.stamps.contains { $0.id == resolved } } ?? sets[0]
     }
 

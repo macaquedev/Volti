@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 enum StampFont: Hashable, Sendable {
     case bravura, leland, sans, serifItalic
@@ -22,6 +23,7 @@ struct Stamp: Identifiable, Hashable, Sendable {
     enum Artwork: Hashable, Sendable {
         case music(MusicGlyph)
         case symbol(String)
+        case image(URL)
     }
 
     let id: String
