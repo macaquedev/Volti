@@ -333,18 +333,42 @@ private struct PresetEditor: View {
     let preset: AnnotationPreset
     let annotations: AnnotationModel
     @State private var draft: AnnotationPreset
+    @State private var rememberedHue: Double
     @Environment(\.dismiss) private var dismiss
 
     init(preset: AnnotationPreset, annotations: AnnotationModel) {
         self.preset = preset
         self.annotations = annotations
         _draft = State(initialValue: preset)
+        _rememberedHue = State(initialValue: preset.colour.hsb.hue)
     }
 
     private var colour: Binding<Color> {
         Binding(
             get: { draft.colour.color },
-            set: { draft.colour = RGBA(UIColor($0)) })
+            set: {
+                let alpha = draft.colour.alpha
+                draft.colour = RGBA(UIColor($0))
+                draft.colour.alpha = alpha
+                if draft.colour.hsb.saturation > 0 && draft.colour.hsb.brightness > 0 { rememberedHue = draft.colour.hsb.hue }
+            })
+    }
+
+    private func component(_ keyPath: WritableKeyPath<HSBA, Double>) -> Binding<Double> {
+        Binding(
+            get: { keyPath == \.hue ? (draft.colour.hsb.saturation > 0 && draft.colour.hsb.brightness > 0 ? draft.colour.hsb.hue : rememberedHue) : draft.colour.hsb[keyPath: keyPath] },
+            set: { value in
+                var hsb = draft.colour.hsb
+                if keyPath == \.hue { hsb.hue = value; rememberedHue = value } else { hsb.hue = rememberedHue }
+                hsb[keyPath: keyPath] = value
+                let alpha = draft.colour.alpha
+                draft.colour = RGBA(hsb: hsb)
+                draft.colour.alpha = alpha
+            })
+    }
+
+    private var transparency: Binding<Double> {
+        Binding(get: { draft.colour.alpha }, set: { draft.colour.alpha = $0 })
     }
 
     private var widthRange: ClosedRange<Double> {
@@ -355,35 +379,85 @@ private struct PresetEditor: View {
         }
     }
 
+    private func labelled(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.footnote.weight(.semibold))
+            content()
+        }
+    }
+
+    private var preview: some View {
+        Canvas { context, size in
+            var path = Path()
+            path.move(to: CGPoint(x: size.width * 0.12, y: size.height * 0.5))
+            path.addCurve(
+                to: CGPoint(x: size.width * 0.88, y: size.height * 0.5),
+                control1: CGPoint(x: size.width * 0.35, y: size.height * 0.1),
+                control2: CGPoint(x: size.width * 0.65, y: size.height * 0.9))
+            context.stroke(path, with: .color(draft.colour.color), style: StrokeStyle(lineWidth: draft.width, lineCap: .round))
+        }
+        .frame(height: 70)
+        .background(Checkerboard())
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+    }
+
     var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    Picker("Type", selection: $draft.kind) {
-                        ForEach(AnnotationPreset.Kind.allCases) { Text($0.title).tag($0) }
-                    }
-                    ColorPicker("Colour", selection: colour, supportsOpacity: true)
-                    VStack(alignment: .leading) {
-                        Text(draft.kind == .stamp ? "Size" : "Width")
-                        Slider(value: $draft.width, in: widthRange)
-                    }
-                }
-                if draft.kind == .stamp {
-                    Section { StampPicker(selection: $draft.stamp) }
-                }
-                Section {
-                    Button("Delete Preset", role: .destructive) {
-                        annotations.remove(preset)
-                        dismiss()
-                    }
-                    .disabled(annotations.presets.count <= 1)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Brush Style").font(.headline).frame(maxWidth: .infinity)
+            preview
+            labelled("Size") {
+                HStack {
+                    Slider(value: $draft.width, in: widthRange)
+                    Text("\(Int(draft.width.rounded()))")
+                        .font(.caption2.weight(.bold))
+                        .frame(width: 30, height: 30)
+                        .overlay(Circle().stroke(.tint, lineWidth: 2))
                 }
             }
-            .navigationTitle("Preset")
-            .navigationBarTitleDisplayMode(.inline)
+            Divider()
+            ColorPicker("Colour", selection: colour, supportsOpacity: false).font(.footnote.weight(.semibold))
+            Divider()
+            labelled("Hue") { Slider(value: component(\.hue), in: 0...1) }
+            labelled("Saturation") { Slider(value: component(\.saturation), in: 0...1) }
+            labelled("Brightness") { Slider(value: component(\.brightness), in: 0...1) }
+            labelled("Transparency") { Slider(value: transparency, in: 0.05...1) }
+            Divider()
+            Toggle("Overlay", isOn: $draft.overlay).font(.footnote.weight(.semibold))
+            HStack(spacing: 14) {
+                Spacer()
+                Button(role: .destructive) {
+                    annotations.remove(preset)
+                    dismiss()
+                } label: { Image(systemName: "trash").frame(width: 44, height: 44) }
+                    .disabled(annotations.presets.count <= 1)
+                    .accessibilityLabel("Delete Preset")
+                Button {
+                    annotations.duplicate(preset)
+                    dismiss()
+                } label: { Image(systemName: "plus.square.on.square").frame(width: 44, height: 44) }
+                    .accessibilityLabel("Duplicate Preset")
+                Spacer()
+            }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.circle)
         }
-        .frame(minWidth: 340, minHeight: draft.kind == .stamp ? 800 : 440)
-        .presentationBackground(Color(uiColor: .systemGroupedBackground))
+        .padding(16)
+        .frame(width: 300)
+        .presentationCompactAdaptation(.popover)
         .onChange(of: draft) { _, updated in annotations.update(updated) }
+    }
+}
+
+private struct Checkerboard: View {
+    var body: some View {
+        Canvas { context, size in
+            let cell: CGFloat = 8
+            for row in 0..<Int(size.height / cell) + 1 {
+                for column in 0..<Int(size.width / cell) + 1 where (row + column).isMultiple(of: 2) {
+                    context.fill(Path(CGRect(x: CGFloat(column) * cell, y: CGFloat(row) * cell, width: cell, height: cell)), with: .color(.gray.opacity(0.2)))
+                }
+            }
+        }
+        .background(.white)
     }
 }

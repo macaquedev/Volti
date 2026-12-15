@@ -47,6 +47,26 @@ struct RGBA: Codable, Hashable, Sendable {
     }
 }
 
+struct HSBA: Hashable, Sendable {
+    var hue: Double
+    var saturation: Double
+    var brightness: Double
+}
+
+extension RGBA {
+    var hsb: HSBA {
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        uiColor.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
+        return HSBA(hue: h, saturation: s, brightness: b)
+    }
+
+    init(hsb: HSBA) {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(hue: hsb.hue, saturation: hsb.saturation, brightness: hsb.brightness, alpha: 1).getRed(&r, green: &g, blue: &b, alpha: &a)
+        self.init(red: r, green: g, blue: b)
+    }
+}
+
 struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
     enum Kind: String, Codable, CaseIterable, Identifiable, Sendable {
         case pen, highlighter, arc, stamp
@@ -67,6 +87,7 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
     var colour: RGBA
     var width: Double
     var stamp = StampLibrary.defaultID
+    var overlay = false
 
     static let defaults: [AnnotationPreset] = [
         AnnotationPreset(kind: .stamp, colour: .black, width: 40, stamp: StampLibrary.defaultID),
@@ -76,8 +97,22 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
         AnnotationPreset(kind: .pen, colour: .black, width: 1.5),
         AnnotationPreset(kind: .pen, colour: .black, width: 6),
         AnnotationPreset(kind: .pen, colour: .white, width: 14),
-        AnnotationPreset(kind: .highlighter, colour: .yellow, width: 16),
+        AnnotationPreset(kind: .highlighter, colour: .yellow, width: 16, overlay: true),
     ]
+}
+
+extension AnnotationPreset {
+    private enum CodingKeys: String, CodingKey { case id, kind, colour, width, stamp, overlay }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        kind = try values.decode(Kind.self, forKey: .kind)
+        colour = try values.decode(RGBA.self, forKey: .colour)
+        width = try values.decode(Double.self, forKey: .width)
+        stamp = try values.decodeIfPresent(String.self, forKey: .stamp) ?? StampLibrary.defaultID
+        overlay = try values.decodeIfPresent(Bool.self, forKey: .overlay) ?? (kind == .highlighter)
+    }
 }
 
 enum AnnotationTool: Hashable {

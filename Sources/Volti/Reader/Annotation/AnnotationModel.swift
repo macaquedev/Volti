@@ -712,6 +712,14 @@ final class AnnotationModel {
         tool = .preset(preset.id)
     }
 
+    func duplicate(_ preset: AnnotationPreset) {
+        guard let index = presets.firstIndex(where: { $0.id == preset.id }) else { return }
+        var copy = preset
+        copy.id = UUID()
+        presets.insert(copy, at: index + 1)
+        tool = .preset(copy.id)
+    }
+
     func update(_ preset: AnnotationPreset) {
         guard let index = presets.firstIndex(where: { $0.id == preset.id }) else { return }
         presets[index] = preset
