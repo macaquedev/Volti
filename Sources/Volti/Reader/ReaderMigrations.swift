@@ -80,5 +80,11 @@ enum ReaderMigrations {
                 t.primaryKey(["scoreID", "page"])
             }
         }
+        migrator.registerMigration("reader-page-geometry") { db in
+            try db.alter(table: "pageCrop") { t in
+                t.add(column: "angle", .double).notNull().defaults(to: 0)
+                t.add(column: "split", .double)
+            }
+        }
     }
 }

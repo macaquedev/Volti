@@ -62,12 +62,13 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         model.arrive = { [weak self] page, x, y in
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                 guard let self, let canvas = self.canvas else { return }
-                canvas.flashArrival(page: page, x: x, y: y, crops: canvas.pages.map(self.renderer.crop(of:)))
+                canvas.flashArrival(page: page, x: x, y: y, frames: canvas.pages.map(self.renderer.frame(of:)))
             }
         }
         model.onCropsChange = { [weak self] in
             guard let self, self.laidOutSize != .zero else { return }
             self.preparedPrevious = nil
+            self.position.page = min(self.model.currentPage, self.renderer.pageCount - 1)
             self.show(self.position, direction: nil)
         }
         model.turn = { [weak self] in self?.turn($0) }
@@ -307,7 +308,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         let actions = MarkerActions(
             follow: { [weak model] in model?.follow($0) }, deleteLink: { [weak model] in model?.deleteLink($0) },
             press: { [weak model] in model?.press($0) }, deleteButton: { [weak model] in model?.deleteButton($0) })
-        target.setMarkers(links: model.links, buttons: model.buttons, crops: target.pages.map(renderer.crop(of:)), actions: actions)
+        target.setMarkers(links: model.links, buttons: model.buttons, frames: target.pages.map(renderer.frame(of:)), actions: actions)
     }
 
     private func profileTurn(_ body: (TurnProfiler) -> Void) {
@@ -331,9 +332,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         let scale = min(screenScale * zoom, screenScale * 3)
         for (index, page) in target.pages.enumerated() {
             let overlay = target.annotationSlots[index]
-            let crop = renderer.crop(of: page)
-            overlay.image = annotations.overlayImage(page: page, size: overlay.bounds.size, scale: scale, crop: crop, ink: .withoutHighlighter)
-            target.highlightSlots[index].image = annotations.overlayImage(page: page, size: overlay.bounds.size, scale: scale, crop: crop, ink: .highlighterOnly)
+            let frame = renderer.frame(of: page)
+            overlay.image = annotations.overlayImage(frame: frame, size: overlay.bounds.size, scale: scale, ink: .withoutHighlighter)
+            target.highlightSlots[index].image = annotations.overlayImage(frame: frame, size: overlay.bounds.size, scale: scale, ink: .highlighterOnly)
         }
         editor?.reloadImage()
     }
@@ -356,8 +357,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     private func editingPageDidAppear() {
         guard let annotations, annotations.isEditing else { return }
-        if annotations.editingPage != position.page {
-            annotations.moveEditing(to: position.page)
+        let physical = renderer.physical(of: position.page)
+        if annotations.editingPage != physical {
+            annotations.moveEditing(to: physical)
             return
         }
         rebuildEditor()
@@ -372,14 +374,12 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private func rebuildEditor() {
         removeEditor()
         guard let annotations, let canvas, let layerID = annotations.activeLayerID,
-              let slot = canvas.pages.firstIndex(of: annotations.editingPage) else { return }
+              let slot = canvas.pages.firstIndex(of: position.page) else { return }
         canvas.undoManager?.removeAllActions()
-        let crop = renderer.crop(of: annotations.editingPage)
+        let frame = renderer.frame(of: position.page)
         let editor = AnnotationEditorView(
-            frame: canvas.wholePageFrame(onSlot: slot, crop: crop), model: annotations, page: annotations.editingPage, layerID: layerID)
-        editor.promptForText = { [weak self] initial, allowsDelete, completion in
-            self?.presentTextPrompt(initial: initial, allowsDelete: allowsDelete, completion: completion)
-        }
+            frame: canvas.wholePageFrame(onSlot: slot, crop: frame.region), model: annotations, page: frame.physical, layerID: layerID)
+        editor.transform = CGAffineTransform(rotationAngle: frame.angle * .pi / 180)
         editor.presentTextFormat = { [weak self, weak editor] mark, rect in
             guard let self, let editor, let annotations = self.annotations else { return }
             let format = UIHostingController(rootView: TextFormatView(mark: mark, annotations: annotations))
@@ -392,22 +392,6 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         canvas.addEditingOverlay(editor, onSlot: slot)
         self.editor = editor
         refreshAnnotations()
-    }
-
-    private func presentTextPrompt(
-        initial: String, allowsDelete: Bool, completion: @escaping (AnnotationEditorView.TextPromptResult) -> Void
-    ) {
-        let alert = UIAlertController(title: allowsDelete ? "Edit Text" : "Add Text", message: nil, preferredStyle: .alert)
-        alert.addTextField { field in
-            field.text = initial
-            field.placeholder = "Text"
-            field.autocapitalizationType = .sentences
-        }
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in completion(.cancel) })
-        alert.addAction(UIAlertAction(title: "Done", style: .default) { [weak alert] _ in
-            completion(.text(alert?.textFields?.first?.text ?? ""))
-        })
-        present(alert, animated: true)
     }
 
     private func transition(to newCanvas: PageCanvas, direction: TurnDirection?, draggedFrom origin: PageCurlView.Origin?) {

@@ -28,8 +28,8 @@ struct LinksScreen: View {
             }
             .background(Theme.panel.card.ignoresSafeArea())
             .onAppear {
-                sourcePage = reader.currentPage
-                targetPage = reader.currentPage
+                sourcePage = reader.physicalPage
+                targetPage = reader.physicalPage
             }
         }
     }

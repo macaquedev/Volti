@@ -47,18 +47,28 @@ struct ReaderStorage: Sendable {
         _ = try await dbQueue.write { db in try PageButton.deleteOne(db, key: id) }
     }
 
-    func crops(scoreID: Int64) async throws -> [Int: CGRect] {
+    func adjustments(scoreID: Int64) async throws -> PageAdjustments {
         try await dbQueue.read { db in
-            Dictionary(uniqueKeysWithValues: try PageCrop.filter(Column("scoreID") == scoreID).fetchAll(db).map { ($0.page, $0.rect) })
+            var result = PageAdjustments()
+            for row in try PageCrop.filter(Column("scoreID") == scoreID).fetchAll(db) {
+                if !PageCrop.isFull(row.rect) { result.crops[row.page] = row.rect }
+                if row.angle != 0 { result.angles[row.page] = row.angle }
+                if let split = row.split { result.splits[row.page] = split }
+            }
+            return result
         }
     }
 
-    /// Replaces the score's crops; pages absent from `crops` are shown whole.
-    func setCrops(_ crops: [Int: CGRect], scoreID: Int64) async throws {
+    /// Replaces the score's adjustments; pages absent from them are shown whole.
+    func setAdjustments(_ adjustments: PageAdjustments, scoreID: Int64) async throws {
         try await dbQueue.write { db in
             try db.execute(sql: "DELETE FROM pageCrop WHERE scoreID = ?", arguments: [scoreID])
-            for (page, rect) in crops where !PageCrop.isFull(rect) {
-                try PageCrop(scoreID: scoreID, page: page, x: rect.minX, y: rect.minY, width: rect.width, height: rect.height).insert(db)
+            let pages = Set(adjustments.crops.keys).union(adjustments.angles.keys).union(adjustments.splits.keys)
+            for page in pages {
+                let rect = adjustments.crops[page] ?? PageCrop.full
+                try PageCrop(
+                    scoreID: scoreID, page: page, x: rect.minX, y: rect.minY, width: rect.width, height: rect.height,
+                    angle: adjustments.angles[page] ?? 0, split: adjustments.splits[page]).insert(db)
             }
         }
     }

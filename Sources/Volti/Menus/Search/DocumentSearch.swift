@@ -79,7 +79,7 @@ struct DocumentSearchResults: View {
         .padding(.vertical, 12)
         .contentShape(Rectangle())
         .rowAction {
-            model.jump(match.page)
+            model.show(physicalPage: match.page)
             shell.dismissMenu()
         }
         .accessibilityIdentifier("menu.search.match.\(match.id)")

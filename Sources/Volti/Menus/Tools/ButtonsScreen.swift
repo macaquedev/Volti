@@ -31,7 +31,7 @@ struct ButtonsScreen: View {
                 .padding(.horizontal, 14)
             }
             .background(Theme.panel.card.ignoresSafeArea())
-            .onAppear { page = reader.currentPage }
+            .onAppear { page = reader.physicalPage }
         }
     }
 

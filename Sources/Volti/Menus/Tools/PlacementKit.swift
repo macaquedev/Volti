@@ -124,7 +124,7 @@ struct PlacementPage: View {
     }
 
     private var seekStrip: some View {
-        let count = reader.pageCount
+        let count = reader.physicalPageCount
         let first = max(0, min(page - 1, count - 3))
         return HStack(spacing: 22) {
             ForEach(first..<min(count, first + 3), id: \.self) { index in

@@ -37,7 +37,7 @@ enum AnnotationRenderer {
     /// Draws page content into `size`; `crop` is the fraction of the page those pixels show.
     static func image(
         of contents: [LayerContent], size: CGSize, scale: CGFloat, background: UIColor? = nil, crop: CGRect = PageCrop.full,
-        ink: InkLayer = .everything
+        angle: Double = 0, ink: InkLayer = .everything
     ) -> UIImage? {
         let contents = contents.map(ink.filtered)
         let hasContent = contents.contains { !$0.isEmpty }
@@ -56,14 +56,21 @@ enum AnnotationRenderer {
                     background.setFill()
                     context.fill(visible)
                 }
+                let page = CGRect(origin: .zero, size: pageSize)
+                if angle != 0 {
+                    context.cgContext.translateBy(x: page.midX, y: page.midY)
+                    context.cgContext.rotate(by: angle * .pi / 180)
+                    context.cgContext.translateBy(x: -page.midX, y: -page.midY)
+                }
+                let drawn = angle == 0 ? visible : page
                 for content in contents {
                     if let image = content.image {
                         UIImage(cgImage: image).draw(in: imageRect(image, width: pageSize.width))
                     }
                     if let drawing = content.drawing, !drawing.strokes.isEmpty {
                         drawing.transformed(using: transform)
-                            .image(from: visible, scale: scale)
-                            .draw(in: visible)
+                            .image(from: drawn, scale: scale)
+                            .draw(in: drawn)
                     }
                     for mark in content.marks { draw(mark, transform: transform) }
                 }

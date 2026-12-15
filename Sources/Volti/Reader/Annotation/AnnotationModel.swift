@@ -139,13 +139,19 @@ final class AnnotationModel {
             marks: marks(layerID: id, page: page))
     }
 
-    func overlayImage(page: Int, size: CGSize, scale: CGFloat, crop: CGRect = PageCrop.full, ink: InkLayer = .everything) -> UIImage? {
+    func overlayImage(frame: PageFrame, size: CGSize, scale: CGFloat, ink: InkLayer = .everything) -> UIImage? {
+        overlayImage(page: frame.physical, size: size, scale: scale, crop: frame.region, angle: frame.angle, ink: ink)
+    }
+
+    func overlayImage(
+        page: Int, size: CGSize, scale: CGFloat, crop: CGRect = PageCrop.full, angle: Double = 0, ink: InkLayer = .everything
+    ) -> UIImage? {
         let ordered = scoreLayers + pageLayers(page)
         let contents = ordered.filter(\.isVisible).map { layer in
             let isLive = isEditing && page == editingPage && layer.id == activeLayerID
             return content(of: layer, page: page, includingLive: !isLive)
         }
-        return AnnotationRenderer.image(of: contents, size: size, scale: scale, background: ink == .highlighterOnly || !hidesPDF ? nil : Theme.page.paperUIColor, crop: crop, ink: ink)
+        return AnnotationRenderer.image(of: contents, size: size, scale: scale, background: ink == .highlighterOnly || !hidesPDF ? nil : Theme.page.paperUIColor, crop: crop, angle: angle, ink: ink)
     }
 
     func hasAnnotations(on page: Int) -> Bool {
@@ -441,6 +447,24 @@ final class AnnotationModel {
         do { try store.update(marks[index]) } catch { report(error) }
         sessionTouchedMarkPages.insert(mark.page)
         registerUndo { $0.updateMark(previous, content: previous.content) }
+        marksChanged()
+    }
+
+    /// Moves a mark without persisting, for a drag in progress.
+    func previewMove(_ mark: AnnotationMark, to point: CGPoint) {
+        guard let index = marks.firstIndex(where: { $0.id == mark.id }) else { return }
+        marks[index].x = point.x
+        marks[index].y = point.y
+        marksChanged()
+    }
+
+    func moveMark(_ mark: AnnotationMark, from origin: CGPoint, to point: CGPoint) {
+        guard let index = marks.firstIndex(where: { $0.id == mark.id }) else { return }
+        marks[index].x = point.x
+        marks[index].y = point.y
+        do { try store.update(marks[index]) } catch { report(error) }
+        sessionTouchedMarkPages.insert(mark.page)
+        registerUndo { $0.moveMark(mark, from: point, to: origin) }
         marksChanged()
     }
 

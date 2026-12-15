@@ -8,10 +8,11 @@ struct CropScreen: View {
     @Environment(ShellModel.self) private var shell
     @Environment(\.displayScale) private var displayScale
     @State private var page = 0
-    @State private var staged: [Int: CGRect] = [:]
+    @State private var staged = PageAdjustments()
     @State private var image: UIImage?
     @State private var sensitivity = 0.5
     @State private var dragStart: (rect: CGRect, handle: CropHandle)?
+    @State private var draggingSplit = false
 
     var body: some View {
         if let reader = tabs.active {
@@ -28,28 +29,29 @@ struct CropScreen: View {
             .background(Theme.panel.card.ignoresSafeArea())
             .onAppear {
                 page = reader.currentPage
-                staged = reader.crops
+                staged = reader.adjustments
             }
             .task(id: page) { await loadImage(reader) }
         }
     }
 
-    private func crop(_ page: Int) -> CGRect { staged[page] ?? PageCrop.full }
+    private func crop(_ page: Int) -> CGRect { staged.crops[page] ?? PageCrop.full }
+    private func angle(_ page: Int) -> Double { staged.angles[page] ?? 0 }
 
     private func header(_ reader: ReaderModel) -> some View {
         HStack(spacing: 14) {
             CircleIconButton(symbol: "xmark", label: "Cancel", action: shell.dismissPanel)
                 .accessibilityIdentifier("menu.tool.close")
-            Text("\(reader.title), p. \(page + 1) of \(reader.pageCount)")
+            Text("\(reader.title), p. \(page + 1) of \(reader.physicalPageCount)")
                 .font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
                 .lineLimit(1)
             Spacer()
             CircleIconButton(symbol: "chevron.left", label: "Previous page", tint: Theme.panel.accent) { page -= 1 }
                 .opacity(page > 0 ? 1 : 0.4).disabled(page == 0)
             CircleIconButton(symbol: "chevron.right", label: "Next page", tint: Theme.panel.accent) { page += 1 }
-                .opacity(page + 1 < reader.pageCount ? 1 : 0.4).disabled(page + 1 >= reader.pageCount)
+                .opacity(page + 1 < reader.physicalPageCount ? 1 : 0.4).disabled(page + 1 >= reader.physicalPageCount)
             PillTextButton(title: "Crop", isProminent: true) {
-                reader.setCrops(staged)
+                reader.setAdjustments(staged)
                 shell.dismissPanel()
             }
             .accessibilityIdentifier("menu.tool.crop.apply")
@@ -62,16 +64,22 @@ struct CropScreen: View {
             Menu {
                 Button("Crop All Pages Automatically\u{2026}", systemImage: "wand.and.stars") { Task { await autoCropAll(reader) } }
                 Button("Crop All Pages Like This\u{2026}", systemImage: "crop") {
-                    for index in 0..<reader.pageCount { staged[index] = crop(page) }
+                    for index in 0..<reader.physicalPageCount { staged.crops[index] = crop(page) }
                 }
             } label: {
                 circle("square.grid.2x2")
             }
             .accessibilityLabel("All pages")
+            Button { deskew() } label: { circle("rotate.right") }
+                .accessibilityLabel("Rotate")
+                .accessibilityIdentifier("menu.tool.crop.rotate")
             Button { autoCrop() } label: { circle("crop.rotate") }
                 .accessibilityLabel("Auto crop")
                 .accessibilityIdentifier("menu.tool.crop.auto")
-            Button { staged[page] = nil } label: { circle("xmark.circle", tint: Theme.status.destructive) }
+            Button { toggleSplit() } label: { circle("rectangle.split.1x2", tint: staged.splits[page] == nil ? Theme.panel.primaryText : Theme.panel.accent) }
+                .accessibilityLabel("Split")
+                .accessibilityIdentifier("menu.tool.crop.split")
+            Button { staged.reset(page: page) } label: { circle("xmark.circle", tint: Theme.status.destructive) }
                 .accessibilityLabel("Reset")
                 .accessibilityIdentifier("menu.tool.crop.reset")
         }
@@ -98,12 +106,14 @@ struct CropScreen: View {
         let fit = fitted(aspect: aspect, in: size)
         ZStack {
             Rectangle().fill(Theme.page.paper)
-            if let image { Image(uiImage: image).resizable() }
+            if let image { Image(uiImage: image).resizable().rotationEffect(.degrees(angle(page))) }
             CropOverlay(rect: crop(page)).allowsHitTesting(false)
+            if let split = staged.splits[page] { SplitOverlay(split: split).allowsHitTesting(false) }
         }
         .frame(width: fit.width, height: fit.height)
+        .clipped()
         .contentShape(Rectangle())
-        .gesture(DragGesture(minimumDistance: 0).onChanged { value in drag(value, in: fit) }.onEnded { _ in dragStart = nil })
+        .gesture(DragGesture(minimumDistance: 0).onChanged { value in drag(value, in: fit) }.onEnded { _ in dragStart = nil; draggingSplit = false })
         .position(x: size.width / 2, y: size.height / 2)
     }
 
@@ -114,6 +124,15 @@ struct CropScreen: View {
     }
 
     private func drag(_ value: DragGesture.Value, in size: CGSize) {
+        if dragStart == nil, !draggingSplit, let split = staged.splits[page],
+           abs(value.startLocation.y - split * size.height) < CropHandle.grab {
+            draggingSplit = true
+        }
+        if draggingSplit {
+            let range = PageAdjustments.splitRange
+            staged.splits[page] = min(range.upperBound, max(range.lowerBound, value.location.y / size.height))
+            return
+        }
         if dragStart == nil {
             let rect = crop(page)
             let frame = CGRect(x: rect.minX * size.width, y: rect.minY * size.height, width: rect.width * size.width, height: rect.height * size.height)
@@ -122,7 +141,7 @@ struct CropScreen: View {
         }
         guard let start = dragStart else { return }
         let delta = CGSize(width: value.translation.width / size.width, height: value.translation.height / size.height)
-        staged[page] = start.handle.apply(delta, to: start.rect)
+        staged.crops[page] = start.handle.apply(delta, to: start.rect)
     }
 
     private func loadImage(_ reader: ReaderModel) async {
@@ -133,19 +152,28 @@ struct CropScreen: View {
     }
 
     private func autoCrop() {
-        guard let image, let found = CropDetector.contentRect(of: image, sensitivity: sensitivity) else { return }
-        staged[page] = found
+        guard let image, let found = CropDetector.contentRect(of: image.turned(degrees: angle(page)), sensitivity: sensitivity) else { return }
+        staged.crops[page] = found
+    }
+
+    private func deskew() {
+        guard let image, let correction = SkewDetector.correction(for: image) else { return }
+        staged.angles[page] = abs(correction) < 0.001 ? nil : correction
+    }
+
+    private func toggleSplit() {
+        staged.splits[page] = staged.splits[page] == nil ? 0.5 : nil
     }
 
     private func autoCropAll(_ reader: ReaderModel) async {
         guard let renderer = reader.renderer else { return }
         let score = reader.score, url = app.store.fileURL(for: score)
-        for index in 0..<reader.pageCount {
+        for index in 0..<reader.physicalPageCount {
             let pixels = CGSize(width: 1500, height: (1500 / renderer.pageAspect(of: index)).rounded())
             guard let rendered = await ThumbnailCache.shared.thumbnail(
                 for: url, key: "\(score.sha256)-p\(index)", size: pixels, page: index),
                 let found = CropDetector.contentRect(of: rendered, sensitivity: sensitivity) else { continue }
-            staged[index] = found
+            staged.crops[index] = found
         }
     }
 }
@@ -154,7 +182,7 @@ enum CropHandle {
     case move
     case edges(left: Bool, right: Bool, top: Bool, bottom: Bool)
 
-    private static let grab: CGFloat = 36
+    static let grab: CGFloat = 36
 
     static func hit(_ point: CGPoint, in frame: CGRect) -> CropHandle? {
         let reach = frame.insetBy(dx: -grab, dy: -grab)
@@ -213,5 +241,46 @@ private struct CropOverlay: View {
     private func corners(_ frame: CGRect) -> [CGPoint] {
         [CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.minY),
          CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.maxY)]
+    }
+}
+
+private struct SplitOverlay: View {
+    let split: Double
+
+    var body: some View {
+        GeometryReader { proxy in
+            let y = split * proxy.size.height
+            ZStack {
+                Path { path in
+                    path.move(to: CGPoint(x: 0, y: y))
+                    path.addLine(to: CGPoint(x: proxy.size.width, y: y))
+                }
+                .stroke(Theme.panel.accent, style: StrokeStyle(lineWidth: 3, dash: [10, 8]))
+                label("Landscape").position(x: proxy.size.width / 2, y: y / 2)
+                label("Portrait").position(x: proxy.size.width / 2, y: (y + proxy.size.height) / 2)
+            }
+        }
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text).font(.system(size: 22, weight: .semibold)).foregroundStyle(Theme.panel.accent)
+            .padding(.horizontal, 12).padding(.vertical, 4)
+            .background(Theme.panel.card.opacity(0.75), in: Capsule())
+    }
+}
+
+extension UIImage {
+    /// The image turned about its centre on white, same size.
+    func turned(degrees: Double) -> UIImage {
+        guard degrees != 0 else { return self }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            context.cgContext.translateBy(x: size.width / 2, y: size.height / 2)
+            context.cgContext.rotate(by: degrees * .pi / 180)
+            draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2))
+        }
     }
 }

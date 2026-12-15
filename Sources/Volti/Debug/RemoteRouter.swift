@@ -205,6 +205,8 @@ final class RemoteRouter {
         case "deleteButton": try deleteButton(titled: args.first as? String)
         case "importForScore": detail = try await importForScore(args.first as? String)
         case "listScores": detail = ["scores": app.library.scoresByTitle.map(\.title)]
+        case "setAngle": try setAngle(args.first)
+        case "skewSelfTest": detail = try await skewSelfTest(args.first as? NSNumber)
         case "addTestImageLayer": detail = try addTestImageLayer()
         case "writeAnnotations": detail = try await writeAnnotations(args.map { "\($0)" }.joined(separator: " "))
         case "writeAllAnnotations":
@@ -303,12 +305,30 @@ final class RemoteRouter {
     }
 
     /// A page layer holding a page-sized PNG of diagonal lines, as a forScore import would create.
+    private func setAngle(_ argument: Any?) throws {
+        let reader = try reader()
+        let degrees = Double("\(argument ?? 0)") ?? 0
+        var adjustments = reader.adjustments
+        adjustments.angles[reader.physicalPage] = degrees == 0 ? nil : degrees
+        reader.setAdjustments(adjustments)
+    }
+
+    /// Turns the current page by the given degrees and reports the correction the detector finds.
+    private func skewSelfTest(_ degrees: NSNumber?) async throws -> Reply {
+        let reader = try reader()
+        guard let renderer = reader.renderer, let image = await renderer.image(index: reader.currentPage, pixelSize: CGSize(width: 1500, height: 1500 / renderer.aspect(of: reader.currentPage))) else {
+            throw CommandError(message: "no page image")
+        }
+        let applied = degrees?.doubleValue ?? 2
+        return ["applied": applied, "correction": SkewDetector.correction(for: image.turned(degrees: applied)) ?? 0]
+    }
+
     private func addTestImageLayer() throws -> Reply {
         let reader = try reader()
         guard let annotations = reader.annotations, let renderer = reader.renderer else {
             throw CommandError(message: "the score has not finished loading")
         }
-        let page = annotations.isEditing ? annotations.editingPage : reader.currentPage
+        let page = annotations.isEditing ? annotations.editingPage : reader.physicalPage
         let size = CGSize(width: 2700, height: (2700 / renderer.pageAspect(of: page)).rounded())
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

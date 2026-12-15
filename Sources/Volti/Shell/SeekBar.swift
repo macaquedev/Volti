@@ -19,7 +19,7 @@ struct SeekBar: View {
 
     private var floatingLabel: String {
         let page = displayedPage
-        let bookmark = library.bookmarks(for: model.score.id).first { $0.startPage == page }
+        let bookmark = library.bookmarks(for: model.score.id).first { (model.renderer?.virtualPage(of: $0.startPage) ?? $0.startPage) == page }
         return bookmark.map { "\($0.title) · p. \(page + 1)" } ?? "p. \(page + 1) of \(model.pageCount)"
     }
 

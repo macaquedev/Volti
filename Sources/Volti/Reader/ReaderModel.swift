@@ -60,7 +60,7 @@ final class ReaderModel: Identifiable {
     func beginAnnotating() {
         guard let annotations, renderer != nil else { return }
         onAnnotate()
-        annotations.beginEditing(page: currentPage)
+        annotations.beginEditing(page: physicalPage)
     }
 
     func deleteAllAnnotations() { annotations?.deleteAll() }
@@ -75,33 +75,44 @@ final class ReaderModel: Identifiable {
         Task { flaggedPages = (try? await storage.flaggedPages(scoreID: scoreID)) ?? [] }
         Task { await reloadLinks() }
         Task { await reloadButtons() }
-        Task { await reloadCrops() }
+        Task { await reloadAdjustments() }
     }
 
-    func reloadCrops() async {
+    func reloadAdjustments() async {
         guard let storage, let scoreID = score.id, let renderer else { return }
-        let stored = (try? await storage.crops(scoreID: scoreID)) ?? [:]
-        guard stored != crops else { return }
-        applyCrops(stored, to: renderer)
+        let stored: PageAdjustments
+        do { stored = try await storage.adjustments(scoreID: scoreID) } catch {
+            DebugLog.write("adjustments load failed: \(error)")
+            return
+        }
+        guard stored != renderer.adjustmentsInUse else { return }
+        applyAdjustments(stored, to: renderer)
     }
 
-    var crops: [Int: CGRect] {
-        guard let renderer else { return [:] }
-        return Dictionary(uniqueKeysWithValues: (0..<pageCount).compactMap { page in
-            let rect = renderer.crop(of: page)
-            return PageCrop.isFull(rect) ? nil : (page, rect)
-        })
-    }
+    var adjustments: PageAdjustments { renderer?.adjustmentsInUse ?? PageAdjustments() }
 
-    /// Persists and shows new crops. Nothing is rewritten in the PDF.
-    func setCrops(_ newCrops: [Int: CGRect]) {
+    var physicalPageCount: Int { renderer?.physicalCount ?? pageCount }
+    var physicalPage: Int { renderer?.physical(of: currentPage) ?? currentPage }
+
+    /// Persists and shows new adjustments. Nothing is rewritten in the PDF.
+    func setAdjustments(_ new: PageAdjustments) {
         guard let renderer, let storage, let scoreID = score.id else { return }
-        applyCrops(newCrops, to: renderer)
-        Task { try? await storage.setCrops(newCrops, scoreID: scoreID) }
+        applyAdjustments(new, to: renderer)
+        Task {
+            do { try await storage.setAdjustments(new, scoreID: scoreID) } catch { DebugLog.write("adjustments save failed: \(error)") }
+        }
     }
 
-    private func applyCrops(_ newCrops: [Int: CGRect], to renderer: PageRenderer) {
-        renderer.setCrops(newCrops)
+    /// Shows a physical page, for bookmarks, links, search hits and other whole-page references.
+    func show(physicalPage page: Int, at point: CGPoint? = nil) {
+        jump(renderer?.virtualPage(of: page, containing: point) ?? page)
+    }
+
+    private func applyAdjustments(_ new: PageAdjustments, to renderer: PageRenderer) {
+        let physical = renderer.physical(of: currentPage)
+        renderer.setAdjustments(new)
+        pageCount = renderer.pageCount
+        currentPage = renderer.virtualPage(of: physical)
         onCropsChange()
     }
 
@@ -122,8 +133,9 @@ final class ReaderModel: Identifiable {
     }
 
     func follow(_ link: PageLink) {
-        jump(link.toPage)
-        arrive(link.toPage, link.toX, link.toY)
+        let page = renderer?.virtualPage(of: link.toPage, containing: CGPoint(x: link.toX, y: link.toY)) ?? link.toPage
+        jump(page)
+        arrive(page, link.toX, link.toY)
     }
 
     func reloadButtons() async {
@@ -148,7 +160,7 @@ final class ReaderModel: Identifiable {
         case .previousScore: _ = onFlip(.previous, nil)
         case .partialTurn: turn(.next)
         case .fullTurn: jump(min(pageCount - 1, currentPage + max(1, visiblePageCount)))
-        case .goTo: jump((Int(button.value) ?? 1) - 1)
+        case .goTo: show(physicalPage: (Int(button.value) ?? 1) - 1)
         case .metronome, .tempo, .pitch, .openLink: performExternal(button)
         }
     }
@@ -159,11 +171,11 @@ final class ReaderModel: Identifiable {
         return "pp. \(first)-\(first + visiblePageCount - 1) of \(pageCount)"
     }
 
-    var isCurrentPageFlagged: Bool { flaggedPages.contains(currentPage) }
+    var isCurrentPageFlagged: Bool { flaggedPages.contains(physicalPage) }
 
     func toggleFlag() {
         guard let storage, let scoreID = score.id else { return }
-        let page = currentPage
+        let page = physicalPage
         let flag = !flaggedPages.contains(page)
         if flag { flaggedPages.insert(page) } else { flaggedPages.remove(page) }
         Task { try? await storage.setFlag(flag, page: page, scoreID: scoreID) }
@@ -177,7 +189,7 @@ final class ReaderModel: Identifiable {
         guard position.page != currentPage else { return }
         currentPage = position.page
         DebugLog.write("page \(position.page + 1)/\(pageCount) of \(score.title)")
-        onPageChange(position.page)
+        onPageChange(physicalPage)
     }
 
     private func neighbour(offset: Int) -> Score? {
@@ -195,5 +207,6 @@ final class ReaderModel: Identifiable {
         pageCount = loaded?.pageCount ?? 0
         currentPage = min(currentPage, max(0, pageCount - 1))
         isLoading = false
+        if storage != nil { Task { await reloadAdjustments() } }
     }
 }

@@ -300,23 +300,23 @@ struct BookmarksMenu: View {
     }
 
     private func jump(to page: Int) {
-        model?.jump(page)
+        model?.show(physicalPage: page)
         shell.dismissMenu()
     }
 
     private func newBookmark() {
         guard let model else { return }
-        shell.present(.bookmark(BookmarkDraft(score: model.score, pageCount: model.pageCount, page: model.currentPage)), keepingMenu: true)
+        shell.present(.bookmark(BookmarkDraft(score: model.score, pageCount: model.physicalPageCount, page: model.physicalPage)), keepingMenu: true)
     }
 
     private func edit(_ bookmark: PageBookmark) {
         guard let model else { return }
-        shell.present(.bookmark(BookmarkDraft(score: model.score, pageCount: model.pageCount, bookmark: bookmark)), keepingMenu: true)
+        shell.present(.bookmark(BookmarkDraft(score: model.score, pageCount: model.physicalPageCount, bookmark: bookmark)), keepingMenu: true)
     }
 
     private func flagCurrentPage() {
         guard let model else { return }
-        Task { await app.toggleFlag(on: model.score, page: model.currentPage) }
+        Task { await app.toggleFlag(on: model.score, page: model.physicalPage) }
     }
 
     private func deleteBookmarks(_ doomed: [PageBookmark]) {

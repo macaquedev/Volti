@@ -95,33 +95,34 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
         didSet { panGestureRecognizer.minimumNumberOfTouches = isEditingAnnotations ? 2 : 1 }
     }
 
-    func setMarkers(links: [PageLink], buttons: [PageButton], crops: [CGRect], actions: MarkerActions) {
+    func setMarkers(links: [PageLink], buttons: [PageButton], frames: [PageFrame], actions: MarkerActions) {
         host.subviews.compactMap { $0 as? PageMarker }.forEach { $0.removeFromSuperview() }
-        for (index, page) in pages.enumerated() {
+        for index in pages.indices {
             let diameter = PageMarker.diameter(forPageWidth: slots[index].frame.width)
-            for link in links where link.fromPage == page {
+            let frame = frames[index]
+            for link in links where frame.shows(page: link.fromPage, x: link.fromX, y: link.fromY) {
                 let dot = PageMarker.link(link, diameter: diameter, actions: actions)
-                dot.center = position(x: link.fromX, y: link.fromY, slot: index, crop: crops[index])
+                dot.center = position(x: link.fromX, y: link.fromY, slot: index, frame: frame)
                 host.addSubview(dot)
             }
-            for button in buttons where button.page == page {
+            for button in buttons where frame.shows(page: button.page, x: button.x, y: button.y) {
                 let dot = PageMarker.button(button, diameter: diameter, actions: actions)
-                dot.center = position(x: button.x, y: button.y, slot: index, crop: crops[index])
+                dot.center = position(x: button.x, y: button.y, slot: index, frame: frame)
                 host.addSubview(dot)
             }
         }
     }
 
-    private func position(x: Double, y: Double, slot index: Int, crop: CGRect) -> CGPoint {
+    private func position(x: Double, y: Double, slot index: Int, frame: PageFrame) -> CGPoint {
         let slot = slots[index]
-        return CGPoint(x: slot.frame.minX + slot.frame.width * (x - crop.minX) / crop.width,
-                       y: slot.frame.minY + slot.frame.height * (y - crop.minY) / crop.height)
+        let point = frame.viewPoint(x: x, y: y)
+        return CGPoint(x: slot.frame.minX + slot.frame.width * point.x, y: slot.frame.minY + slot.frame.height * point.y)
     }
 
     /// Fades an orange dot over a link's destination, scrolling it to mid-screen when the page is taller than the view.
-    func flashArrival(page: Int, x: Double, y: Double, crops: [CGRect]) {
+    func flashArrival(page: Int, x: Double, y: Double, frames: [PageFrame]) {
         guard let index = pages.firstIndex(of: page) else { return }
-        let centre = position(x: x, y: y, slot: index, crop: crops[index])
+        let centre = position(x: x, y: y, slot: index, frame: frames[index])
         let diameter = PageMarker.diameter(forPageWidth: slots[index].frame.width)
         if maxOffsetY > 0 {
             let scaled = centre.y * zoomScale

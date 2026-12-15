@@ -250,8 +250,9 @@ private struct LayerPageThumbnail: View {
         .task(id: page) {
             guard let renderer = reader.renderer else { return }
             let pixels = CGSize(width: LayersMetrics.thumbnail.width * 3, height: LayersMetrics.thumbnail.height * 3)
-            image = renderer.cachedPreview(index: page)
-            if let rendered = await renderer.preview(index: page, pixelSize: pixels) { image = rendered }
+            let shown = renderer.virtualPage(of: page)
+            image = renderer.cachedPreview(index: shown)
+            if let rendered = await renderer.preview(index: shown, pixelSize: pixels) { image = rendered }
         }
     }
 }
