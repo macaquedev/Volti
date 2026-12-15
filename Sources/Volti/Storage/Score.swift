@@ -12,6 +12,7 @@ struct Score: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistab
     var addedAt: Date
     var lastOpenedAt: Date?
     var lastPage: Int
+    var lastHalf: Int = 0
     var sha256: String
     var fileSize: Int64
     var modifiedAt: Date

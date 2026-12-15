@@ -86,5 +86,8 @@ enum ReaderMigrations {
                 t.add(column: "split", .double)
             }
         }
+        migrator.registerMigration("reader-last-half") { db in
+            try db.alter(table: "score") { t in t.add(column: "lastHalf", .integer).notNull().defaults(to: 0) }
+        }
     }
 }

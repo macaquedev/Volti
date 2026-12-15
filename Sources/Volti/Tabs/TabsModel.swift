@@ -128,9 +128,9 @@ final class TabsModel {
         preload(around: score, in: queue)
         if let id = score.id {
             let store = store
-            model.pageSaver = PageSaver { page in try? await store.saveLastPage(page, for: id) }
-            model.onPageChange = { [weak model, weak self] page in
-                model?.pageSaver?.schedule(page)
+            model.pageSaver = PageSaver { position in try? await store.saveLastPosition(position, for: id) }
+            model.onPageChange = { [weak model, weak self] position in
+                model?.pageSaver?.schedule(position)
                 self?.onPageTurn()
             }
         }

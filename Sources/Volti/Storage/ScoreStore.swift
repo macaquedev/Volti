@@ -149,9 +149,9 @@ actor ScoreStore {
         }
     }
 
-    func saveLastPage(_ page: Int, for scoreID: Int64) throws {
+    func saveLastPosition(_ position: LastPosition, for scoreID: Int64) throws {
         try dbQueue.write { db in
-            try db.execute(sql: "UPDATE score SET lastPage = ? WHERE id = ?", arguments: [page, scoreID])
+            try db.execute(sql: "UPDATE score SET lastPage = ?, lastHalf = ? WHERE id = ?", arguments: [position.page, position.half, scoreID])
         }
     }
 

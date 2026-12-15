@@ -40,12 +40,14 @@ final class ReaderModel: Identifiable {
     /// The previous score's last view, for the reader to turn away from when this score was flipped to.
     @ObservationIgnored var incomingTurn: (snapshot: CGImage, direction: TurnDirection)?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
-    @ObservationIgnored var onPageChange: (Int) -> Void = { _ in }
+    @ObservationIgnored var onPageChange: (LastPosition) -> Void = { _ in }
+    @ObservationIgnored private var restoredHalf: Int
 
     init(score: Score, url: URL, queue: [Score], startPage: Int? = nil, renderer preloaded: PageRenderer? = nil) {
         self.score = score
         self.queue = queue
         currentPage = startPage ?? score.lastPage
+        restoredHalf = startPage == nil ? score.lastHalf : 0
         if let preloaded {
             adopt(preloaded)
         } else {
@@ -85,13 +87,25 @@ final class ReaderModel: Identifiable {
             DebugLog.write("adjustments load failed: \(error)")
             return
         }
-        guard stored != renderer.adjustmentsInUse else { return }
-        applyAdjustments(stored, to: renderer)
+        if stored != renderer.adjustmentsInUse { applyAdjustments(stored, to: renderer) }
+        restoreHalf(in: renderer)
+    }
+
+    private func restoreHalf(in renderer: PageRenderer) {
+        defer { restoredHalf = 0 }
+        guard restoredHalf > 0 else { return }
+        let first = renderer.virtualPage(of: renderer.physical(of: currentPage))
+        let target = first + restoredHalf
+        if target < renderer.pageCount, renderer.physical(of: target) == renderer.physical(of: first) { currentPage = target }
     }
 
     var adjustments: PageAdjustments { renderer?.adjustmentsInUse ?? PageAdjustments() }
 
     var physicalPageCount: Int { renderer?.physicalCount ?? pageCount }
+    var lastPosition: LastPosition {
+        let physical = physicalPage
+        return LastPosition(page: physical, half: max(0, currentPage - (renderer?.virtualPage(of: physical) ?? currentPage)))
+    }
     var physicalPage: Int { renderer?.physical(of: currentPage) ?? currentPage }
 
     /// Persists and shows new adjustments. Nothing is rewritten in the PDF.
@@ -189,7 +203,7 @@ final class ReaderModel: Identifiable {
         guard position.page != currentPage else { return }
         currentPage = position.page
         DebugLog.write("page \(position.page + 1)/\(pageCount) of \(score.title)")
-        onPageChange(physicalPage)
+        onPageChange(lastPosition)
     }
 
     private func neighbour(offset: Int) -> Score? {
