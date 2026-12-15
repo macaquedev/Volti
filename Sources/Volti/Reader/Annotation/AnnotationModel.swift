@@ -41,7 +41,7 @@ final class AnnotationModel {
     var showsStampPanel = false
     var eraserWidth: CGFloat = {
         let stored = UserDefaults.standard.double(forKey: "annotation.eraserWidth")
-        return stored > 0 ? stored : PKEraserTool.EraserType.bitmap.defaultWidth
+        return stored > 0 ? stored : 20
     }() {
         didSet {
             UserDefaults.standard.set(Double(eraserWidth), forKey: "annotation.eraserWidth")

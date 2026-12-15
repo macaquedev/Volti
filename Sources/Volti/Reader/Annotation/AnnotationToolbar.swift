@@ -250,7 +250,7 @@ private struct EraserSizePopover: View {
                 .accessibilityIdentifier("annotation.eraser.size")
             Circle()
                 .fill(Theme.annotationBar.accent)
-                .frame(width: 8 + annotations.eraserWidth * 0.3, height: 8 + annotations.eraserWidth * 0.3)
+                .frame(width: 8 + annotations.eraserWidth * 0.45, height: 8 + annotations.eraserWidth * 0.45)
                 .frame(width: 30, height: 30)
         }
         .padding(.horizontal, 18)
