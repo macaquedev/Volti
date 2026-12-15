@@ -8,6 +8,7 @@ struct RootView: View {
     @Environment(ViewingSettings.self) private var settings
     @Environment(FaceGestureEngine.self) private var faceEngine
     @Environment(LibraryModel.self) private var library
+    @Environment(UsageTracker.self) private var usage
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
@@ -50,6 +51,7 @@ struct RootView: View {
             refreshReaderState()
         }
         .onChange(of: tabs.activeID) { refreshReaderState() }
+        .onChange(of: usage.hasConsent) { refreshReaderState() }
         .onChange(of: settings.keepAwake) { refreshReaderState() }
         .onChange(of: shell.menu) { _, menu in if menu == nil { tabs.active?.reclaimKeyboardFocus() } }
         .onChange(of: shell.readerRequest) { _, request in
@@ -83,6 +85,7 @@ struct RootView: View {
 
     private func refreshReaderState() {
         let isReading = tabs.active != nil && scenePhase == .active
+        usage.sync(scoreID: tabs.active?.score.id, reading: isReading)
         faceEngine.setReaderVisible(isReading)
         UIApplication.shared.isIdleTimerDisabled = isReading && settings.keepAwake
     }

@@ -14,6 +14,7 @@ final class AppModel {
     let settings = ViewingSettings()
     let shell = ShellModel()
     let tabs: TabsModel
+    let usage: UsageTracker
     let faceEngine = FaceGestureEngine()
     let audio = AudioToolsModel()
     var errorMessage: String?
@@ -33,6 +34,8 @@ final class AppModel {
         collections = CollectionsStore(dbQueue: queue)
         sidecar = LibrarySidecar(dbQueue: queue, documentsURL: documents)
         tabs = TabsModel(store: store, shell: shell)
+        usage = UsageTracker(store: UsageStore(dbQueue: queue))
+        tabs.onPageTurn = { [weak usage] in usage?.pageTurned() }
         faceEngine.onTurn = { [weak tabs] direction in tabs?.active?.turn(direction) }
         tabs.runExternalButton = { [audio] button in
             switch button.action {

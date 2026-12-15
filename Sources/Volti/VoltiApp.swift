@@ -12,6 +12,7 @@ struct VoltiApp: App {
                 .environment(app.settings)
                 .environment(app.shell)
                 .environment(app.tabs)
+                .environment(app.usage)
                 .environment(app.faceEngine)
                 .environment(app.audio)
                 #if VOLTI_REMOTE

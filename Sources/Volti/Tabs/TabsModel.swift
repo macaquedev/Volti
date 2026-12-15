@@ -118,6 +118,7 @@ final class TabsModel {
         }
     }
 
+    @ObservationIgnored var onPageTurn: () -> Void = {}
     @ObservationIgnored var runExternalButton: (PageButton) -> Void = { _ in }
 
     private func makeModel(_ score: Score, queue: [Score], startPage: Int?) -> ReaderModel {
@@ -128,7 +129,10 @@ final class TabsModel {
         if let id = score.id {
             let store = store
             model.pageSaver = PageSaver { page in try? await store.saveLastPage(page, for: id) }
-            model.onPageChange = { [weak model] page in model?.pageSaver?.schedule(page) }
+            model.onPageChange = { [weak model, weak self] page in
+                model?.pageSaver?.schedule(page)
+                self?.onPageTurn()
+            }
         }
         model.attach(storage: ReaderStorage(dbQueue: store.dbQueue, pdfSync: store.pdfSync))
         model.onToggleControls = { [shell] in shell.toggleControls() }
