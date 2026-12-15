@@ -528,7 +528,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     /// and its flap composed in the background; the turn then shows that canvas as is.
     private func preparePrevious() {
         guard let canvas, !canvas.isZoomed else { return }
-        let scrolls = layout(half: false).scrollsLandscape
+        let scrolls = layout(half: false).scrollsPages
         if scrolls && !canvas.isAtTop { return }
         guard let previous = rules.previous(before: position) else { return }
         let spread = geometry(for: previous, anchor: scrolls ? .bottom : .top)
@@ -596,7 +596,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     func turn(_ direction: TurnDirection) {
         guard let canvas else { return }
-        let scrolls = layout(half: false).scrollsLandscape
+        let scrolls = layout(half: false).scrollsPages
         switch direction {
         case .next:
             if scrolls && !canvas.isAtBottom {
@@ -670,7 +670,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     private func curlStart() -> (direction: TurnDirection, origin: PageCurlView.Origin, target: ReadingPosition)? {
         guard options.pageTransition == .curl, curlTurn == nil, let canvas, !canvas.isZoomed,
-              !layout(half: false).scrollsLandscape else { return nil }
+              !layout(half: false).scrollsPages else { return nil }
         let translation = curlPan.translation(in: view)
         let location = curlPan.location(in: view)
         let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)

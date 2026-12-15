@@ -10,8 +10,7 @@ struct SpreadGeometry: Equatable {
 enum ScrollAnchor { case top, bottom }
 
 struct SpreadLayout {
-    static let standardAspect: CGFloat = 0.75
-    static let zoomedScale: CGFloat = 1.12
+    static let portraitSideMargin: CGFloat = 3
     static let landscapeScrollTopPad: CGFloat = 32
     static let landscapeScrollBottomPad: CGFloat = 25.5
 
@@ -23,6 +22,8 @@ struct SpreadLayout {
     var usesTwoUp: Bool { isLandscape && options.twoUp }
     var usesHalfPage: Bool { !isLandscape && options.halfPageTurns }
     var scrollsLandscape: Bool { isLandscape && options.landscapeScroll && !usesTwoUp }
+    var scrollsPortrait: Bool { !isLandscape && !usesHalfPage }
+    var scrollsPages: Bool { scrollsLandscape || scrollsPortrait }
 
     func rules(pageCount: Int) -> PagingRules {
         PagingRules(pageCount: pageCount, isTwoUp: usesTwoUp, isHalfPage: usesHalfPage)
@@ -40,16 +41,7 @@ struct SpreadLayout {
     }
 
     private func pageSize(aspect: CGFloat, in box: CGSize) -> CGSize {
-        switch options.displayMode {
-        case .standard:
-            let sheet = fitted(Self.standardAspect, in: box)
-            return fitted(aspect, in: sheet)
-        case .bestFit:
-            return fitted(aspect, in: box)
-        case .zoomed:
-            let size = fitted(aspect, in: box)
-            return CGSize(width: size.width * Self.zoomedScale, height: size.height * Self.zoomedScale)
-        }
+        fitted(aspect, in: box)
     }
 
     private func twoUpGeometry(_ aspects: [CGFloat]) -> SpreadGeometry {
@@ -83,6 +75,14 @@ struct SpreadLayout {
             let content = CGSize(width: container.width, height: max(padded, container.height))
             let frame = CGRect(x: 0, y: Self.landscapeScrollTopPad, width: size.width, height: size.height)
             let offset = CGPoint(x: 0, y: anchor == .bottom ? max(0, content.height - container.height) : 0)
+            return SpreadGeometry(content: content, frames: [frame], offset: offset, scrollsVertically: true)
+        }
+        if scrollsPortrait {
+            let width = container.width - 2 * Self.portraitSideMargin
+            let size = CGSize(width: width, height: width / aspect)
+            let content = CGSize(width: container.width, height: max(size.height, container.height))
+            let frame = CGRect(origin: CGPoint(x: Self.portraitSideMargin, y: 0), size: size)
+            let offset = CGPoint(x: 0, y: max(0, content.height - container.height))
             return SpreadGeometry(content: content, frames: [frame], offset: offset, scrollsVertically: true)
         }
         return centeredSingle(pageSize(aspect: aspect, in: container))
