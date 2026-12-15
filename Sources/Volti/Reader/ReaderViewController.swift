@@ -798,6 +798,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     @objc private func reclaimFocus() { becomeFirstResponder() }
 
     override var keyCommands: [UIKeyCommand]? {
+        guard editor?.isEditingText != true else { return nil }
         let next = [UIKeyCommand.inputRightArrow, UIKeyCommand.inputDownArrow, " ", "\r", UIKeyCommand.inputPageDown]
         let previous = [UIKeyCommand.inputLeftArrow, UIKeyCommand.inputUpArrow, UIKeyCommand.inputPageUp]
         return next.map { makeCommand($0, #selector(handleNextKey)) }

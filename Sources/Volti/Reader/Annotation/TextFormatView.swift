@@ -15,12 +15,17 @@ struct TextFormatView: View {
         RGBA(red: 0.95, green: 0.55, blue: 0.1), RGBA(red: 0.1, green: 0.6, blue: 0.2), .blue,
     ]
 
+    private static func nearestSize(toUnits units: Double) -> Double {
+        let points = units / TextStyleDefaults.unitsPerPoint
+        return sizes.min { abs($0 - points) < abs($1 - points) } ?? 16
+    }
+
     init(mark: AnnotationMark, annotations: AnnotationModel) {
         self.mark = mark
         self.annotations = annotations
         _family = State(initialValue: mark.fontFamily)
         _style = State(initialValue: mark.fontStyle)
-        _size = State(initialValue: mark.size)
+        _size = State(initialValue: Self.nearestSize(toUnits: mark.size))
         _colour = State(initialValue: mark.colour)
     }
 
@@ -73,7 +78,7 @@ struct TextFormatView: View {
     }
 
     private func apply() {
-        annotations.restyleMark(current, size: size, colour: RGBA(hex: colour), family: family, style: style)
+        annotations.restyleMark(current, size: size * TextStyleDefaults.unitsPerPoint, colour: RGBA(hex: colour), family: family, style: style)
     }
 
     private var current: AnnotationMark {
@@ -83,14 +88,17 @@ struct TextFormatView: View {
 
 @MainActor
 enum TextStyleDefaults {
-    private static let sizeKey = "annotation.text.size"
+    /// forScore sizes text in PDF points; a letter page is 612 points wide.
+    static let unitsPerPoint = Double(AnnotationSpace.width) / 612
+    static let defaultPoints = 16.0
+    private static let sizeKey = "annotation.text.points"
     private static let colourKey = "annotation.text.colour"
     private static let familyKey = "annotation.text.family"
     private static let styleKey = "annotation.text.style"
 
     static var size: Double {
         let stored = UserDefaults.standard.double(forKey: sizeKey)
-        return stored > 0 ? stored : 26
+        return (stored > 0 ? stored : defaultPoints) * unitsPerPoint
     }
 
     static var colour: RGBA {
