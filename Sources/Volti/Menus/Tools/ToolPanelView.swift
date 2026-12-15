@@ -74,10 +74,7 @@ struct ToolPanelView: View {
         case .dashboard: DashboardTool()
         case .rearrange: EmptyView()
         case .share: EmptyView()
-        case .links: LinksTool()
-        case .buttons:
-            ToolInfo(symbol: tool.symbol, message: "Buttons are tappable spots that open another score, a bookmark or a web page.",
-                     status: "Not available yet in Volti.")
+        case .links, .buttons: EmptyView()
         case .crop: EmptyView()
         case .cue:
             ToolInfo(symbol: tool.symbol, message: "Cue lets one iPad turn pages or open scores on others nearby.",

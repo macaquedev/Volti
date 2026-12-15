@@ -38,6 +38,12 @@ struct PanelHost: View {
         case .tool(.crop):
             CropScreen()
                 .panelSurface()
+        case .tool(.links):
+            LinksScreen()
+                .panelSurface()
+        case .tool(.buttons):
+            ButtonsScreen()
+                .panelSurface()
         case .tool(.share):
             ShareSheetFrame { ShareSheet() }
         case .tool(let tool):
