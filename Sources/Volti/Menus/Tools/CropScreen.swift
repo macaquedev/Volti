@@ -28,7 +28,7 @@ struct CropScreen: View {
             }
             .background(Theme.panel.card.ignoresSafeArea())
             .onAppear {
-                page = reader.currentPage
+                page = reader.physicalPage
                 staged = reader.adjustments
             }
             .task(id: page) { await loadImage(reader) }
