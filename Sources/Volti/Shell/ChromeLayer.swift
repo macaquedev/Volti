@@ -19,7 +19,7 @@ struct ChromeLayer: View {
     private var showsUtilityPanel: Bool { showsReadingChrome && shell.menu == .audio }
 
     private var state: ChromeState {
-        ChromeState(reading: showsReadingChrome, annotating: editingAnnotations != nil, utilityPanel: showsUtilityPanel)
+        ChromeState(reading: showsReadingChrome, annotating: editingAnnotations != nil, utilityPanel: showsUtilityPanel, hasScore: !tabs.isEmpty)
     }
 
     @State private var shownState = ChromeState()
@@ -80,8 +80,11 @@ private struct ChromeState: Equatable {
     var reading = true
     var annotating = false
     var utilityPanel = false
+    var hasScore = false
 
     func animation(to new: ChromeState) -> Animation? {
+        // The first score opens during launch, when an animated removal can stall and strand the title bar.
+        if !hasScore, new.hasScore { return nil }
         if annotating != new.annotating { return new.annotating ? Motion.annotateEnter : Motion.annotateExit }
         if utilityPanel != new.utilityPanel { return new.utilityPanel ? Motion.utilityPanelOpen : Motion.utilityPanelClose }
         return Motion.chrome
