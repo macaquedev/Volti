@@ -71,7 +71,7 @@ struct ToolPanelView: View {
         case .templates: TemplatesTool()
         case .piano: PianoTool()
         case .record: RecordTool()
-        case .dashboard: DashboardTool()
+        case .dashboard: EmptyView()
         case .rearrange: EmptyView()
         case .share: EmptyView()
         case .links, .buttons: EmptyView()

@@ -44,6 +44,9 @@ struct PanelHost: View {
         case .tool(.buttons):
             ButtonsScreen()
                 .panelSurface()
+        case .tool(.dashboard):
+            DashboardScreen()
+                .panelSurface()
         case .tool(.share):
             ShareSheetFrame { ShareSheet() }
         case .tool(let tool):
