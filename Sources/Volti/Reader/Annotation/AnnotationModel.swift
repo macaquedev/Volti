@@ -139,16 +139,17 @@ final class AnnotationModel {
             marks: marks(layerID: id, page: page))
     }
 
-    func overlayImage(frame: PageFrame, size: CGSize, scale: CGFloat, ink: InkLayer = .everything) -> UIImage? {
-        overlayImage(page: frame.physical, size: size, scale: scale, crop: frame.region, angle: frame.angle, ink: ink)
+    func overlayImage(frame: PageFrame, size: CGSize, scale: CGFloat, ink: InkLayer = .everything, editorShown: Bool = true) -> UIImage? {
+        overlayImage(page: frame.physical, size: size, scale: scale, crop: frame.region, angle: frame.angle, ink: ink, editorShown: editorShown)
     }
 
     func overlayImage(
-        page: Int, size: CGSize, scale: CGFloat, crop: CGRect = PageCrop.full, angle: Double = 0, ink: InkLayer = .everything
+        page: Int, size: CGSize, scale: CGFloat, crop: CGRect = PageCrop.full, angle: Double = 0, ink: InkLayer = .everything,
+        editorShown: Bool = true
     ) -> UIImage? {
         let ordered = scoreLayers + pageLayers(page)
         let contents = ordered.filter(\.isVisible).map { layer in
-            let isLive = isEditing && page == editingPage && layer.id == activeLayerID
+            let isLive = editorShown && isEditing && page == editingPage && layer.id == activeLayerID
             return content(of: layer, page: page, includingLive: !isLive)
         }
         return AnnotationRenderer.image(of: contents, size: size, scale: scale, background: ink == .highlighterOnly || !hidesPDF ? nil : Theme.page.paperUIColor, crop: crop, angle: angle, ink: ink)

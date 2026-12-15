@@ -96,7 +96,10 @@ final class ReaderModel: Identifiable {
         guard restoredHalf > 0 else { return }
         let first = renderer.virtualPage(of: renderer.physical(of: currentPage))
         let target = first + restoredHalf
-        if target < renderer.pageCount, renderer.physical(of: target) == renderer.physical(of: first) { currentPage = target }
+        if target < renderer.pageCount, renderer.physical(of: target) == renderer.physical(of: first) {
+            currentPage = target
+            jump(target)
+        }
     }
 
     var adjustments: PageAdjustments { renderer?.adjustmentsInUse ?? PageAdjustments() }

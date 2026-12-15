@@ -333,8 +333,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         for (index, page) in target.pages.enumerated() {
             let overlay = target.annotationSlots[index]
             let frame = renderer.frame(of: page)
-            overlay.image = annotations.overlayImage(frame: frame, size: overlay.bounds.size, scale: scale, ink: .withoutHighlighter)
-            target.highlightSlots[index].image = annotations.overlayImage(frame: frame, size: overlay.bounds.size, scale: scale, ink: .highlighterOnly)
+            let editorShown = page == position.page
+            overlay.image = annotations.overlayImage(frame: frame, size: overlay.bounds.size, scale: scale, ink: .withoutHighlighter, editorShown: editorShown)
+            target.highlightSlots[index].image = annotations.overlayImage(frame: frame, size: overlay.bounds.size, scale: scale, ink: .highlighterOnly, editorShown: editorShown)
         }
         editor?.reloadImage()
     }
