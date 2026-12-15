@@ -17,7 +17,11 @@ final class ReaderModel: Identifiable {
     var queue: [Score] = []
     private(set) var flaggedPages: Set<Int> = []
     private(set) var links: [PageLink] = []
+    private(set) var buttons: [PageButton] = []
     @ObservationIgnored var onLinksChange: () -> Void = {}
+    @ObservationIgnored var onButtonsChange: () -> Void = {}
+    @ObservationIgnored var arrive: (_ page: Int, _ x: Double, _ y: Double) -> Void = { _, _, _ in }
+    @ObservationIgnored var performExternal: (PageButton) -> Void = { _ in }
     @ObservationIgnored var onCropsChange: () -> Void = {}
     @ObservationIgnored private(set) var storage: ReaderStorage?
     @ObservationIgnored private(set) var annotations: AnnotationModel?
@@ -70,6 +74,7 @@ final class ReaderModel: Identifiable {
         self.annotations = annotations
         Task { flaggedPages = (try? await storage.flaggedPages(scoreID: scoreID)) ?? [] }
         Task { await reloadLinks() }
+        Task { await reloadButtons() }
         Task { await reloadCrops() }
     }
 
@@ -116,7 +121,37 @@ final class ReaderModel: Identifiable {
         Task { try? await storage.deleteLink(id: id); await reloadLinks() }
     }
 
-    func follow(_ link: PageLink) { jump(link.toPage) }
+    func follow(_ link: PageLink) {
+        jump(link.toPage)
+        arrive(link.toPage, link.toX, link.toY)
+    }
+
+    func reloadButtons() async {
+        guard let storage, let scoreID = score.id else { return }
+        buttons = (try? await storage.buttons(scoreID: scoreID)) ?? []
+        onButtonsChange()
+    }
+
+    func addButton(_ button: PageButton) {
+        guard let storage else { return }
+        Task { try? await storage.add(button); await reloadButtons() }
+    }
+
+    func deleteButton(_ button: PageButton) {
+        guard let storage, let id = button.id else { return }
+        Task { try? await storage.deleteButton(id: id); await reloadButtons() }
+    }
+
+    func press(_ button: PageButton) {
+        switch button.action {
+        case .nextScore: _ = onFlip(.next, nil)
+        case .previousScore: _ = onFlip(.previous, nil)
+        case .partialTurn: turn(.next)
+        case .fullTurn: jump(min(pageCount - 1, currentPage + max(1, visiblePageCount)))
+        case .goTo: jump((Int(button.value) ?? 1) - 1)
+        case .metronome, .tempo, .pitch, .openLink: performExternal(button)
+        }
+    }
 
     var pageRangeLabel: String {
         let first = currentPage + 1

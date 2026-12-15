@@ -88,17 +88,47 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
         didSet { panGestureRecognizer.minimumNumberOfTouches = isEditingAnnotations ? 2 : 1 }
     }
 
-    func setLinks(_ links: [PageLink], crops: [CGRect], follow: @escaping (PageLink) -> Void) {
-        host.subviews.compactMap { $0 as? LinkDot }.forEach { $0.removeFromSuperview() }
+    func setMarkers(links: [PageLink], buttons: [PageButton], crops: [CGRect], actions: MarkerActions) {
+        host.subviews.compactMap { $0 as? PageMarker }.forEach { $0.removeFromSuperview() }
         for (index, page) in pages.enumerated() {
-            let slot = slots[index], crop = crops[index]
+            let diameter = PageMarker.diameter(forPageWidth: slots[index].frame.width)
             for link in links where link.fromPage == page {
-                let dot = LinkDot(link: link, follow: follow)
-                dot.center = CGPoint(x: slot.frame.minX + slot.frame.width * (link.fromX - crop.minX) / crop.width,
-                                     y: slot.frame.minY + slot.frame.height * (link.fromY - crop.minY) / crop.height)
+                let dot = PageMarker.link(link, diameter: diameter, actions: actions)
+                dot.center = position(x: link.fromX, y: link.fromY, slot: index, crop: crops[index])
+                host.addSubview(dot)
+            }
+            for button in buttons where button.page == page {
+                let dot = PageMarker.button(button, diameter: diameter, actions: actions)
+                dot.center = position(x: button.x, y: button.y, slot: index, crop: crops[index])
                 host.addSubview(dot)
             }
         }
+    }
+
+    private func position(x: Double, y: Double, slot index: Int, crop: CGRect) -> CGPoint {
+        let slot = slots[index]
+        return CGPoint(x: slot.frame.minX + slot.frame.width * (x - crop.minX) / crop.width,
+                       y: slot.frame.minY + slot.frame.height * (y - crop.minY) / crop.height)
+    }
+
+    /// Fades an orange dot over a link's destination, scrolling it to mid-screen when the page is taller than the view.
+    func flashArrival(page: Int, x: Double, y: Double, crops: [CGRect]) {
+        guard let index = pages.firstIndex(of: page) else { return }
+        let centre = position(x: x, y: y, slot: index, crop: crops[index])
+        let diameter = PageMarker.diameter(forPageWidth: slots[index].frame.width)
+        if maxOffsetY > 0 {
+            let scaled = centre.y * zoomScale
+            setContentOffset(CGPoint(x: contentOffset.x, y: min(maxOffsetY, max(0, scaled - bounds.height / 2))), animated: false)
+        }
+        let flash = UIView(frame: CGRect(x: 0, y: 0, width: diameter, height: diameter))
+        flash.center = centre
+        flash.isUserInteractionEnabled = false
+        flash.layer.cornerRadius = diameter / 2
+        flash.backgroundColor = UIColor.systemOrange.withAlphaComponent(0.55)
+        host.addSubview(flash)
+        UIView.animate(withDuration: 1.4, delay: 0.3, options: .curveEaseIn) {
+            flash.alpha = 0
+        } completion: { _ in flash.removeFromSuperview() }
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { host }
@@ -125,22 +155,74 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
 
 final class EditingClip: UIView {}
 
-final class LinkDot: UIButton {
-    static let diameter: CGFloat = 26
+struct MarkerActions {
+    var follow: (PageLink) -> Void
+    var deleteLink: (PageLink) -> Void
+    var press: (PageButton) -> Void
+    var deleteButton: (PageButton) -> Void
+}
 
-    init(link: PageLink, follow: @escaping (PageLink) -> Void) {
-        super.init(frame: CGRect(x: 0, y: 0, width: Self.diameter, height: Self.diameter))
-        backgroundColor = UIColor.systemBlue.withAlphaComponent(0.8)
-        layer.cornerRadius = Self.diameter / 2
-        layer.borderWidth = 2
-        layer.borderColor = UIColor.white.cgColor
-        accessibilityLabel = "Link to page \(link.toPage + 1)"
-        addAction(UIAction { _ in follow(link) }, for: .touchUpInside)
+final class PageMarker: UIButton {
+    static func diameter(forPageWidth width: CGFloat) -> CGFloat { min(88, max(34, width * 0.07)) }
+
+    static func link(_ link: PageLink, diameter: CGFloat, actions: MarkerActions) -> PageMarker {
+        let marker = PageMarker(diameter: diameter)
+        marker.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.4)
+        marker.layer.borderWidth = 1
+        marker.layer.borderColor = UIColor.systemBlue.withAlphaComponent(0.6).cgColor
+        marker.accessibilityLabel = "Link to page \(link.toPage + 1)"
+        marker.addAction(UIAction { _ in actions.follow(link) }, for: .touchUpInside)
+        marker.attachDeleteMenu { actions.deleteLink(link) }
+        return marker
+    }
+
+    static func button(_ button: PageButton, diameter: CGFloat, actions: MarkerActions) -> PageMarker {
+        let marker = PageMarker(diameter: diameter)
+        let colour = button.action.category.colour
+        if button.isRing {
+            marker.layer.borderWidth = 3
+            marker.layer.borderColor = colour.withAlphaComponent(0.8).cgColor
+        } else {
+            marker.backgroundColor = colour.withAlphaComponent(0.45)
+        }
+        marker.setTitle(button.label, for: .normal)
+        marker.setTitleColor(.label, for: .normal)
+        marker.titleLabel?.font = .systemFont(ofSize: diameter * 0.4, weight: .semibold)
+        marker.titleLabel?.adjustsFontSizeToFitWidth = true
+        marker.accessibilityLabel = button.label.isEmpty ? button.action.title : button.label
+        marker.addAction(UIAction { _ in actions.press(button) }, for: .touchUpInside)
+        marker.attachDeleteMenu { actions.deleteButton(button) }
+        return marker
+    }
+
+    private init(diameter: CGFloat) {
+        super.init(frame: CGRect(x: 0, y: 0, width: diameter, height: diameter))
+        layer.cornerRadius = diameter / 2
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    private func attachDeleteMenu(_ delete: @escaping () -> Void) {
+        let confirm = UIMenu(title: "Delete\u{2026}", image: UIImage(systemName: "trash"), options: .destructive, children: [
+            UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in delete() },
+            UIAction(title: "Cancel", image: UIImage(systemName: "trash.slash")) { _ in }
+        ])
+        menu = UIMenu(children: [confirm])
+        showsMenuAsPrimaryAction = false
+    }
 }
 
+extension ButtonAction.Category {
+    var colour: UIColor {
+        switch self {
+        case .metronome: .systemRed
+        case .tempo: .systemOrange
+        case .pitch: .systemGreen
+        case .navigation: .systemPurple
+        case .link: .systemGray
+        }
+    }
+}
 
 private final class GutterShadow: UIView {
     static let halfWidth: CGFloat = 7

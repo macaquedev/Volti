@@ -58,6 +58,13 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             self.preparedPrevious = nil
             self.showLinks(on: canvas)
         }
+        model.onButtonsChange = model.onLinksChange
+        model.arrive = { [weak self] page, x, y in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                guard let self, let canvas = self.canvas else { return }
+                canvas.flashArrival(page: page, x: x, y: y, crops: canvas.pages.map(self.renderer.crop(of:)))
+            }
+        }
         model.onCropsChange = { [weak self] in
             guard let self, self.laidOutSize != .zero else { return }
             self.preparedPrevious = nil
@@ -297,7 +304,10 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     }
 
     private func showLinks(on target: PageCanvas) {
-        target.setLinks(model.links, crops: target.pages.map(renderer.crop(of:))) { [weak model] in model?.follow($0) }
+        let actions = MarkerActions(
+            follow: { [weak model] in model?.follow($0) }, deleteLink: { [weak model] in model?.deleteLink($0) },
+            press: { [weak model] in model?.press($0) }, deleteButton: { [weak model] in model?.deleteButton($0) })
+        target.setMarkers(links: model.links, buttons: model.buttons, crops: target.pages.map(renderer.crop(of:)), actions: actions)
     }
 
     private func profileTurn(_ body: (TurnProfiler) -> Void) {

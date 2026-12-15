@@ -50,6 +50,19 @@ enum ReaderMigrations {
                 t.column("toY", .double).notNull()
             }
         }
+        migrator.registerMigration("reader-page-buttons") { db in
+            try db.create(table: "pageButton") { t in
+                t.autoIncrementedPrimaryKey("id")
+                t.column("scoreID", .integer).notNull().indexed().references("score", onDelete: .cascade)
+                t.column("page", .integer).notNull()
+                t.column("x", .double).notNull()
+                t.column("y", .double).notNull()
+                t.column("action", .text).notNull()
+                t.column("value", .text).notNull()
+                t.column("label", .text).notNull()
+                t.column("isRing", .boolean).notNull()
+            }
+        }
         migrator.registerMigration("reader-page-crops") { db in
             try db.create(table: "pageCrop") { t in
                 t.column("scoreID", .integer).notNull().indexed().references("score", onDelete: .cascade)

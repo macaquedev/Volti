@@ -34,6 +34,15 @@ final class AppModel {
         sidecar = LibrarySidecar(dbQueue: queue, documentsURL: documents)
         tabs = TabsModel(store: store, shell: shell)
         faceEngine.onTurn = { [weak tabs] direction in tabs?.active?.turn(direction) }
+        tabs.runExternalButton = { [audio] button in
+            switch button.action {
+            case .metronome: audio.mode = audio.mode == .off ? .both : .off
+            case .tempo: if let bpm = Double(button.value) { audio.tempo = min(AudioToolsModel.tempoRange.upperBound, max(AudioToolsModel.tempoRange.lowerBound, bpm)) }
+            case .pitch: audio.togglePitch()
+            case .openLink: if let url = URL(string: button.value) { UIApplication.shared.open(url) }
+            default: break
+            }
+        }
         audio.onAutoturn = { [weak tabs] in tabs?.active?.turn(.next) }
         Task { [store, sidecar] in
             await store.pdfSync.start()

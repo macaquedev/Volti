@@ -118,6 +118,8 @@ final class TabsModel {
         }
     }
 
+    @ObservationIgnored var runExternalButton: (PageButton) -> Void = { _ in }
+
     private func makeModel(_ score: Score, queue: [Score], startPage: Int?) -> ReaderModel {
         let model = ReaderModel(
             score: score, url: store.fileURL(for: score), queue: queue, startPage: startPage,
@@ -132,6 +134,7 @@ final class TabsModel {
         model.onToggleControls = { [shell] in shell.toggleControls() }
         model.onShowDisplayOptions = { [shell] in shell.showDisplayOptionsFromPage() }
         model.onAnnotate = { [shell] in shell.dismissMenu() }
+        model.performExternal = { [weak self] in self?.runExternalButton($0) }
         model.onFlip = { [weak self, weak model] direction, snapshot in
             guard let self, let model else { return false }
             return flip(direction, snapshot: snapshot, from: model)

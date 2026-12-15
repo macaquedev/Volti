@@ -202,6 +202,7 @@ final class RemoteRouter {
             app.shell.controlsVisible = true
         case "openScore": detail = try openScore(args.first as? String)
         case "goToPage": try goToPage(args.first)
+        case "deleteButton": try deleteButton(titled: args.first as? String)
         case "importForScore": detail = try await importForScore(args.first as? String)
         case "listScores": detail = ["scores": app.library.scoresByTitle.map(\.title)]
         case "addTestImageLayer": detail = try addTestImageLayer()
@@ -289,6 +290,13 @@ final class RemoteRouter {
     }
 
     /// Pages are 1-based, matching the "p. N of M" shown in the title bar.
+    /// Deletes the first page button whose action title matches, for removing a test button the pointer cannot reach.
+    private func deleteButton(titled title: String?) throws {
+        let reader = try reader()
+        guard let button = reader.buttons.first(where: { $0.action.title == title }) else { throw CommandError(message: "no such button") }
+        reader.deleteButton(button)
+    }
+
     private func goToPage(_ argument: Any?) throws {
         guard let page = (argument as? NSNumber)?.intValue else { throw CommandError(message: "goToPage needs a number") }
         try reader().jump(page - 1)

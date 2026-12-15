@@ -35,6 +35,18 @@ struct ReaderStorage: Sendable {
         _ = try await dbQueue.write { db in try PageLink.deleteOne(db, key: id) }
     }
 
+    func buttons(scoreID: Int64) async throws -> [PageButton] {
+        try await dbQueue.read { db in try PageButton.filter(Column("scoreID") == scoreID).order(Column("id")).fetchAll(db) }
+    }
+
+    func add(_ button: PageButton) async throws {
+        try await dbQueue.write { db in var button = button; try button.insert(db) }
+    }
+
+    func deleteButton(id: Int64) async throws {
+        _ = try await dbQueue.write { db in try PageButton.deleteOne(db, key: id) }
+    }
+
     func crops(scoreID: Int64) async throws -> [Int: CGRect] {
         try await dbQueue.read { db in
             Dictionary(uniqueKeysWithValues: try PageCrop.filter(Column("scoreID") == scoreID).fetchAll(db).map { ($0.page, $0.rect) })
