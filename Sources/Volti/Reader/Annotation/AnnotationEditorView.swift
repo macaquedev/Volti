@@ -218,6 +218,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
                 usesTouchLayer = true
             }
         }
+        canvas.layer.compositingFilter = canvas.tool is PKInkingTool && model.selectedPreset?.kind == .highlighter ? "multiplyBlendMode" : nil
         touchLayer.isUserInteractionEnabled = usesTouchLayer
         canvas.isUserInteractionEnabled = !usesTouchLayer
         eraseTracker.isEnabled = model.tool == .eraser
