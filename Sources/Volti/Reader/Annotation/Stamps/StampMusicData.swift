@@ -84,3 +84,34 @@ extension StampLibrary {
         .music("dottedSixteenthRest", "Dotted Sixteenth Rest", .leland, "\u{E4E7}", scale: 0.945, offset: CGPoint(x: 0.0507, y: 0.0), dot: CGPoint(x: -0.0004, y: -0.162)),
     ]
 }
+
+extension StampLibrary {
+    private static func text(_ name: String, _ title: String, _ font: StampFont, _ text: String, scale: CGFloat) -> Stamp {
+        .music(name, title, font, text, scale: scale, offset: .zero)
+    }
+
+    private static func timeSignature(_ top: Int, _ bottom: Int) -> Stamp {
+        .music("time\(top)\(bottom)", "\(top)/\(bottom) Time", .timeSignature, "\(top)/\(bottom)", scale: 0.45, offset: .zero)
+    }
+
+    static let proStamps: [Stamp] = [
+        .music("segno", "Segno", .bravura, "\u{E047}", scale: 0.8, offset: .zero),
+        .music("coda", "Coda", .bravura, "\u{E048}", scale: 0.8, offset: .zero),
+        text("dc", "D.C.", .serifBold, "D.C.", scale: 0.36),
+        text("ds", "D.S.", .serifBold, "D.S.", scale: 0.36),
+        text("codaText", "Coda Text", .serifBold, "coda", scale: 0.4),
+        text("fine", "Fine", .serifItalic, "fine", scale: 0.5),
+        text("cresc", "Crescendo", .serifItalic, "cresc.", scale: 0.34),
+        text("dim", "Diminuendo", .serifItalic, "dim.", scale: 0.44),
+        text("rit", "Ritardando", .serifItalic, "rit.", scale: 0.55),
+        text("rall", "Rallentando", .serifItalic, "rall.", scale: 0.45),
+        .music("gClef", "Treble Clef", .bravura, "\u{E050}", scale: 0.5, offset: .zero),
+        .music("fClef", "Bass Clef", .bravura, "\u{E062}", scale: 0.9, offset: .zero),
+        .music("cClef", "C Clef", .bravura, "\u{E05C}", scale: 0.8, offset: .zero),
+        .music("commonTime", "Common Time", .bravura, "\u{E08A}", scale: 1.0, offset: .zero),
+        .music("cutTime", "Cut Time", .bravura, "\u{E08B}", scale: 1.0, offset: .zero),
+        timeSignature(4, 4), timeSignature(3, 4), timeSignature(2, 4), timeSignature(2, 2), timeSignature(3, 8),
+        timeSignature(6, 8), timeSignature(9, 8), timeSignature(12, 8), timeSignature(5, 4), timeSignature(6, 4),
+        .symbol("eyeglasses"),
+    ] + (0...9).map { text("figure\($0)", "Figure \($0)", .sans, "\($0)", scale: 0.6) }
+}

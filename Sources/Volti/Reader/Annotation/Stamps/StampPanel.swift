@@ -12,6 +12,7 @@ struct StampPanel: View {
     @State private var chosen = Set<String>()
     @State private var showsPhotos = false
     @State private var showsFiles = false
+    @State private var showsDrawing = false
     @State private var showsSymbolPrompt = false
     @State private var symbolName = ""
     @State private var photo: PhotosPickerItem?
@@ -63,6 +64,9 @@ struct StampPanel: View {
         .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
         .accessibilityIdentifier("annotation.stampPanel")
         .photosPicker(isPresented: $showsPhotos, selection: $photo, matching: .images)
+        .sheet(isPresented: $showsDrawing) {
+            StampDrawingSheet { data in use(custom.addImage(data)) }
+        }
         .onChange(of: photo) { _, item in importPhoto(item) }
         .fileImporter(isPresented: $showsFiles, allowedContentTypes: [.image]) { importFile($0) }
         .alert("Add Symbol", isPresented: $showsSymbolPrompt) {
@@ -77,7 +81,7 @@ struct StampPanel: View {
         HStack {
             Menu {
                 Section("Add Stamp") {
-                    Button("Draw", systemImage: "pencil.tip") {}.disabled(true)
+                    Button("Draw", systemImage: "pencil.tip") { showsDrawing = true }
                     Button("Photo Library", systemImage: "photo.on.rectangle") { showsPhotos = true }
                     Button("Files", systemImage: "folder") { showsFiles = true }
                     Button("Browse Images", systemImage: "photo.stack") { showsFiles = true }
@@ -103,9 +107,6 @@ struct StampPanel: View {
                 if !custom.ids.isEmpty {
                     Button("Custom") { show(custom.set) }
                         .accessibilityIdentifier("annotation.stampSet.custom")
-                }
-                ForEach(StampLibrary.comingSoonSetTitles, id: \.self) { title in
-                    Button(title) {}.disabled(true)
                 }
             } label: {
                 HStack(spacing: 4) {

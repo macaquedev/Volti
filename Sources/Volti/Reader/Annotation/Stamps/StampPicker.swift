@@ -53,11 +53,6 @@ struct StampPicker: View {
                     }
                     .accessibilityIdentifier("annotation.stampSet.\(option.id)")
                 }
-                ForEach(StampLibrary.comingSoonSetTitles, id: \.self) { title in
-                    Button("\(title) (coming soon)") {}
-                        .disabled(true)
-                        .accessibilityIdentifier("annotation.stampSet.\(title.lowercased())")
-                }
             } label: {
                 HStack(spacing: 4) {
                     Text(set.title).font(.headline)

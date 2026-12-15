@@ -2,7 +2,9 @@ import CoreGraphics
 import Foundation
 
 enum StampFont: Hashable, Sendable {
-    case bravura, leland, sans, serifItalic
+    case bravura, leland, sans, serifItalic, serifBold
+    /// Stacked time-signature digits, named by `text` as "6/8".
+    case timeSignature
     /// An upright serif numeral followed by italic letters, as in "8va".
     case ottava
     /// A shape drawn in code, named by `text`, in em units where 1000 is the stamp box.

@@ -28,6 +28,10 @@ enum StampGeometry {
             path.addPath(drawnShape(glyph.text))
             outlines[glyph] = path
             return path
+        case .timeSignature:
+            path.addPath(timeSignature(glyph.text))
+            outlines[glyph] = path
+            return path
         case .ottava:
             let numeral = String(glyph.text.prefix(1)), letters = String(glyph.text.dropFirst())
             let pen = append(Array(numeral.utf16), font: serif(italic: false) as CTFont, at: .zero, to: path)
@@ -68,8 +72,24 @@ enum StampGeometry {
         case .leland: StampFonts.font(named: "Leland", size: unit)
         case .sans: UIFont.systemFont(ofSize: unit) as CTFont
         case .serifItalic, .ottava: serif(italic: true) as CTFont
+        case .serifBold: UIFont(descriptor: UIFont.systemFont(ofSize: unit, weight: .bold).fontDescriptor.withDesign(.serif) ?? UIFont.systemFont(ofSize: unit).fontDescriptor, size: unit) as CTFont
+        case .timeSignature: StampFonts.font(named: "Bravura", size: unit)
         case .drawn: UIFont.systemFont(ofSize: unit) as CTFont
         }
+    }
+
+    private static func timeSignature(_ text: String) -> CGPath {
+        let font = StampFonts.font(named: "Bravura", size: unit)
+        let parts = text.split(separator: "/").map(String.init)
+        let result = CGMutablePath()
+        for (index, part) in parts.enumerated() {
+            let row = CGMutablePath()
+            append(part.compactMap { $0.wholeNumberValue }.map { UniChar(0xE080 + $0) }, font: font, at: .zero, to: row)
+            let box = row.boundingBoxOfPath
+            let centre = CGPoint(x: box.midX, y: index == 0 ? 250 : -250)
+            result.addPath(row, transform: CGAffineTransform(translationX: -box.midX, y: centre.y - box.midY))
+        }
+        return result
     }
 
     private static func serif(italic: Bool) -> UIFont {
