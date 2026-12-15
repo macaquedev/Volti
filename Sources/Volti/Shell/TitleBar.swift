@@ -5,8 +5,8 @@ enum TitleBarMetrics {
     static let buttonWidth: CGFloat = 56
     static let capsuleSpacing: CGFloat = 14
     static let edgeInset: CGFloat = 10
-    static let topInset: CGFloat = 8
-    static let readerClearance: CGFloat = topInset + height + 2
+    static let topInset: CGFloat = 0
+    static let readerClearance: CGFloat = height + 10
     static let iconSize: CGFloat = 23
 }
 
@@ -16,7 +16,7 @@ struct TitleBar: View {
             HStack(spacing: 0) {
                 ScoresButton()
                 MenuButton(menu: .bookmarks, symbol: "book", label: "Bookmarks", identifier: "toolbar.bookmarks") { BookmarksMenu() }
-                MenuButton(menu: .setlists, symbol: "line.3.horizontal", weight: .semibold, label: "Setlists", identifier: "toolbar.setlists") { SetlistsMenu() }
+                MenuButton(menu: .setlists, symbol: SetlistsGlyph.symbol, label: "Setlists", identifier: "toolbar.setlists") { SetlistsMenu() }
                 ServicesButton()
             }
             .padding(.horizontal, 2)
@@ -43,11 +43,35 @@ private struct ChromeIcon: View {
     var weight: Font.Weight = .regular
 
     var body: some View {
-        Image(systemName: symbol)
-            .font(.system(size: TitleBarMetrics.iconSize, weight: weight))
+        glyph
             .foregroundStyle(Theme.chrome.icon)
             .frame(width: TitleBarMetrics.buttonWidth, height: TitleBarMetrics.height)
             .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var glyph: some View {
+        if symbol == SetlistsGlyph.symbol {
+            SetlistsGlyph()
+                .stroke(style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .frame(width: 22, height: 16)
+        } else {
+            Image(systemName: symbol).font(.system(size: TitleBarMetrics.iconSize, weight: weight))
+        }
+    }
+}
+
+/// forScore's setlists glyph: three 24 pt bars, 8 pt apart, wider and airier than SF's line.3.horizontal.
+private struct SetlistsGlyph: Shape {
+    static let symbol = "line.3.horizontal"
+
+    func path(in rect: CGRect) -> Path {
+        Path { path in
+            for row in 0..<3 {
+                let y = rect.minY + rect.height * CGFloat(row) / 2
+                path.move(to: CGPoint(x: rect.minX, y: y))
+                path.addLine(to: CGPoint(x: rect.maxX, y: y))
+            }
+        }
     }
 }
 
@@ -119,7 +143,7 @@ private struct AnnotateButton: View {
         Button {
             shell.dismissMenu()
             tabs.active?.beginAnnotating()
-        } label: { ChromeIcon(symbol: "scribble.variable", weight: .medium) }
+        } label: { ChromeIcon(symbol: "scribble.variable") }
             .buttonStyle(.plain)
             .disabled(tabs.active == nil)
             .accessibilityLabel("Annotate")
@@ -158,18 +182,20 @@ private struct CentreCapsule: View {
 
             if let model = tabs.active {
                 Text(verbatim: "\(model.title), \(model.pageRangeLabel)")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Theme.chrome.icon)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .minimumScaleFactor(0.85)
                     .accessibilityIdentifier("toolbar.title")
+                Spacer(minLength: 4)
                 TitleMenu(model: model)
             } else {
                 Text("Volti")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 17, weight: .semibold))
                     .padding(.leading, 2)
                     .accessibilityIdentifier("toolbar.title")
+                Spacer(minLength: 4)
                 Color.clear.frame(width: 44, height: TitleBarMetrics.height)
             }
         }
