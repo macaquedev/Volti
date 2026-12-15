@@ -113,5 +113,15 @@ extension StampLibrary {
         timeSignature(4, 4), timeSignature(3, 4), timeSignature(2, 4), timeSignature(2, 2), timeSignature(3, 8),
         timeSignature(6, 8), timeSignature(9, 8), timeSignature(12, 8), timeSignature(5, 4), timeSignature(6, 4),
         .symbol("eyeglasses"),
+        .music("bracketBottomLeft", "Bracket Bottom Left", .drawn, "bracketBottomLeft", scale: 1, offset: .zero),
+        .music("bracketTopLeft", "Bracket Top Left", .drawn, "bracketTopLeft", scale: 1, offset: .zero),
+        .music("bracketBottomRight", "Bracket Bottom Right", .drawn, "bracketBottomRight", scale: 1, offset: .zero),
+        .music("bracketTopRight", "Bracket Top Right", .drawn, "bracketTopRight", scale: 1, offset: .zero),
     ] + (0...9).map { text("figure\($0)", "Figure \($0)", .sans, "\($0)", scale: 0.6) }
+        + (0...9).map { .symbol("\($0).circle") }
+        + (1...10).map { .symbol("\($0).circle.fill") }
+        + romanNumerals.map { text("roman\($0)", "Roman \($0)", .serif, $0, scale: 0.5) }
+        + romanNumerals.map { text("romanLower\($0)", "Roman \($0.lowercased())", .serif, $0.lowercased(), scale: 0.5) }
+
+    private static let romanNumerals = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
 }

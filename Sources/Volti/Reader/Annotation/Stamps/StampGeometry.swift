@@ -71,6 +71,7 @@ enum StampGeometry {
         case .bravura: StampFonts.font(named: "Bravura", size: unit)
         case .leland: StampFonts.font(named: "Leland", size: unit)
         case .sans: UIFont.systemFont(ofSize: unit) as CTFont
+        case .serif: serif(italic: false) as CTFont
         case .serifItalic, .ottava: serif(italic: true) as CTFont
         case .serifBold: UIFont(descriptor: UIFont.systemFont(ofSize: unit, weight: .bold).fontDescriptor.withDesign(.serif) ?? UIFont.systemFont(ofSize: unit).fontDescriptor, size: unit) as CTFont
         case .timeSignature: StampFonts.font(named: "Bravura", size: unit)
@@ -117,6 +118,20 @@ enum StampGeometry {
             let half = line / 2
             path.addRect(CGRect(x: -half, y: 10, width: line, height: radius - half - 10))
             path.addRect(CGRect(x: -half, y: radius + half, width: line, height: 458 - 347 / 2 - radius - half))
+            return path
+        case "bracketBottomLeft", "bracketTopLeft", "bracketBottomRight", "bracketTopRight":
+            let line: CGFloat = 42
+            let half: CGFloat = 220
+            let arm: CGFloat = 230
+            let isLeft = name.hasSuffix("Left")
+            let isTop = name.hasPrefix("bracketTop")
+            let x = isLeft ? -half : half
+            let cornerY = isTop ? half : -half
+            let corner = CGMutablePath()
+            corner.move(to: CGPoint(x: x + (isLeft ? arm : -arm), y: cornerY))
+            corner.addLine(to: CGPoint(x: x, y: cornerY))
+            corner.addLine(to: CGPoint(x: x, y: -cornerY))
+            path.addPath(corner.copy(strokingWithWidth: line, lineCap: .butt, lineJoin: .miter, miterLimit: 4))
             return path
         case "arpeggio":
             let curve = CGMutablePath()
