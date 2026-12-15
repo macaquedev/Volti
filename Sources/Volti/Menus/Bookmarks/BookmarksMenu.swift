@@ -191,6 +191,7 @@ struct BookmarksMenu: View {
             }
             Button("Select None", systemImage: "circle") { selection = [] }
         }
+        if state.segment == .bookmarks { bookmarkActions }
         Section {
             Button("Delete", systemImage: "trash", role: .destructive) {
                 if state.segment == .flags {
@@ -200,6 +201,71 @@ struct BookmarksMenu: View {
                 }
             }
             .disabled(selection.isEmpty)
+        }
+    }
+
+    private var selectedBookmarks: [PageBookmark] {
+        bookmarks.filter { $0.id.map(selection.contains) ?? false }
+    }
+
+    @ViewBuilder
+    private var bookmarkActions: some View {
+        let chosen = selectedBookmarks
+        let fileURL = model.map { app.store.fileURL(for: $0.score) }
+        Section {
+            Button("New Tab", systemImage: "plus.square.on.square") {
+                guard let first = chosen.first, let model else { return }
+                tabs.open(model.score, inNewTab: true, startPage: first.startPage)
+                shell.dismissMenu()
+            }
+            .disabled(chosen.isEmpty || model == nil)
+        }
+        Section {
+            if let fileURL {
+                ShareLink(item: fileURL) { Label("Share", systemImage: "square.and.arrow.up") }
+                    .disabled(chosen.isEmpty)
+            }
+            Button("Edit", systemImage: "info.circle") { if let first = chosen.first { edit(first) } }
+                .disabled(chosen.isEmpty)
+            Button("Copy", systemImage: "doc.on.doc") {
+                if let fileURL { UIPasteboard.general.urls = [fileURL] }
+            }
+            .disabled(chosen.isEmpty || fileURL == nil)
+            Button("Clone", systemImage: "plus.square.on.square") { cloneBookmarks(chosen) }
+                .disabled(chosen.isEmpty)
+        }
+        Section {
+            if let recent = recentSetlist {
+                Button("Add To \u{201C}\(recent.title)\u{201D}", systemImage: "text.badge.checkmark") { addScore(to: recent) }
+                    .disabled(chosen.isEmpty)
+            }
+            Menu("Add To Setlist\u{2026}", systemImage: "text.badge.plus") {
+                ForEach(library.setlists.filter { !$0.isFolder }) { setlist in
+                    Button(setlist.title) { addScore(to: setlist) }
+                }
+            }
+            .disabled(chosen.isEmpty)
+        }
+    }
+
+    private var recentSetlist: Setlist? {
+        let id = Int64(UserDefaults.standard.integer(forKey: TitleMenu.recentSetlistKey))
+        return library.setlists.first { $0.id == id && !$0.isFolder }
+    }
+
+    private func addScore(to setlist: Setlist) {
+        guard let setlistID = setlist.id, let scoreID = model?.score.id else { return }
+        let collections = app.collections
+        UserDefaults.standard.set(Int(setlistID), forKey: TitleMenu.recentSetlistKey)
+        Task { try? await collections.append(scoreIDs: [scoreID], to: setlistID) }
+    }
+
+    private func cloneBookmarks(_ source: [PageBookmark]) {
+        let collections = app.collections
+        Task {
+            for bookmark in source {
+                try? await collections.addBookmark(scoreID: bookmark.scoreID, title: bookmark.title, startPage: bookmark.startPage, endPage: bookmark.endPage)
+            }
         }
     }
 
