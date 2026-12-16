@@ -77,7 +77,7 @@ struct ScoreListView: View {
             }
         }
         .padding(.top, 4)
-        .padding(.bottom, 10)
+        .padding(.bottom, 0)
     }
 
     // MARK: List
@@ -98,7 +98,7 @@ struct ScoreListView: View {
                         } header: {
                             PanelSectionHeader(title: section.letter)
                                 .padding(.leading, 20)
-                                .padding(.top, 6)
+                                .padding(.bottom, 9)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .background(Theme.panel.sidebar)
                                 .listRowInsets(EdgeInsets())
@@ -141,7 +141,7 @@ struct ScoreListView: View {
         .rowAction { activate(score) }
         .accessibilityIdentifier("menu.scores.row.\(score.title)")
         .panelListRow(insetLeading: 20)
-        .padding(.trailing, 30)
+        .padding(.trailing, 35)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [score] }
                 .disabled(Restrictions.preventsDeleting)

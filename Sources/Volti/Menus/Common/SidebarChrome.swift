@@ -102,7 +102,7 @@ extension Image {
 struct IconSegmentBar<ID: Hashable>: View {
     let items: [SegmentItem<ID>]
     @Binding var selection: ID
-    var selectedFill: Color = Theme.panel.accent
+    var selectedFill: Color = Color(red: 0.34, green: 0.71, blue: 0.88)
 
     var body: some View {
         HStack(spacing: 0) {
@@ -111,7 +111,7 @@ struct IconSegmentBar<ID: Hashable>: View {
                 Button { selection = item.id } label: {
                     item.image
                         .font(.system(size: 18, weight: .regular))
-                        .foregroundStyle(Theme.panel.primaryText)
+                        .foregroundStyle(isSelected ? Color.black : Theme.panel.primaryText)
                         .frame(width: 44, height: 32)
                         .background(isSelected ? selectedFill : Color.clear, in: Capsule())
                         .contentShape(Capsule())

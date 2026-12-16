@@ -20,7 +20,7 @@ enum ScoresSegment: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .allScores: "doc.text"
+        case .allScores: "music.note.square.stack"
         case .recent: "clock.arrow.circlepath"
         case .composers: "signature"
         case .genres: "theatermasks"

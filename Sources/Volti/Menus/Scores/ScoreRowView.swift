@@ -8,8 +8,8 @@ struct ScoreRowView: View {
     let onInfo: () -> Void
 
     var body: some View {
-        HStack(spacing: 14) {
-            if isEditing { SelectionCircle(isSelected: isSelected) }
+        HStack(spacing: 0) {
+            if isEditing { SelectionCircle(isSelected: isSelected).padding(.trailing, 14) }
             VStack(alignment: .leading, spacing: 0) {
                 Text(score.title)
                     .font(.system(size: 17))
