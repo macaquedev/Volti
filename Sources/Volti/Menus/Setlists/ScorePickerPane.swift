@@ -17,6 +17,7 @@ private enum PickerSegment: String, CaseIterable, Identifiable {
             switch segment {
             case .tags: SegmentItem(id: segment, image: .overlappingRings, label: segment.title)
             case .setlists: SegmentItem(id: segment, symbol: "music.note.list", label: segment.title)
+            case .allScores: SegmentItem(id: segment, symbol: "doc.richtext", label: segment.title)
             default: SegmentItem(id: segment, symbol: segment.scoresSegment?.symbol ?? "", label: segment.title)
             }
         }
@@ -37,7 +38,7 @@ struct ScorePickerPane: View {
     let onDone: () -> Void
     @Environment(LibraryModel.self) private var library
     @Environment(ViewingSettings.self) private var settings
-    @State private var segment = PickerSegment.allScores
+    @AppStorage("setlistEditor.pickerSegment") private var segment = PickerSegment.allScores
     @State private var group: PickerGroup?
     @State private var sort = ScoreSort.title
     @State private var query = ""

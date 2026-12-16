@@ -75,6 +75,18 @@ struct CollectionsStore: Sendable {
         }
     }
 
+    func replaceItems(in setlistID: Int64, with entries: [(scoreID: Int64?, placeholderTitle: String?)]) async throws {
+        try await dbQueue.write { db in
+            _ = try SetlistItem.filter(Column("setlistID") == setlistID).deleteAll(db)
+            for (position, entry) in entries.enumerated() {
+                var item = SetlistItem(
+                    id: nil, setlistID: setlistID, scoreID: entry.scoreID,
+                    placeholderTitle: entry.placeholderTitle, position: position)
+                try item.insert(db)
+            }
+        }
+    }
+
     func removeItems(ids: [Int64]) async throws {
         try await dbQueue.write { db in _ = try SetlistItem.deleteAll(db, keys: ids) }
     }
