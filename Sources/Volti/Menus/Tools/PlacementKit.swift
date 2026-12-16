@@ -33,7 +33,7 @@ struct PlacementHeader: View {
                 .disabled(!canAdd)
                 .accessibilityIdentifier("menu.tool.save")
         }
-        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+        .padding(.horizontal, 16).padding(.top, 0).padding(.bottom, 8)
         .alert("About \(title)", isPresented: $showsAbout) { Button("OK", role: .cancel) {} } message: { Text(about) }
     }
 }
@@ -60,14 +60,14 @@ struct PlacementPage: View {
     private static let magnification: CGFloat = 2.5
 
     var body: some View {
-        VStack(spacing: 14) {
-            GeometryReader { proxy in
-                let aspect = reader.renderer?.pageAspect(of: page) ?? 0.77
-                let cardSize = fitted(aspect: Self.cardAspect, in: proxy.size)
+        GeometryReader { proxy in
+            let aspect = reader.renderer?.pageAspect(of: page) ?? 0.77
+            let cardSize = fitted(aspect: Self.cardAspect, in: CGSize(width: proxy.size.width, height: proxy.size.height - 70))
+            VStack(spacing: 14) {
                 card(cardSize, pageSize: fitted(aspect: aspect, in: cardSize))
-                    .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+                seekStrip
             }
-            seekStrip
+            .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
         }
     }
 

@@ -18,13 +18,13 @@ struct LinksScreen: View {
                                 canAdd: source != nil && target != nil,
                                 add: { commit(reader, scoreID: scoreID) },
                                 save: { commit(reader, scoreID: scoreID); shell.dismissPanel() })
-                HStack(spacing: 14) {
+                HStack(spacing: 27) {
                     PlacementPage(reader: reader, page: $sourcePage, point: $source, colour: .blue,
                                   existing: reader.links.filter { $0.fromPage == sourcePage }.map { CGPoint(x: $0.fromX, y: $0.fromY) })
                     PlacementPage(reader: reader, page: $targetPage, point: $target, colour: .orange,
                                   existing: reader.links.filter { $0.fromPage == targetPage }.map { CGPoint(x: $0.fromX, y: $0.fromY) })
                 }
-                .padding(.horizontal, 14).padding(.bottom, 20)
+                .padding(.horizontal, 27).padding(.bottom, 20)
             }
             .background(Theme.panel.card.ignoresSafeArea())
             .onAppear {
