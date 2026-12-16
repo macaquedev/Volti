@@ -302,6 +302,7 @@ struct BookmarksMenu: View {
     private func jump(to page: Int) {
         model?.show(physicalPage: page)
         shell.dismissMenu()
+        withAnimation(Motion.chrome) { shell.controlsVisible = false }
     }
 
     private func newBookmark() {
