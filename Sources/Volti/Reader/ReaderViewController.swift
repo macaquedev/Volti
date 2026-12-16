@@ -344,6 +344,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     private func syncAnnotationSession() {
         let isEditing = annotations?.isEditing == true
+        if isEditing, position.half { show(ReadingPosition(page: position.page, half: false), direction: nil) }
         readerGestures.forEach { $0.isEnabled = !isEditing }
         canvas?.isEditingAnnotations = isEditing
         if !isEditing { removeEditor() }
