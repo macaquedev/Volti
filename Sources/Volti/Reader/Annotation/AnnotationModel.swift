@@ -36,7 +36,12 @@ final class AnnotationModel {
     private(set) var editingPage = 0
     private(set) var activeLayerID: Int64?
     var presets: [AnnotationPreset] { didSet { PresetLibrary.save(presets) } }
-    var tool: AnnotationTool { didSet { onToolChange() } }
+    var tool: AnnotationTool {
+        didSet {
+            if oldValue != tool { showsToolPanel = false }
+            onToolChange()
+        }
+    }
     /// What the lasso last copied or cut, for pasting on any page.
     private static var clipboard: LiftedSelection?
     var lassoClipboard: LiftedSelection? {
@@ -52,7 +57,7 @@ final class AnnotationModel {
         }
     }
     var showsLayers = false
-    var showsStampPanel = false
+    var showsToolPanel = false
     var showsDiscardPrompt = false
     var hiddenLayerWarning = false
     var eraserWidth: CGFloat = {
@@ -253,7 +258,7 @@ final class AnnotationModel {
         tool.remember()
         isEditing = false
         showsLayers = false
-        showsStampPanel = false
+        showsToolPanel = false
         showsDiscardPrompt = false
         hiddenLayerWarning = false
         isRulerActive = false
@@ -774,20 +779,17 @@ final class AnnotationModel {
 
     // MARK: Presets
 
-    func addPreset() {
-        let base = selectedPreset ?? AnnotationPreset(kind: .pen, colour: .black, width: 1.5)
-        var preset = base
-        preset.id = UUID()
+    func addPreset() -> UUID {
+        let preset = AnnotationPreset.newPen()
         presets.append(preset)
         tool = .preset(preset.id)
+        return preset.id
     }
 
     func duplicate(_ preset: AnnotationPreset) {
-        guard let index = presets.firstIndex(where: { $0.id == preset.id }) else { return }
         var copy = preset
         copy.id = UUID()
-        presets.insert(copy, at: index + 1)
-        tool = .preset(copy.id)
+        presets.append(copy)
     }
 
     func update(_ preset: AnnotationPreset) {
@@ -804,9 +806,9 @@ final class AnnotationModel {
     }
 
     func remove(_ preset: AnnotationPreset) {
-        guard presets.count > 1 else { return }
-        presets.removeAll { $0.id == preset.id }
-        if case .preset(let id) = tool, id == preset.id, let first = presets.first { tool = .preset(first.id) }
+        guard presets.count > 1, let index = presets.firstIndex(where: { $0.id == preset.id }) else { return }
+        presets.remove(at: index)
+        if tool == .preset(preset.id) { tool = .preset(presets[max(0, index - 1)].id) }
     }
 }
 

@@ -1,11 +1,13 @@
-import SwiftUI
-import UIKit
+import Foundation
+import Observation
 
 /// Stamps the user added from images or SF Symbols, kept beside the built-in sets.
 @MainActor
 @Observable
 final class CustomStamps {
-    static let shared = CustomStamps()
+    static let shared = CustomStamps(directory: FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("CustomStamps", isDirectory: true))
     static let setID = "custom"
 
     private(set) var ids: [String]
@@ -14,18 +16,51 @@ final class CustomStamps {
     private let directory: URL
     private var indexURL: URL { directory.appendingPathComponent("index.json") }
 
-    private init() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        directory = base.appendingPathComponent("CustomStamps", isDirectory: true)
+    init(directory: URL) {
+        self.directory = directory
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         ids = (try? JSONDecoder().decode([String].self, from: Data(contentsOf: directory.appendingPathComponent("index.json")))) ?? []
     }
 
-    var set: StampSet { StampSet(id: Self.setID, title: "Custom", stamps: ids.map(stamp(id:))) }
-
     func imageURL(for id: String) -> URL {
         directory.appendingPathComponent(String(id.dropFirst("img.".count))).appendingPathExtension("png")
     }
+
+    func storePNG(_ png: Data) -> String? {
+        let id = "img.\(UUID().uuidString)"
+        let url = imageURL(for: id)
+        guard (try? png.write(to: url, options: .atomic)) != nil else { return nil }
+        guard save(ids + [id]) else {
+            try? FileManager.default.removeItem(at: url)
+            return nil
+        }
+        return id
+    }
+
+    func remove(_ removed: Set<String>) {
+        // Saved marks, clones and open undo stacks reference the PNG by ID.
+        // Removing an item from the palette must preserve that original artwork.
+        save(ids.filter { !removed.contains($0) })
+    }
+
+    func moveToFront(_ id: String) {
+        guard ids.contains(id) else { return }
+        save([id] + ids.filter { $0 != id })
+    }
+
+    @discardableResult
+    private func save(_ next: [String]) -> Bool {
+        guard (try? JSONEncoder().encode(next).write(to: indexURL, options: .atomic)) != nil else { return false }
+        ids = next
+        return true
+    }
+}
+
+#if canImport(UIKit)
+import UIKit
+
+extension CustomStamps {
+    var set: StampSet { StampSet(id: Self.setID, title: "Custom", stamps: ids.map(stamp(id:))) }
 
     func stamp(id: String) -> Stamp {
         if id.hasPrefix("img.") { return Stamp(id: id, title: "Image", artwork: .image(imageURL(for: id))) }
@@ -40,11 +75,7 @@ final class CustomStamps {
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
         let png = UIGraphicsImageRenderer(size: size, format: format).pngData { _ in source.draw(in: CGRect(origin: .zero, size: size)) }
-        let name = UUID().uuidString
-        guard (try? png.write(to: directory.appendingPathComponent(name).appendingPathExtension("png"))) != nil else { return nil }
-        ids.append("img.\(name)")
-        save()
-        return ids.last
+        return storePNG(png)
     }
 
     @discardableResult
@@ -52,23 +83,8 @@ final class CustomStamps {
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         guard UIImage(systemName: trimmed) != nil else { return nil }
         let id = "sf.\(trimmed)"
-        if !ids.contains(id) { ids.append(id); save() }
+        guard ids.contains(id) || save(ids + [id]) else { return nil }
         return id
     }
-
-    func remove(_ removed: Set<String>) {
-        for id in removed where id.hasPrefix("img.") { try? FileManager.default.removeItem(at: imageURL(for: id)) }
-        ids.removeAll { removed.contains($0) }
-        save()
-    }
-
-    func moveToFront(_ id: String) {
-        guard let index = ids.firstIndex(of: id) else { return }
-        ids.insert(ids.remove(at: index), at: 0)
-        save()
-    }
-
-    private func save() {
-        try? JSONEncoder().encode(ids).write(to: indexURL)
-    }
 }
+#endif

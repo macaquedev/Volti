@@ -38,7 +38,7 @@ enum AnnotationAppearance {
         var bounds = CGRect.null
         for range in ranges where range.overlaps(full) {
             let visible = range.clamped(to: full)
-            let samples = inkSamples(path, in: visible, transform: transform, scale: scale)
+            let samples = inkSamples(stroke, in: visible, transform: transform, scale: scale)
             guard let first = samples.first else { continue }
             spans.append((visible, samples))
             var runWidth = first.width
@@ -78,12 +78,15 @@ enum AnnotationAppearance {
             colour: [colour.red, colour.green, colour.blue], inkList: paths, lineWidth: Double(width))
     }
 
-    private static func inkSamples(_ path: PKStrokePath, in range: ClosedRange<CGFloat>,
+    private static func inkSamples(_ stroke: PKStroke, in range: ClosedRange<CGFloat>,
                                    transform: CGAffineTransform, scale: CGFloat) -> [InkSample] {
+        let path = stroke.path
+        let usesRadius = stroke.ink.inkType == .pen || stroke.ink.inkType == .monoline
         var samples: [InkSample] = []
         func append(_ sample: PKStrokePoint) {
             let location = sample.location.applying(transform)
-            let width = max(0.1, sample.size.width * scale)
+            let diameter = usesRadius ? BrushSize.diameter(forPointSize: sample.size.width) : sample.size.width
+            let width = max(0.1, diameter * scale)
             if let last = samples.last, hypot(location.x - last.location.x, location.y - last.location.y) < 0.001 {
                 samples[samples.count - 1] = (location, max(width, last.width))
             } else {

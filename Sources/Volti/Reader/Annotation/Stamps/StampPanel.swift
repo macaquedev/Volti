@@ -17,18 +17,11 @@ struct StampPanel: View {
     @State private var showsSymbolPrompt = false
     @State private var symbolName = ""
     @State private var photo: PhotosPickerItem?
-    @State private var offset = CGSize.zero
-    @State private var dragStart = CGSize.zero
-    @State private var extraHeight: CGFloat = 0
-    @State private var resizeStart: CGFloat = 0
-    @State private var extraWidth: CGFloat = 0
-    @State private var widthStart: CGFloat = 0
 
     private enum EditMode { case none, select, rearrange }
 
     private static let columns = 5
     private static let rowsPerPage = 9
-    private static let width: CGFloat = 322
 
     init(annotations: AnnotationModel) {
         self.annotations = annotations
@@ -47,11 +40,6 @@ struct StampPanel: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            handle
-                .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
-                    .onChanged { offset = CGSize(width: dragStart.width + $0.translation.width, height: dragStart.height + $0.translation.height) }
-                    .onEnded { _ in dragStart = offset })
-                .onTapGesture(count: 2) { withAnimation { offset = .zero; dragStart = .zero; extraHeight = 0; resizeStart = 0; extraWidth = 0; widthStart = 0 } }
             header
             ZStack(alignment: .bottom) {
                 TabView(selection: $page) {
@@ -72,23 +60,15 @@ struct StampPanel: View {
                     controls
                 }
             }
-            resizeHandle
         }
         .padding(.horizontal, 8)
-        .padding(.bottom, 4)
-        .frame(width: Self.width + extraWidth, height: 590 + extraHeight)
-        .overlay(alignment: .trailing) { widthHandle }
-        .overlay(alignment: .bottomTrailing) { cornerHandle }
-        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
-        .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
-        .offset(offset)
-        .accessibilityIdentifier("annotation.stampPanel")
         .photosPicker(isPresented: $showsPhotos, selection: $photo, matching: .images)
         .sheet(isPresented: $showsBrowser) {
             StampImageBrowser { data in use(custom.addImage(data)) }
         }
-        .sheet(isPresented: $showsDrawing) {
+        .fullScreenCover(isPresented: $showsDrawing) {
             StampDrawingSheet { data in use(custom.addImage(data)) }
+                .presentationBackground(.clear)
         }
         .onChange(of: photo) { _, item in importPhoto(item) }
         .fileImporter(isPresented: $showsFiles, allowedContentTypes: [.image]) { importFile($0) }
@@ -97,47 +77,7 @@ struct StampPanel: View {
             Button("Add") { addSymbol() }
             Button("Cancel", role: .cancel) {}
         }
-        .annotationBarSurface()
     }
-
-    private var handle: some View {
-        Capsule().fill(.secondary.opacity(0.6)).frame(width: 44, height: 5).padding(.top, 6).padding(.bottom, 6)
-            .contentShape(Rectangle())
-            .accessibilityIdentifier("annotation.stampPanel.handle")
-    }
-
-    private var resizeHandle: some View {
-        Capsule().fill(.secondary.opacity(0.6)).frame(width: 44, height: 5).padding(.vertical, 6)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
-                .onChanged { extraHeight = min(260, max(-200, resizeStart + $0.translation.height)) }
-                .onEnded { _ in resizeStart = extraHeight })
-            .accessibilityIdentifier("annotation.stampPanel.resize")
-    }
-
-    private var widthHandle: some View {
-        Capsule().fill(.secondary.opacity(0.6)).frame(width: 5, height: 44).padding(6)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
-                .onChanged { extraWidth = clampedWidth(widthStart + $0.translation.width) }
-                .onEnded { _ in widthStart = extraWidth })
-            .accessibilityIdentifier("annotation.stampPanel.resizeWidth")
-    }
-
-    private var cornerHandle: some View {
-        Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 11, weight: .bold))
-            .foregroundStyle(.secondary).frame(width: 32, height: 32)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
-                .onChanged {
-                    extraWidth = clampedWidth(widthStart + $0.translation.width)
-                    extraHeight = min(260, max(-200, resizeStart + $0.translation.height))
-                }
-                .onEnded { _ in widthStart = extraWidth; resizeStart = extraHeight })
-            .accessibilityIdentifier("annotation.stampPanel.resizeCorner")
-    }
-
-    private func clampedWidth(_ value: CGFloat) -> CGFloat { min(300, max(0, value)) }
 
     private var pageDots: some View {
         HStack(spacing: 8) {
@@ -190,7 +130,7 @@ struct StampPanel: View {
             .tint(.primary)
             .accessibilityIdentifier("annotation.stampSet.menu")
             Spacer()
-            Button { annotations.showsStampPanel = false } label: { circleLabel("xmark") }
+            Button { annotations.showsToolPanel = false } label: { circleLabel("xmark") }
                 .buttonStyle(.plain)
                 .tint(.primary)
                 .accessibilityLabel("Close")
@@ -302,14 +242,10 @@ struct StampPanel: View {
 
     private var controls: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 8) {
-                Slider(value: widthBinding, in: 16...120)
-                    .accessibilityIdentifier("annotation.stampPanel.size")
-                Text("\(Int((preset?.width ?? 0) / 2))")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.annotationBar.accent)
-                    .frame(width: 28, height: 28)
-                    .overlay(Circle().stroke(Theme.annotationBar.accent.opacity(0.5), lineWidth: 2))
+            PercentageSlider(title: "Stamps", value: sizeBinding, id: "annotation.stampPanel.size") { value in
+                guard var updated = preset else { return }
+                updated.scaleAllStamps(to: value)
+                annotations.update(updated)
             }
             .padding(.horizontal, 12)
             .frame(height: 44)
@@ -323,7 +259,7 @@ struct StampPanel: View {
                 .accessibilityLabel("Tint")
                 .accessibilityValue(tints ? "On" : "Off")
                 .accessibilityIdentifier("annotation.stampPanel.tint")
-                ColorPicker("Colour", selection: colourBinding, supportsOpacity: true).labelsHidden()
+                InkColourWell(colour: colourBinding, supportsOpacity: false)
                     .disabled(!tints).opacity(tints ? 1 : 0.35)
             }
             .padding(.horizontal, 12)
@@ -340,22 +276,22 @@ struct StampPanel: View {
         annotations.update(updated)
     }
 
-    private var widthBinding: Binding<Double> {
+    private var sizeBinding: Binding<Double> {
         Binding(
-            get: { preset?.width ?? 40 },
+            get: { preset?.stampSize ?? 20 },
             set: { value in
                 guard var updated = preset else { return }
-                updated.width = value
+                updated.stampSize = value
                 annotations.update(updated)
             })
     }
 
-    private var colourBinding: Binding<Color> {
+    private var colourBinding: Binding<RGBA> {
         Binding(
-            get: { preset?.colour.color ?? .black },
+            get: { preset?.colour ?? .black },
             set: { value in
                 guard var updated = preset else { return }
-                updated.colour = RGBA(UIColor(value))
+                updated.colour = value
                 annotations.update(updated)
             })
     }

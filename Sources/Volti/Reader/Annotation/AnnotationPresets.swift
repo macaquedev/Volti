@@ -9,8 +9,8 @@ struct RGBA: Codable, Hashable, Sendable {
 
     static let black = RGBA(red: 0, green: 0, blue: 0)
     static let white = RGBA(red: 1, green: 1, blue: 1)
-    static let red = RGBA(red: 0.86, green: 0.1, blue: 0.1)
-    static let blue = RGBA(red: 0.1, green: 0.2, blue: 0.85)
+    static let red = RGBA(red: 0.8, green: 0.2, blue: 0.2)
+    static let blue = RGBA(red: 49.0 / 255, green: 0.2, blue: 0.8)
     static let yellow = RGBA(red: 0.89, green: 0.973, blue: 0, alpha: 0.43)
     static let legacyYellow = RGBA(red: 1, green: 0.93, blue: 0.2, alpha: 0.6)
 
@@ -87,6 +87,7 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
     var colour: RGBA
     var width: Double
     var stamp = StampLibrary.defaultID
+    private(set) var stampPercentages: [String: Double] = [:]
     var overlay = false
     var shape = AnnotationShape.arc
     var shapeColours: [String: RGBA] = [:]
@@ -95,20 +96,45 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
     func colour(for shape: AnnotationShape) -> RGBA { shapeColours[shape.rawValue] ?? colour }
     var shapeColour: RGBA { colour(for: shape) }
 
+    var stampSize: Double {
+        get { stampPercentages[stamp] ?? BrushSize.clamped(width / 2) }
+        set { stampPercentages[stamp] = BrushSize.clamped(newValue) }
+    }
+
+    var stampWidth: Double { max(1, stampSize * 2) }
+
+    mutating func scaleAllStamps(to value: Double) {
+        stampPercentages.removeAll()
+        width = 2 * BrushSize.clamped(value)
+    }
+
+    var brushSize: Double {
+        get { BrushSize.value(for: width) }
+        set { width = BrushSize.width(newValue) }
+    }
+
+    var previewWidth: Double { 1 + brushSize * 0.19 }
+
+    static func newPen() -> Self {
+        AnnotationPreset(kind: .pen, colour: RGBA(red: 0.75, green: 0, blue: 0), width: BrushSize.width(3))
+    }
+
     static let defaults: [AnnotationPreset] = [
         AnnotationPreset(kind: .stamp, colour: .black, width: 40, stamp: StampLibrary.defaultID),
-        AnnotationPreset(kind: .arc, colour: .black, width: 2),
-        AnnotationPreset(kind: .pen, colour: .red, width: 1.5),
-        AnnotationPreset(kind: .pen, colour: .blue, width: 1.5),
-        AnnotationPreset(kind: .pen, colour: .black, width: 1.5),
-        AnnotationPreset(kind: .pen, colour: .black, width: 6),
-        AnnotationPreset(kind: .pen, colour: .white, width: 14),
-        AnnotationPreset(kind: .highlighter, colour: .yellow, width: 16, overlay: true),
+        AnnotationPreset(kind: .arc, colour: .black, width: AnnotationShape.defaultWidth),
+        AnnotationPreset(kind: .pen, colour: .red, width: BrushSize.width(3)),
+        AnnotationPreset(kind: .pen, colour: .blue, width: BrushSize.width(3)),
+        AnnotationPreset(kind: .pen, colour: .black, width: BrushSize.width(3)),
+        AnnotationPreset(kind: .pen, colour: .black, width: BrushSize.width(28)),
+        AnnotationPreset(kind: .pen, colour: .white, width: BrushSize.width(28)),
+        AnnotationPreset(kind: .highlighter, colour: .yellow, width: BrushSize.width(59), overlay: true),
     ]
 }
 
 extension AnnotationPreset {
-    private enum CodingKeys: String, CodingKey { case id, kind, colour, width, stamp, overlay, shape, shapeColours, tintsStamps }
+    private enum CodingKeys: String, CodingKey {
+        case id, kind, colour, width, stamp, stampPercentages, overlay, shape, shapeColours, tintsStamps
+    }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -117,6 +143,7 @@ extension AnnotationPreset {
         colour = try values.decode(RGBA.self, forKey: .colour)
         width = try values.decode(Double.self, forKey: .width)
         stamp = try values.decodeIfPresent(String.self, forKey: .stamp) ?? StampLibrary.defaultID
+        stampPercentages = try values.decodeIfPresent([String: Double].self, forKey: .stampPercentages) ?? [:]
         overlay = try values.decodeIfPresent(Bool.self, forKey: .overlay) ?? (kind == .highlighter)
         shape = try values.decodeIfPresent(AnnotationShape.self, forKey: .shape) ?? .arc
         shapeColours = try values.decodeIfPresent([String: RGBA].self, forKey: .shapeColours) ?? [:]
@@ -128,7 +155,8 @@ extension AnnotationPreset {
 enum PresetLibrary {
     private static let key = "annotation.presets"
     private static let stampDefaultKey = "annotation.presets.halfNoteStampDefault"
-    private static let highlighterKey = "annotation.presets.forScoreHighlighterMonoline"
+    private static let shapeKey = "annotation.presets.shapeScale"
+    private static let brushKey = "annotation.presets.brushScale"
 
     static func load() -> [AnnotationPreset] {
         guard let data = UserDefaults.standard.data(forKey: key),
@@ -136,23 +164,49 @@ enum PresetLibrary {
         else {
             let presets = AnnotationPreset.defaults
             save(presets)
+            UserDefaults.standard.set(true, forKey: shapeKey)
+            UserDefaults.standard.set(true, forKey: brushKey)
+            UserDefaults.standard.set(true, forKey: stampDefaultKey)
             return presets
         }
-        return migratingOldHighlighter(migratingOldStampDefault(presets))
+        var updated = migratingBrushes(migratingOldStampDefault(presets))
+        // Width 2 was the original shape default and is also a valid new
+        // slider choice. Upgrade it only once, retaining colours and IDs.
+        if !UserDefaults.standard.bool(forKey: shapeKey) {
+            for index in updated.indices where updated[index].kind == .arc && updated[index].width == 2 {
+                updated[index].width = AnnotationShape.defaultWidth
+            }
+            save(updated)
+            UserDefaults.standard.set(true, forKey: shapeKey)
+        }
+        return updated
     }
 
-    /// The first release drew the highlighter as a faint PencilKit marker with flat caps.
-    private static func migratingOldHighlighter(_ presets: [AnnotationPreset]) -> [AnnotationPreset] {
-        guard !UserDefaults.standard.bool(forKey: highlighterKey) else { return presets }
-        UserDefaults.standard.set(true, forKey: highlighterKey)
-        var presets = presets
-        var changed = false
-        for index in presets.indices where presets[index].kind == .highlighter && [.legacyYellow, .yellow].contains(presets[index].colour) {
-            presets[index].colour = .yellow
-            presets[index].width = 16
-            changed = true
+    /// Upgrade only the original palette. A reordered, extended or customised
+    /// palette is the reader's own. Retain the IDs used by remembered tools.
+    private static func migratingBrushes(_ presets: [AnnotationPreset]) -> [AnnotationPreset] {
+        guard !UserDefaults.standard.bool(forKey: brushKey) else { return presets }
+        UserDefaults.standard.set(true, forKey: brushKey)
+        let original: [(RGBA, Double)] = [
+            (RGBA(red: 0.86, green: 0.1, blue: 0.1), 1.5), (RGBA(red: 0.1, green: 0.2, blue: 0.85), 1.5),
+            (.black, 1.5), (.black, 6), (.white, 14), (.yellow, 16),
+        ]
+        let defaults = AnnotationPreset.defaults
+        guard presets.count == defaults.count else { return presets }
+        let start = defaults.count - original.count
+        for (index, pair) in original.enumerated() {
+            let preset = presets[index + start]
+            guard preset.kind == defaults[index + start].kind,
+                  (preset.colour == pair.0 || (preset.kind == .highlighter && preset.colour == .legacyYellow)),
+                  preset.width == pair.1,
+                  preset.overlay == defaults[index + start].overlay else { return presets }
         }
-        if changed { save(presets) }
+        var presets = presets
+        for index in start..<defaults.count {
+            presets[index].colour = defaults[index].colour
+            presets[index].width = defaults[index].width
+        }
+        save(presets)
         return presets
     }
 

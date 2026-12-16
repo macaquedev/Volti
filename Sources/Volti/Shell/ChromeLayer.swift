@@ -84,11 +84,9 @@ struct ChromeLayer: View {
                     if !annotations.barAtBottom { Spacer(minLength: 0).allowsHitTesting(false) }
                 }
                 .transition(.opacity)
-                if annotations.showsStampPanel, annotations.selectedPreset?.kind == .stamp {
-                    StampPanel(annotations: annotations)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .padding(.leading, 10)
-                        .padding(.top, 303)
+                if annotations.showsToolPanel, let preset = annotations.selectedPreset {
+                    FloatingAnnotationPanel(annotations: annotations, preset: preset)
+                        .id(preset.id)
                         .transition(.opacity)
                 }
                 if annotations.showsLayers {

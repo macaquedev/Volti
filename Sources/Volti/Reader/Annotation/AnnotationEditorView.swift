@@ -2,13 +2,13 @@ import PencilKit
 import UIKit
 
 /// Live editing surface laid over one page slot: a PencilKit canvas for ink plus a touch layer for
-/// stamps, text and arcs. Geometry is converted to page space before it reaches the model.
+/// stamps, text and shapes. Geometry is converted to page space before it reaches the model.
 @MainActor
 final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     private let model: AnnotationModel
     let page: Int
     let layerID: Int64
-    private let canvas = PKCanvasView()
+    private let canvas = BrushCanvas()
     private let imageLayer = CALayer()
     private var shownImage: CGImage?
     private let imageMask = ImageMaskLayer()
@@ -29,11 +29,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     private var pendingPDFAction: LassoPopupView.Action?
 
     private let touchLayer = UIView()
-    private lazy var pointerInk = UIPanGestureRecognizer(target: self, action: #selector(handlePointerInk(_:)))
-    private let pointerTrail = CAShapeLayer()
-    private var pointerPoints: [(point: CGPoint, time: TimeInterval)] = []
-    private let arcPreview = CAShapeLayer()
-    private var arcStart: CGPoint?
+    private let shapePreview = CAShapeLayer()
     private var isLoading = false
     private var undoObservers: [NSObjectProtocol] = []
     var presentTextPopover: (AnnotationTextBox.Action, AnnotationMark, CGRect) -> Void = { _, _, _ in }
@@ -88,17 +84,10 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         eraseTracker.onCancelled = { [weak self] in self?.cancelErasing() }
         canvas.addGestureRecognizer(eraseTracker)
 
-        pointerInk.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
-        pointerInk.maximumNumberOfTouches = 1
-        canvas.addGestureRecognizer(pointerInk)
-        pointerTrail.fillColor = UIColor.clear.cgColor
-        pointerTrail.lineCap = .round
-        pointerTrail.lineJoin = .round
-        layer.addSublayer(pointerTrail)
-
-        arcPreview.fillColor = UIColor.clear.cgColor
-        arcPreview.lineCap = .round
-        touchLayer.layer.addSublayer(arcPreview)
+        shapePreview.fillColor = UIColor.clear.cgColor
+        shapePreview.lineCap = .round
+        shapePreview.lineJoin = .round
+        touchLayer.layer.addSublayer(shapePreview)
 
         pasteOutline.fillColor = nil
         pasteOutline.strokeColor = UIColor.black.withAlphaComponent(0.32).cgColor
@@ -237,12 +226,9 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         case .preset:
             guard let preset = model.selectedPreset else { return }
             switch preset.kind {
-            case .pen:
-                let fixed = UserDefaults.standard.string(forKey: SettingsKeys.variableWidth) == VariableWidth.off.rawValue
-                canvas.tool = PKInkingTool(fixed ? .monoline : .pen, color: preset.colour.uiColor, width: preset.width)
-                usesTouchLayer = false
-            case .highlighter:
-                canvas.tool = PKInkingTool(.monoline, color: preset.colour.uiColor, width: preset.width)
+            case .pen, .highlighter:
+                let variable = preset.kind == .pen && UserDefaults.standard.string(forKey: SettingsKeys.variableWidth) != VariableWidth.off.rawValue
+                canvas.setBrush(color: preset.colour.uiColor, diameter: preset.width, variable: variable)
                 usesTouchLayer = false
             case .arc, .stamp:
                 usesTouchLayer = true
@@ -252,56 +238,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         touchLayer.isUserInteractionEnabled = usesTouchLayer
         canvas.isUserInteractionEnabled = !usesTouchLayer
         eraseTracker.isEnabled = model.tool == .eraser
-        pointerInk.isEnabled = canvas.tool is PKInkingTool && !usesTouchLayer && !model.pencilOnly
         updateTextBoxes()
-    }
-
-    /// PencilKit ignores indirect pointers, so a mouse or trackpad drag is turned into a stroke here.
-    @objc private func handlePointerInk(_ recognizer: UIPanGestureRecognizer) {
-        guard let tool = canvas.tool as? PKInkingTool else { return }
-        let location = recognizer.location(in: canvas)
-        switch recognizer.state {
-        case .began:
-            let translation = recognizer.translation(in: canvas)
-            pointerPoints = [(CGPoint(x: location.x - translation.x, y: location.y - translation.y), 0)]
-            pointerPoints.append((location, CACurrentMediaTime()))
-            pointerPoints[0].time = pointerPoints[1].time
-            pointerTrail.strokeColor = tool.color.cgColor
-            pointerTrail.lineWidth = tool.width
-            drawPointerTrail()
-        case .changed:
-            pointerPoints.append((location, CACurrentMediaTime()))
-            drawPointerTrail()
-        case .ended:
-            pointerPoints.append((location, CACurrentMediaTime()))
-            commitPointerStroke(with: tool)
-        default:
-            pointerPoints = []
-            withoutAnimation { pointerTrail.path = nil }
-        }
-    }
-
-    private func drawPointerTrail() {
-        let path = CGMutablePath()
-        path.addLines(between: pointerPoints.map(\.point))
-        withoutAnimation { pointerTrail.path = path }
-    }
-
-    private func commitPointerStroke(with tool: PKInkingTool) {
-        defer {
-            pointerPoints = []
-            withoutAnimation { pointerTrail.path = nil }
-        }
-        guard let start = pointerPoints.first?.time else { return }
-        let size = CGSize(width: tool.width, height: tool.width)
-        let controlPoints = pointerPoints.map {
-            PKStrokePoint(location: $0.point, timeOffset: $0.time - start, size: size, opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
-        }
-        let path = PKStrokePath(controlPoints: controlPoints, creationDate: Date())
-        var drawing = canvas.drawing
-        let ink = model.selectedPreset?.kind == .pen ? PKInk(.pen, color: tool.color) : tool.ink
-        drawing.strokes.append(PKStroke(ink: ink, path: path))
-        replaceDrawing(drawing)
     }
 
     // MARK: Pixel eraser
@@ -374,26 +311,29 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
 
     // MARK: PKCanvasViewDelegate
 
-    private var fixedPenStart: Int?
+    private var strokeStart: Int?
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
-        let ink = canvasView.tool as? PKInkingTool
-        fixedPenStart = model.selectedPreset?.kind == .pen && ink?.ink.inkType == .monoline
-            ? canvasView.drawing.strokes.count : nil
+        strokeStart = canvasView.tool is PKInkingTool ? canvasView.drawing.strokes.count : nil
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         guard !isLoading, selection == nil, model.isEditing, model.editingPage == page, model.activeLayerID == layerID else { return }
         var drawing = canvasView.drawing
-        // Monoline is reserved for highlighters in the stored drawing. Keep the
-        // fixed width samples of the new pen stroke while restoring its ink type.
-        if let start = fixedPenStart, drawing.strokes.count > start {
-            fixedPenStart = nil
+        // The persisted ink type records overlay blending independently of
+        // whether the user drew with a pressure-sensitive tool.
+        if let start = strokeStart, drawing.strokes.count > start {
+            strokeStart = nil
+            let type: PKInk.InkType = model.selectedPreset?.overlay == true ? .monoline : .pen
+            var changed = false
             for index in start..<drawing.strokes.count {
                 let ink = drawing.strokes[index].ink
-                if ink.inkType == .monoline { drawing.strokes[index].ink = PKInk(.pen, color: ink.color) }
+                if ink.inkType != type {
+                    drawing.strokes[index].ink = PKInk(type, color: ink.color)
+                    changed = true
+                }
             }
-            setDrawingSilently(drawing)
+            if changed { setDrawingSilently(drawing) }
         }
         model.setDrawing(drawing.transformed(using: toPage), layerID: layerID, page: page)
     }
@@ -933,7 +873,8 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
             handleTextAction(.edit, in: box)
         case .preset:
             guard let preset = model.selectedPreset, preset.kind == .stamp else { return }
-            model.addMark(kind: .stamp, content: preset.stamp, at: point, size: preset.width, colour: preset.colour, tinted: preset.tintsStamps)
+            model.addMark(kind: .stamp, content: preset.stamp, at: point, size: preset.stampWidth,
+                          colour: preset.colour, tinted: preset.tintsStamps)
         default:
             break
         }
@@ -944,51 +885,43 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
             handleLassoPan(recognizer)
             return
         }
-        guard let preset = model.selectedPreset, preset.kind == .arc else { return }
+        let finished = recognizer.state == .ended
+        if finished || recognizer.state == .cancelled || recognizer.state == .failed {
+            withoutAnimation { shapePreview.path = nil }
+        }
+        guard recognizer.state == .began || recognizer.state == .changed || finished,
+              let preset = model.selectedPreset, preset.kind == .arc, bounds.width > 0 else { return }
+        // Recover the touch-down point, including travel before pan recognition.
         let location = recognizer.location(in: self)
-        switch recognizer.state {
-        case .began:
-            arcStart = location
-        case .changed:
-            guard let start = arcStart else { return }
-            arcPreview.strokeColor = preset.shapeColour.uiColor.cgColor
-            arcPreview.lineWidth = preset.width * 1.4
-            arcPreview.path = shapePath(from: start, to: location, shape: preset.shape).cgPath
-        case .ended:
-            arcPreview.path = nil
-            guard let start = arcStart, hypot(location.x - start.x, location.y - start.y) > 8 else { return }
+        let translation = recognizer.translation(in: self)
+        let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
+        let outline = preset.shape.outline(
+            from: start.applying(toPage), to: location.applying(toPage), diameter: preset.width)
+        if finished {
+            guard hypot(translation.x, translation.y) > 8, !outline.isEmpty else { return }
             var drawing = canvas.drawing
-            drawing.strokes.append(shapeStroke(from: start, to: location, preset: preset))
+            drawing.strokes.append(shapeStroke(outline, preset: preset))
             replaceDrawing(drawing)
-            arcStart = nil
-        default:
-            arcPreview.path = nil
-            arcStart = nil
+        } else {
+            let path = CGMutablePath()
+            path.addLines(between: outline, transform: toView)
+            withoutAnimation {
+                shapePreview.strokeColor = preset.shapeColour.uiColor.cgColor
+                shapePreview.lineWidth = preset.width * toView.a
+                shapePreview.path = path
+            }
         }
     }
 
-    private func shapePath(from start: CGPoint, to end: CGPoint, shape: AnnotationShape) -> UIBezierPath {
-        let path = UIBezierPath()
-        let points = shape.outline(from: start, to: end)
-        guard let first = points.first else { return path }
-        path.move(to: first)
-        points.dropFirst().forEach { path.addLine(to: $0) }
-        return path
-    }
-
-    private func shapeStroke(from start: CGPoint, to end: CGPoint, preset: AnnotationPreset) -> PKStroke {
-        let outline = preset.shape.outline(from: start, to: end)
-        let last = max(1, outline.count - 1)
-        let points = outline.enumerated().map { index, location -> PKStrokePoint in
-            let t = CGFloat(index) / CGFloat(last)
-            let taper = preset.shape.isTapered ? 0.55 + 0.45 * sin(.pi * t) : 1
-            let width = max(0.8, preset.width * 1.6 * taper)
-            return PKStrokePoint(
+    private func shapeStroke(_ outline: [CGPoint], preset: AnnotationPreset) -> PKStroke {
+        let size = BrushSize.pointSize(forDiameter: preset.width)
+        let points = outline.enumerated().map { index, location in
+            PKStrokePoint(
                 location: location, timeOffset: TimeInterval(index) * 0.01,
-                size: CGSize(width: width, height: width), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+                size: CGSize(width: size, height: size), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
         }
         let path = PKStrokePath(controlPoints: points, creationDate: Date())
-        return PKStroke(ink: PKInk(.pen, color: preset.shapeColour.uiColor), path: path)
+        return PKStroke(ink: PKInk(.pen, color: preset.shapeColour.uiColor), path: path, transform: toView)
     }
 }
 

@@ -2,6 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-trap 'rm -f "$tmp/check-annotation"; rmdir "$tmp"' EXIT
-swiftc Sources/Volti/Reader/Annotation/AnnotationTool.swift Tests/AnnotationToolChecks.swift -o "$tmp/check-annotation"
+trap 'rm -f "$tmp/check-annotation" "$tmp/check-stamp"; rmdir "$tmp"' EXIT
+swiftc Sources/Volti/Reader/Annotation/{AnnotationTool,BrushSize,AnnotationSpace,AnnotationShape}.swift Tests/AnnotationToolChecks.swift -o "$tmp/check-annotation"
 "$tmp/check-annotation"
+swiftc Sources/Volti/Reader/Annotation/Stamps/{CustomStamps,StampDrawing}.swift Tests/StampDrawingChecks.swift -o "$tmp/check-stamp"
+"$tmp/check-stamp"

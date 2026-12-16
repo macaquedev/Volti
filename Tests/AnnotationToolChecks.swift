@@ -23,5 +23,76 @@ struct AnnotationToolChecks {
         defaults.set("unknown", forKey: "setting.defaultAnnotationTool")
         precondition(entry() == .preset(pen))
         print("Remembered, default, removed and unknown annotation tool checks passed")
+        // Widths from a 2x iPad screenshot, including antialiased edge coverage.
+        for (setting, pixels) in [(0.0, 1.84), (3, 3.38), (28, 16.40), (59, 32.24), (100, 53.94)] {
+            precondition(abs(BrushSize.width(setting) * 2 - pixels) < 0.35)
+        }
+        for i in 0...100 {
+            let diameter = BrushSize.width(Double(i))
+            precondition(BrushSize.value(for: diameter) == Double(i))
+            let encoded = BrushSize.pointSize(forDiameter: diameter)
+            precondition(abs(BrushSize.diameter(forPointSize: encoded) - diameter) < 0.00001)
+        }
+        precondition(BrushSize.width(-1) == BrushSize.width(0) && BrushSize.value(for: .nan) == 0)
+        precondition(BrushSize.width(200) == BrushSize.width(100))
+        print("Brush widths, endpoints and all 101 dial positions passed")
+        checkShapes()
+    }
+
+    private static func checkShapes() {
+        typealias Shape = AnnotationShape
+        let pixelsPerUnit = 2048 / AnnotationSpace.width
+        for (setting, pixels) in [(0.0, 0.45), (22, 2.67), (100, 10.67)] {
+            precondition(abs(Shape.width(setting) * pixelsPerUnit - pixels) < 0.05)
+        }
+        precondition(Shape.defaultWidth == Shape.width(22))
+        for setting in 0...100 {
+            let width = Shape.width(Double(setting))
+            precondition(Shape.value(forWidth: width) == Double(setting))
+        }
+
+        let a = CGPoint(x: 0, y: 40), b = CGPoint(x: 500, y: 40)
+        let above = Shape.arc.outline(from: a, to: b)
+        let below = Shape.parenthesis.outline(from: a, to: b)
+        precondition(above.first == a && above.last == b)
+        precondition(abs((a.y - above[above.count / 2].y) * pixelsPerUnit - 47.5) < 0.1)
+        for (top, bottom) in zip(above, below) {
+            precondition(top.x == bottom.x && abs(top.y + bottom.y - 2 * a.y) < 0.001)
+        }
+        let c = CGPoint(x: 100, y: 55)
+        for (shape, height) in [(Shape.bracketRight, -13.0), (.bracketLeft, 13.0)] {
+            let bracket = shape.outline(from: a, to: c)
+            for point in [a, c] {
+                precondition(bracket.contains(CGPoint(x: point.x, y: point.y - height / 2)))
+                precondition(bracket.contains(CGPoint(x: point.x, y: point.y + height / 2)))
+            }
+        }
+        let crescendo = Shape.angleUp.outline(from: a, to: c)
+        precondition(crescendo.contains(a) && crescendo.contains(c) && crescendo.contains(CGPoint(x: 100, y: 25)))
+        let diminuendo = Shape.angleDown.outline(from: c, to: a)
+        precondition(diminuendo.contains(a) && diminuendo.contains(c) && diminuendo.contains(CGPoint(x: 0, y: 70)))
+        for shape in [Shape.angleUp, .angleDown] {
+            precondition(shape.outline(from: a, to: c) == shape.outline(from: c, to: a))
+            precondition(shape.outline(from: b, to: a).allSatisfy { $0.y == a.y })
+        }
+
+        let line = Shape.line.outline(from: c, to: a)
+        precondition(line.first == c && line.last == a)
+        // The cap ends on the target. Adjacent sweeps cover the arrowhead
+        // without gaps even at the minimum dial setting.
+        for setting in [0.0, 22, 100] {
+            let width = Shape.width(setting)
+            let arrow = Shape.arrow.outline(from: a, to: b, diameter: width)
+            precondition(arrow.first == a && abs(arrow.last!.x + width / 2 - b.x) < 0.001)
+            precondition(abs(arrow.map { $0.y }.max()! - b.y + width / 2 - 6) < 0.001)
+            let head = arrow.filter { $0.x > b.x - 10 }
+            for (p, q) in zip(head, head.dropFirst()) { precondition(abs(q.x - p.x) <= width) }
+        }
+        let size = CGSize(width: 30, height: 24)
+        for shape in Shape.allCases.prefix(8) {
+            let glyph = shape.glyphOutline(in: size)
+            precondition(!glyph.isEmpty && glyph.allSatisfy { CGRect(origin: .zero, size: size).contains($0) })
+        }
+        print("Shape widths, arcs, brackets, hairpins, lines, filled arrows and glyphs passed")
     }
 }

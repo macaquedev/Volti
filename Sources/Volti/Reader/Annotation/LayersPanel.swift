@@ -372,21 +372,6 @@ private struct LayerRow: View {
     }
 }
 
-private struct Checkerboard: View {
-    var body: some View {
-        Canvas { context, size in
-            let square: CGFloat = 7
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(Theme.page.paper))
-            for row in 0..<Int(ceil(size.height / square)) {
-                for column in 0..<Int(ceil(size.width / square)) where (row + column).isMultiple(of: 2) {
-                    let rect = CGRect(x: CGFloat(column) * square, y: CGFloat(row) * square, width: square, height: square)
-                    context.fill(Path(rect), with: .color(Theme.page.transparencyChecker))
-                }
-            }
-        }
-    }
-}
-
 private struct LayerThumbnail: View {
     let layer: AnnotationLayer?
     let annotations: AnnotationModel
@@ -405,7 +390,7 @@ private struct LayerThumbnail: View {
                 Theme.page.paper
                 if let paper { Image(uiImage: paper).resizable().scaledToFit() }
             } else {
-                Checkerboard()
+                Checkerboard(cell: 7)
             }
             if let layer, let image = AnnotationRenderer.image(
                 of: [annotations.content(of: layer, page: page)], size: imageSize, scale: displayScale) {

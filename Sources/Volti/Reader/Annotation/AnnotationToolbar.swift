@@ -4,7 +4,7 @@ enum AnnotationToolbarMetrics {
     static let titleRowHeight: CGFloat = 53
     static let toolRowHeight: CGFloat = 42
     static let height: CGFloat = titleRowHeight + toolRowHeight + 1
-    static let presetWidth: CGFloat = 44.5
+    static let presetWidth: CGFloat = 44
     static let toolWidth: CGFloat = 44
 }
 
@@ -12,6 +12,7 @@ struct AnnotationToolbar: View {
     let reader: ReaderModel
     let annotations: AnnotationModel
     @State private var gripTranslation: CGFloat = 0
+    @State private var editingPreset: UUID?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -116,22 +117,29 @@ struct AnnotationToolbar: View {
 
     private var toolRow: some View {
         HStack(spacing: 0) {
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 0) {
-                    ForEach(annotations.presets) { preset in
-                        PresetButton(preset: preset, annotations: annotations)
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 0) {
+                        ForEach(annotations.presets) { preset in
+                            PresetButton(preset: preset, annotations: annotations, editingID: $editingPreset)
+                        }
+                        Button {
+                            let id = annotations.addPreset()
+                            // Wait for the new popover anchor to join the toolbar.
+                            DispatchQueue.main.async { editingPreset = id }
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 24, weight: .regular))
+                                .foregroundStyle(Theme.annotationBar.accent)
+                                .frame(width: AnnotationToolbarMetrics.presetWidth, height: AnnotationToolbarMetrics.toolRowHeight)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Add preset")
+                        .accessibilityIdentifier("annotation.addPreset")
                     }
-                    Button { annotations.addPreset() } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 24, weight: .regular))
-                            .foregroundStyle(Theme.annotationBar.accent)
-                            .frame(width: AnnotationToolbarMetrics.presetWidth, height: AnnotationToolbarMetrics.toolRowHeight)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Add preset")
-                    .accessibilityIdentifier("annotation.addPreset")
                 }
+                .onChange(of: editingPreset) { _, id in if let id { proxy.scrollTo(id) } }
             }
             Spacer(minLength: 0)
             divider
@@ -157,7 +165,7 @@ struct AnnotationToolbar: View {
             .frame(width: 53)
             divider
             toolButton("square.3.layers.3d", label: "Layers", identifier: "annotation.layers",
-                       isSelected: annotations.showsLayers, angle: .degrees(90)) {
+                       isSelected: annotations.showsLayers, angle: .degrees(120)) {
                 withAnimation(Motion.layersPanel) { annotations.showsLayers.toggle() }
             }
         }
@@ -330,15 +338,18 @@ private struct EraserSizePopover: View {
 private struct PresetButton: View {
     let preset: AnnotationPreset
     let annotations: AnnotationModel
-    @State private var editing = false
+    @Binding var editingID: UUID?
 
     private var isSelected: Bool { annotations.tool == .preset(preset.id) }
+    private var editing: Binding<Bool> {
+        Binding(get: { editingID == preset.id }, set: { if !$0 && editingID == preset.id { editingID = nil } })
+    }
 
     var body: some View {
         Button {
             if !isSelected { annotations.tool = .preset(preset.id) }
-            else if preset.kind == .stamp { annotations.showsStampPanel.toggle() }
-            else { editing = true }
+            else if preset.kind == .stamp || preset.kind == .arc { annotations.showsToolPanel.toggle() }
+            else { editingID = preset.id }
         } label: {
             PresetGlyph(preset: preset)
                 .frame(width: AnnotationToolbarMetrics.presetWidth, height: AnnotationToolbarMetrics.toolRowHeight)
@@ -365,12 +376,8 @@ private struct PresetButton: View {
             annotations.movePreset(dragged, onto: preset.id)
             return true
         }
-        .popover(isPresented: $editing) {
-            if preset.kind == .arc {
-                ShapesPopover(preset: preset, annotations: annotations)
-            } else {
-                PresetEditor(preset: preset, annotations: annotations)
-            }
+        .popover(isPresented: editing) {
+            BrushEditor(preset: preset, annotations: annotations)
         }
     }
 }
@@ -380,246 +387,30 @@ struct PresetGlyph: View {
 
     var body: some View {
         switch preset.kind {
-        case .pen:
-            Canvas { context, size in
-                var path = Path()
-                path.move(to: CGPoint(x: size.width * 0.18, y: size.height * 0.18))
-                path.addLine(to: CGPoint(x: size.width * 0.82, y: size.height * 0.82))
-                let width = min(7, max(1.2, preset.width * 0.75))
-                if preset.colour.red > 0.9 && preset.colour.green > 0.9 && preset.colour.blue > 0.9 {
-                    context.stroke(path, with: .color(Theme.annotationBar.lightInkHalo), style: StrokeStyle(lineWidth: width + 1, lineCap: .round))
+        case .pen, .highlighter:
+            let weight = preset.previewWidth
+            let ink = preset.colour.color
+            if weight >= 10 {
+                Circle().fill(ink).frame(width: weight, height: weight)
+            } else {
+                Canvas { context, size in
+                    var path = Path()
+                    let inset = 2 + weight / 2
+                    path.move(to: CGPoint(x: inset, y: inset))
+                    path.addLine(to: CGPoint(x: size.width - inset, y: size.height - inset))
+                    if preset.colour.red > 0.9 && preset.colour.green > 0.9 && preset.colour.blue > 0.9 {
+                        context.stroke(path, with: .color(Theme.annotationBar.lightInkHalo), style: StrokeStyle(lineWidth: weight + 1, lineCap: .round))
+                    }
+                    context.stroke(path, with: .color(ink), style: StrokeStyle(lineWidth: weight, lineCap: .round))
                 }
-                context.stroke(path, with: .color(preset.colour.color.opacity(1)), style: StrokeStyle(lineWidth: width, lineCap: .round))
+                .frame(width: 25, height: 25)
             }
-            .frame(width: 26, height: 26)
-        case .highlighter:
-            Circle().fill(preset.colour.color.opacity(1)).frame(width: 13, height: 13)
         case .arc:
-            Canvas { context, size in
-                var path = Path()
-                let points = preset.shape.glyphOutline(in: size)
-                if let first = points.first {
-                    path.move(to: first)
-                    points.dropFirst().forEach { path.addLine(to: $0) }
-                }
-                context.stroke(path, with: .color(preset.shapeColour.color), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-            }
-            .frame(width: 30, height: 20)
+            ShapeGlyph(shape: preset.shape, tint: preset.shapeColour.color, lineWidth: 1.2)
+                .frame(width: 34, height: 22)
         case .stamp:
             StampGlyph(stamp: StampLibrary.stamp(id: preset.stamp), colour: preset.colour.color)
-                .frame(width: 26, height: 26)
+                .frame(width: 34, height: 34)
         }
-    }
-}
-
-private struct ShapesPopover: View {
-    let preset: AnnotationPreset
-    let annotations: AnnotationModel
-    @State private var draft: AnnotationPreset
-    @Environment(\.dismiss) private var dismiss
-
-    init(preset: AnnotationPreset, annotations: AnnotationModel) {
-        self.preset = preset
-        self.annotations = annotations
-        _draft = State(initialValue: preset)
-    }
-
-    private func colour(for shape: AnnotationShape) -> Binding<Color> {
-        Binding(
-            get: { draft.colour(for: shape).color },
-            set: { draft.shapeColours[shape.rawValue] = RGBA(UIColor($0)) })
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                Text("Shapes").font(.headline)
-                HStack {
-                    Spacer()
-                    Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 36, height: 36) }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.circle)
-                        .accessibilityLabel("Close")
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.top, 10)
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(AnnotationShape.allCases) { shape in
-                        HStack(spacing: 12) {
-                            Canvas { context, size in
-                                var path = Path()
-                                let points = shape.glyphOutline(in: size)
-                                if let first = points.first {
-                                    path.move(to: first)
-                                    points.dropFirst().forEach { path.addLine(to: $0) }
-                                }
-                                context.stroke(path, with: .color(.primary), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
-                            }
-                            .frame(width: 30, height: 24)
-                            Image(systemName: "checkmark").opacity(draft.shape == shape ? 1 : 0)
-                            Spacer()
-                            ColorPicker("Colour", selection: colour(for: shape), supportsOpacity: false).labelsHidden()
-                        }
-                        .padding(.horizontal, 16)
-                        .frame(height: 48)
-                        .contentShape(Rectangle())
-                        .onTapGesture { draft.shape = shape }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel(shape.title)
-                        .accessibilityAddTraits(draft.shape == shape ? .isSelected : [])
-                        .accessibilityIdentifier("annotation.shape.\(shape.rawValue)")
-                    }
-                }
-            }
-            HStack {
-                Slider(value: $draft.width, in: 0.5...30)
-                Text("\(Int(draft.width.rounded()))")
-                    .font(.caption2.weight(.bold))
-                    .frame(width: 30, height: 30)
-                    .overlay(Circle().stroke(.tint, lineWidth: 2))
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-        }
-        .frame(width: 300, height: 480)
-        .presentationCompactAdaptation(.popover)
-        .onChange(of: draft) { _, updated in annotations.update(updated) }
-    }
-}
-
-private struct PresetEditor: View {
-    let preset: AnnotationPreset
-    let annotations: AnnotationModel
-    @State private var draft: AnnotationPreset
-    @State private var rememberedHue: Double
-    @Environment(\.dismiss) private var dismiss
-
-    init(preset: AnnotationPreset, annotations: AnnotationModel) {
-        self.preset = preset
-        self.annotations = annotations
-        _draft = State(initialValue: preset)
-        _rememberedHue = State(initialValue: preset.colour.hsb.hue)
-    }
-
-    private var colour: Binding<Color> {
-        Binding(
-            get: { draft.colour.color },
-            set: {
-                let alpha = draft.colour.alpha
-                draft.colour = RGBA(UIColor($0))
-                draft.colour.alpha = alpha
-                if draft.colour.hsb.saturation > 0 && draft.colour.hsb.brightness > 0 { rememberedHue = draft.colour.hsb.hue }
-            })
-    }
-
-    private func component(_ keyPath: WritableKeyPath<HSBA, Double>) -> Binding<Double> {
-        Binding(
-            get: { keyPath == \.hue ? (draft.colour.hsb.saturation > 0 && draft.colour.hsb.brightness > 0 ? draft.colour.hsb.hue : rememberedHue) : draft.colour.hsb[keyPath: keyPath] },
-            set: { value in
-                var hsb = draft.colour.hsb
-                if keyPath == \.hue { hsb.hue = value; rememberedHue = value } else { hsb.hue = rememberedHue }
-                hsb[keyPath: keyPath] = value
-                let alpha = draft.colour.alpha
-                draft.colour = RGBA(hsb: hsb)
-                draft.colour.alpha = alpha
-            })
-    }
-
-    private var transparency: Binding<Double> {
-        Binding(get: { draft.colour.alpha }, set: { draft.colour.alpha = $0 })
-    }
-
-    private var widthRange: ClosedRange<Double> {
-        switch draft.kind {
-        case .stamp: 16...120
-        case .highlighter: 6...50
-        default: 0.5...30
-        }
-    }
-
-    private func labelled(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.footnote.weight(.semibold))
-            content()
-        }
-    }
-
-    private var preview: some View {
-        Canvas { context, size in
-            var path = Path()
-            path.move(to: CGPoint(x: size.width * 0.12, y: size.height * 0.5))
-            path.addCurve(
-                to: CGPoint(x: size.width * 0.88, y: size.height * 0.5),
-                control1: CGPoint(x: size.width * 0.35, y: size.height * 0.1),
-                control2: CGPoint(x: size.width * 0.65, y: size.height * 0.9))
-            context.stroke(path, with: .color(draft.colour.color), style: StrokeStyle(lineWidth: draft.width, lineCap: .round))
-        }
-        .frame(height: 70)
-        .background(Checkerboard())
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Brush Style").font(.headline).frame(maxWidth: .infinity)
-            preview
-            labelled("Size") {
-                HStack {
-                    Slider(value: $draft.width, in: widthRange)
-                    Text("\(Int(draft.width.rounded()))")
-                        .font(.caption2.weight(.bold))
-                        .frame(width: 30, height: 30)
-                        .overlay(Circle().stroke(.tint, lineWidth: 2))
-                }
-            }
-            Divider()
-            ColorPicker("Colour", selection: colour, supportsOpacity: false).font(.footnote.weight(.semibold))
-            Divider()
-            labelled("Hue") { Slider(value: component(\.hue), in: 0...1) }
-            labelled("Saturation") { Slider(value: component(\.saturation), in: 0...1) }
-            labelled("Brightness") { Slider(value: component(\.brightness), in: 0...1) }
-            labelled("Transparency") { Slider(value: transparency, in: 0.05...1) }
-            Divider()
-            Toggle("Overlay", isOn: $draft.overlay)
-                .font(.footnote.weight(.semibold))
-                .disabled(draft.colour.alpha >= 1)
-            HStack(spacing: 14) {
-                Spacer()
-                Button(role: .destructive) {
-                    annotations.remove(preset)
-                    dismiss()
-                } label: { Image(systemName: "trash").frame(width: 44, height: 44) }
-                    .disabled(annotations.presets.count <= 1)
-                    .accessibilityLabel("Delete Preset")
-                Button {
-                    annotations.duplicate(preset)
-                    dismiss()
-                } label: { Image(systemName: "plus.square.on.square").frame(width: 44, height: 44) }
-                    .accessibilityLabel("Duplicate Preset")
-                Spacer()
-            }
-            .buttonStyle(.bordered)
-            .buttonBorderShape(.circle)
-        }
-        .padding(16)
-        .frame(width: 300)
-        .presentationCompactAdaptation(.popover)
-        .onChange(of: draft) { _, updated in annotations.update(updated) }
-    }
-}
-
-private struct Checkerboard: View {
-    var body: some View {
-        Canvas { context, size in
-            let cell: CGFloat = 8
-            for row in 0..<Int(size.height / cell) + 1 {
-                for column in 0..<Int(size.width / cell) + 1 where (row + column).isMultiple(of: 2) {
-                    context.fill(Path(CGRect(x: CGFloat(column) * cell, y: CGFloat(row) * cell, width: cell, height: cell)), with: .color(.gray.opacity(0.2)))
-                }
-            }
-        }
-        .background(.white)
     }
 }
