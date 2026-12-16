@@ -50,7 +50,7 @@ struct SetlistContentsView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .onChange(of: isEditing) { if !isEditing { selection = [] } }
-        .sheet(isPresented: $showingEditor) { SetlistEditor(setlist: setlist).panelSurface() }
+        .fullScreenCover(isPresented: $showingEditor) { SetlistEditor(setlist: setlist) }
     }
 
     @ViewBuilder

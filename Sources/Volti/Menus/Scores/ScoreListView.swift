@@ -321,7 +321,7 @@ struct ScoresBottomBar: View {
     }
 }
 
-private extension View {
+extension View {
     @ViewBuilder
     func revealsFindOnPull(_ revealed: Binding<Bool>) -> some View {
         if #available(iOS 18, *) {
