@@ -49,6 +49,9 @@ struct PanelHost: View {
                 .panelSurface()
         case .tool(.share):
             ShareSheetFrame { ShareSheet() }
+        case .tool(.piano):
+            PianoTool()
+                .panelSurface()
         case .tool(let tool):
             CenteredCard(width: 580, height: 700) { ToolPanelView(tool: tool) }
         case .services:

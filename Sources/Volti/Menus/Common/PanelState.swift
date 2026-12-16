@@ -48,6 +48,7 @@ enum ShellPanel: Identifiable {
 
     var dimsBackdrop: Bool {
         if case .services = self { return false }
+        if case .tool(.piano) = self { return false }
         return true
     }
 

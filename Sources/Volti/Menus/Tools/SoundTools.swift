@@ -29,65 +29,125 @@ final class PianoSynth {
     func release(_ note: Int) { sampler.stopNote(UInt8(note), onChannel: 0) }
 }
 
+/// Full-width keyboard docked to the bottom of the reader, as forScore's Piano tool.
 struct PianoTool: View {
+    @Environment(ShellModel.self) private var shell
     @State private var synth = PianoSynth()
-    @State private var octave = 4
+    @State private var firstWhite = 14
     @State private var held = Set<Int>()
+    @State private var sustaining = false
+    @State private var sustained = Set<Int>()
 
     private static let whiteOffsets = [0, 2, 4, 5, 7, 9, 11]
-    private static let blackOffsets: [(offset: Int, afterWhite: Int)] = [(1, 0), (3, 1), (6, 3), (8, 4), (10, 5)]
-    private static let names = ["C", "D", "E", "F", "G", "A", "B"]
+    private static let blackAfterWhite: [Int: Int] = [0: 1, 1: 3, 3: 6, 4: 8, 5: 10]
+    private static let lowestC = 36
+    private static let totalWhites = 35
+    private static let visibleWhites = 20
+    private static let stripHeight: CGFloat = 42
+    private static let keysHeight: CGFloat = 258
 
     var body: some View {
-        VStack(spacing: 22) {
-            HStack(spacing: 18) {
-                CircleIconButton(symbol: "chevron.left", label: "Octave down") { octave = max(1, octave - 1) }
-                    .disabled(octave <= 1)
-                Text("C\(octave) – B\(octave + 1)").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.panel.primaryText).monospacedDigit()
-                CircleIconButton(symbol: "chevron.right", label: "Octave up") { octave = min(6, octave + 1) }
-                    .disabled(octave >= 6)
+        VStack(spacing: 0) {
+            Spacer()
+            VStack(spacing: 0) {
+                strip
+                keyboard
             }
-            GeometryReader { proxy in
-                let whiteCount = 14
-                let width = proxy.size.width / CGFloat(whiteCount)
-                ZStack(alignment: .topLeading) {
-                    HStack(spacing: 0) {
-                        ForEach(0..<whiteCount, id: \.self) { index in
-                            let note = midi(octaveOffset: index / 7, offset: Self.whiteOffsets[index % 7])
-                            key(note, label: index % 7 == 0 ? "C\(octave + index / 7)" : nil, isBlack: false)
-                                .frame(width: width, height: proxy.size.height)
-                        }
-                    }
-                    ForEach(0..<2, id: \.self) { group in
-                        ForEach(Self.blackOffsets, id: \.offset) { black in
-                            let note = midi(octaveOffset: group, offset: black.offset)
-                            key(note, label: nil, isBlack: true)
-                                .frame(width: width * 0.6, height: proxy.size.height * 0.6)
-                                .offset(x: width * CGFloat(group * 7 + black.afterWhite + 1) - width * 0.3)
-                        }
-                    }
-                }
-            }
-            .frame(height: 240)
-            .padding(.horizontal, 24)
-            Text("Hold a key to sound the note; play several together for chords.")
-                .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
+            .background(Color.white)
+            .ignoresSafeArea(edges: .bottom)
         }
-        .padding(.top, 20)
         .onAppear { synth.start() }
         .onDisappear {
-            held.forEach(synth.release)
+            held.union(sustained).forEach(synth.release)
             synth.stop()
         }
     }
 
-    private func midi(octaveOffset: Int, offset: Int) -> Int { (octave + 1 + octaveOffset) * 12 + offset }
+    private var strip: some View {
+        HStack(spacing: 14) {
+            Menu {
+                ForEach([2, 3, 4, 5, 6], id: \.self) { octave in
+                    Button("C\(octave)") { firstWhite = min((octave - 2) * 7, Self.totalWhites - Self.visibleWhites) }
+                }
+            } label: { Image(systemName: "line.3.horizontal").font(.system(size: 20)) }
+                .accessibilityLabel("Jump to octave")
+            Button { toggleSustain() } label: {
+                Image(systemName: "infinity.circle").font(.system(size: 22))
+                    .foregroundStyle(sustaining ? Theme.panel.accent : Color.black)
+            }
+            .accessibilityLabel("Sustain")
+            scrubber
+            Menu {
+                Button("Piano") {}
+            } label: { Image(systemName: "gearshape").font(.system(size: 22)) }
+                .accessibilityLabel("Piano settings")
+            Button { shell.dismissPanel() } label: { Image(systemName: "xmark").font(.system(size: 20, weight: .medium)) }
+                .accessibilityLabel("Close")
+        }
+        .foregroundStyle(Color.black)
+        .padding(.horizontal, 18)
+        .frame(height: Self.stripHeight)
+        .background(Color(white: 0.97))
+    }
+
+    private var scrubber: some View {
+        GeometryReader { proxy in
+            let travel = Self.totalWhites - Self.visibleWhites
+            let pill = proxy.size.width * CGFloat(Self.visibleWhites) / CGFloat(Self.totalWhites)
+            let x = (proxy.size.width - pill) * CGFloat(firstWhite) / CGFloat(travel)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color(white: 0.92))
+                Capsule().fill(Color.white).shadow(color: .black.opacity(0.15), radius: 2, y: 1)
+                    .frame(width: pill).offset(x: x)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                let fraction = (value.location.x - pill / 2) / max(proxy.size.width - pill, 1)
+                firstWhite = min(max(Int((fraction * CGFloat(travel)).rounded()), 0), travel)
+            })
+        }
+        .frame(height: 28)
+        .accessibilityLabel("Keyboard position")
+    }
+
+    private var keyboard: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width / CGFloat(Self.visibleWhites)
+            ZStack(alignment: .topLeading) {
+                HStack(spacing: 0) {
+                    ForEach(0..<Self.visibleWhites, id: \.self) { slot in
+                        let note = whiteNote(firstWhite + slot)
+                        key(note, label: note % 12 == 0 ? "C\(note / 12 - 1)" : nil, isBlack: false)
+                            .frame(width: width, height: proxy.size.height)
+                    }
+                }
+                ForEach(0..<Self.visibleWhites, id: \.self) { slot in
+                    if let offset = Self.blackAfterWhite[(firstWhite + slot) % 7], firstWhite + slot + 1 < Self.totalWhites {
+                        key(whiteNote(firstWhite + slot) - Self.whiteOffsets[(firstWhite + slot) % 7] + offset, label: nil, isBlack: true)
+                            .frame(width: width * 0.58, height: proxy.size.height * 0.55)
+                            .offset(x: width * CGFloat(slot + 1) - width * 0.29)
+                    }
+                }
+            }
+        }
+        .frame(height: Self.keysHeight)
+    }
+
+    private func whiteNote(_ index: Int) -> Int { Self.lowestC + (index / 7) * 12 + Self.whiteOffsets[index % 7] }
+
+    private func toggleSustain() {
+        sustaining.toggle()
+        if !sustaining {
+            sustained.subtracting(held).forEach(synth.release)
+            sustained = []
+        }
+    }
 
     private func key(_ note: Int, label: String?, isBlack: Bool) -> some View {
         let isDown = held.contains(note)
-        return RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(isBlack ? (isDown ? Color(white: 0.35) : Color(white: 0.08)) : (isDown ? Theme.panel.accent.opacity(0.5) : Color.white))
-            .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.black.opacity(0.5), lineWidth: 1))
+        return Rectangle()
+            .fill(isBlack ? (isDown ? Color(white: 0.35) : Color(white: 0.16)) : (isDown ? Theme.panel.accent.opacity(0.4) : Color.white))
+            .overlay(Rectangle().strokeBorder(Color.black.opacity(isBlack ? 0 : 0.35), lineWidth: 0.5))
             .overlay(alignment: .bottom) {
                 if let label { Text(label).font(.system(size: 12)).foregroundStyle(.gray).padding(.bottom, 8) }
             }
@@ -96,11 +156,12 @@ struct PianoTool: View {
                     .onChanged { _ in
                         guard !held.contains(note) else { return }
                         held.insert(note)
+                        sustained.remove(note)
                         synth.press(note)
                     }
                     .onEnded { _ in
                         held.remove(note)
-                        synth.release(note)
+                        if sustaining { sustained.insert(note) } else { synth.release(note) }
                     }
             )
             .accessibilityLabel(Self.name(of: note))
