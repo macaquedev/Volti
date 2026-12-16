@@ -14,7 +14,30 @@ struct UsageSession: Codable, FetchableRecord, MutablePersistableRecord, Sendabl
 
 struct UsageGoal: Codable, FetchableRecord, MutablePersistableRecord, Identifiable, Sendable {
     enum Metric: String, Codable, CaseIterable, Sendable { case time, views }
-    enum Period: String, Codable, CaseIterable, Sendable { case day, week }
+    enum Period: String, Codable, CaseIterable, Sendable {
+        case day, week, month, allTime
+
+        var label: String {
+            switch self {
+            case .day: "today"
+            case .week: "this week"
+            case .month: "this month"
+            case .allTime: "all time"
+            }
+        }
+
+        func interval(previous: Bool, now: Date = .now, calendar: Calendar = .current) -> DateInterval? {
+            let unit: Calendar.Component
+            switch self {
+            case .day: unit = .day
+            case .week: unit = .weekOfYear
+            case .month: unit = .month
+            case .allTime: return nil
+            }
+            guard let current = calendar.dateInterval(of: unit, for: now) else { return nil }
+            return previous ? calendar.dateInterval(of: unit, for: current.start.addingTimeInterval(-1)) : current
+        }
+    }
 
     static let databaseTableName = "usageGoal"
     var id: Int64?
@@ -90,7 +113,7 @@ struct UsageStore: Sendable {
                 WHERE u.startedAt >= ? ORDER BY u.startedAt
                 """, arguments: [start])
             let membership = try Row.fetchAll(db, sql: """
-                SELECT i.scoreID AS scoreID, l.title AS title FROM setlistItem i JOIN setlist l ON l.id = i.setlistID
+                SELECT DISTINCT i.scoreID AS scoreID, l.title AS title FROM setlistItem i JOIN setlist l ON l.id = i.setlistID
                 WHERE i.scoreID IS NOT NULL
                 """)
             var lists: [Int64: [String]] = [:]
@@ -99,6 +122,13 @@ struct UsageStore: Sendable {
                 let session = try UsageSession(row: row)
                 return (session, row["title"], lists[session.scoreID] ?? [])
             }
+        }
+    }
+
+    func lifetimeTotals() async throws -> (seconds: Double, views: Int) {
+        try await dbQueue.read { db in
+            let seconds = try Double.fetchOne(db, sql: "SELECT SUM(seconds) FROM usageSession") ?? 0
+            return (seconds, try UsageSession.fetchCount(db))
         }
     }
 

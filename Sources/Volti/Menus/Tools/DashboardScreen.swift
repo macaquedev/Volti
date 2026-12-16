@@ -153,11 +153,13 @@ private final class DashboardData {
     static let days = 90
     var entries: [(session: UsageSession, title: String, setlists: [String])] = []
     var goals: [UsageGoal] = []
+    var lifetime: (seconds: Double, views: Int) = (0, 0)
 
     func reload(store: UsageStore) async {
         let start = Calendar.current.date(byAdding: .day, value: -Self.days, to: Calendar.current.startOfDay(for: .now)) ?? .now
         entries = (try? await store.sessions(since: start)) ?? []
         goals = (try? await store.goals()) ?? []
+        lifetime = (try? await store.lifetimeTotals()) ?? (0, 0)
     }
 }
 
@@ -274,7 +276,7 @@ private struct GoalsTab: View {
                 Spacer()
                 Image(systemName: "checkmark.circle").font(.system(size: 44)).foregroundStyle(Theme.panel.quietIcon)
                 Text("No Goals").font(.system(size: 20, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
-                Text("Tap + to set a daily or weekly target for practice time or score views.")
+                Text("Tap + to set a target for practice time or score views.")
                     .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText).multilineTextAlignment(.center)
                 Spacer()
             }
@@ -301,8 +303,16 @@ private struct GoalsTab: View {
                 Text("\(Int(min(value / goal.target, 9.99) * 100))%").font(.system(size: 22, weight: .semibold)).monospacedDigit()
             }
             .frame(width: 110, height: 110)
+            if goal.period != .allTime {
+                let previous = progress(goal, previous: true)
+                HStack {
+                    ProgressView(value: min(1, previous / goal.target)).progressViewStyle(.circular)
+                    Text("Previous period  \(UsageAggregate.formatted(previous, metric: metric))")
+                }
+                .font(.caption).foregroundStyle(Theme.panel.secondaryText)
+            }
             Text(goal.title).font(.system(size: 17, weight: .semibold)).lineLimit(1)
-            Text("\(UsageAggregate.formatted(value, metric: metric)) of \(UsageAggregate.formatted(goal.target, metric: metric)) \(goal.period == .day ? "today" : "this week")")
+            Text("\(UsageAggregate.formatted(value, metric: metric)) of \(UsageAggregate.formatted(goal.target, metric: metric)) \(goal.period.label)")
                 .font(.system(size: 13)).foregroundStyle(Theme.panel.secondaryText)
         }
         .foregroundStyle(Theme.panel.primaryText)
@@ -319,10 +329,11 @@ private struct GoalsTab: View {
         }
     }
 
-    private func progress(_ goal: UsageGoal) -> Double {
-        let calendar = Calendar.current
-        let component: Calendar.Component = goal.period == .day ? .day : .weekOfYear
-        let sessions = data.entries.map(\.session).filter { calendar.isDate($0.startedAt, equalTo: .now, toGranularity: component) }
+    private func progress(_ goal: UsageGoal, previous: Bool = false) -> Double {
+        guard let range = goal.period.interval(previous: previous) else {
+            return goal.metric == .time ? data.lifetime.seconds : Double(data.lifetime.views)
+        }
+        let sessions = data.entries.map(\.session).filter { $0.startedAt >= range.start && $0.startedAt < range.end }
         return sessions.reduce(0) { $0 + (goal.metric == .time ? $1.seconds : 1) }
     }
 }
@@ -346,6 +357,8 @@ private struct GoalEditor: View {
                 Picker("Period", selection: $period) {
                     Text("Daily").tag(UsageGoal.Period.day)
                     Text("Weekly").tag(UsageGoal.Period.week)
+                    Text("Monthly").tag(UsageGoal.Period.month)
+                    Text("All Time").tag(UsageGoal.Period.allTime)
                 }
                 Stepper(metric == .time ? "\(amount) minutes" : "\(amount) views", value: $amount, in: 1...1000, step: metric == .time ? 5 : 1)
             }
@@ -370,7 +383,7 @@ private struct ReportsTab: View {
 
     var body: some View {
         List {
-            ForEach([7, 30, 90], id: \.self) { days in
+            ForEach([1, 7, 30, 90], id: \.self) { days in
                 let report = UsageReport(days: days, entries: data.entries)
                 ShareLink(item: report, preview: SharePreview(report.title)) {
                     HStack {
@@ -396,7 +409,7 @@ private struct UsageReport: Transferable {
     let days: Int
     let entries: [(session: UsageSession, title: String, setlists: [String])]
 
-    var title: String { "Last \(days) Days" }
+    var title: String { days == 1 ? "Last 24 Hours" : "Last \(days) Days" }
     private var recent: [(session: UsageSession, title: String, setlists: [String])] {
         let start = Calendar.current.date(byAdding: .day, value: -days, to: .now) ?? .now
         return entries.filter { $0.session.startedAt >= start }

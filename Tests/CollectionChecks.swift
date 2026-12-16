@@ -1,3 +1,4 @@
+import Foundation
 import GRDB
 
 let db = try DatabaseQueue()
@@ -48,3 +49,23 @@ try db.write { db in
 let hits = try await AnnotationMatch.find("APRES", in: db)
 precondition(hits.count == 1 && hits[0].scoreID == 2 && hits[0].page == 3 && hits[0].snippet == "Après la reprise")
 print("PASS: annotation text, accent folding, stamp exclusion and page mapping")
+
+let usageDB = try DatabaseQueue()
+try usageDB.write { try $0.execute(sql: "CREATE TABLE score(id INTEGER PRIMARY KEY); INSERT INTO score VALUES(1)") }
+var usageMigrations = DatabaseMigrator()
+UsageMigrations.register(in: &usageMigrations)
+try usageMigrations.migrate(usageDB)
+let usage = UsageStore(dbQueue: usageDB)
+let now = Date(timeIntervalSince1970: 1_710_000_000)
+let old = try await usage.begin(scoreID: 1, at: now.addingTimeInterval(-400 * 86400))
+try await usage.update(sessionID: old!, seconds: 90, pagesTurned: 3)
+_ = try await usage.begin(scoreID: 1, at: now)
+let totals = try await usage.lifetimeTotals()
+precondition(totals.views == 2 && totals.seconds == 90)
+var calendar = Calendar(identifier: .gregorian)
+calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+let lastMonth = UsageGoal.Period.month.interval(previous: true, now: now, calendar: calendar)!
+let month = UsageGoal.Period.month.interval(previous: false, now: now, calendar: calendar)!
+precondition(lastMonth.end == month.start && lastMonth.duration == 29 * 86400)
+precondition(UsageGoal.Period.allTime.interval(previous: false) == nil)
+print("PASS: leap month boundaries and all-time usage beyond 90 days")
