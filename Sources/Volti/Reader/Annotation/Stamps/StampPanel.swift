@@ -16,11 +16,15 @@ struct StampPanel: View {
     @State private var showsSymbolPrompt = false
     @State private var symbolName = ""
     @State private var photo: PhotosPickerItem?
+    @State private var offset = CGSize.zero
+    @State private var dragStart = CGSize.zero
+    @State private var extraHeight: CGFloat = 0
+    @State private var resizeStart: CGFloat = 0
 
     private enum EditMode { case none, select, rearrange }
 
     private static let columns = 5
-    private static let rowsPerPage = 7
+    private static let rowsPerPage = 9
     private static let width: CGFloat = 322
 
     init(annotations: AnnotationModel) {
@@ -40,26 +44,37 @@ struct StampPanel: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            Capsule().fill(.secondary.opacity(0.6)).frame(width: 44, height: 5).padding(.top, 6)
+            handle
+                .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                    .onChanged { offset = CGSize(width: dragStart.width + $0.translation.width, height: dragStart.height + $0.translation.height) }
+                    .onEnded { _ in dragStart = offset })
+                .onTapGesture(count: 2) { withAnimation { offset = .zero; dragStart = .zero; extraHeight = 0 } }
             header
-            TabView(selection: $page) {
-                ForEach(Array(pages.enumerated()), id: \.offset) { index, stamps in
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: Self.columns), spacing: 2) {
-                        ForEach(stamps) { stamp in cell(stamp) }
+            ZStack(alignment: .bottom) {
+                TabView(selection: $page) {
+                    ForEach(Array(pages.enumerated()), id: \.offset) { index, stamps in
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: Self.columns), spacing: 11) {
+                            ForEach(stamps) { stamp in cell(stamp) }
+                        }
+                        .padding(.horizontal, -8)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .tag(index)
                     }
-                    .frame(maxHeight: .infinity, alignment: .top)
-                    .tag(index)
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .id(set.id)
+                VStack(spacing: 8) {
+                    if pages.count > 1 { pageDots }
+                    if editMode != .none { editBar }
+                    controls
                 }
             }
-            .tabViewStyle(.page(indexDisplayMode: .always))
-            .indexViewStyle(.page(backgroundDisplayMode: .always))
-            .id(set.id)
-            if editMode != .none { editBar }
-            controls
+            resizeHandle
         }
         .padding(.horizontal, 8)
-        .padding(.bottom, 8)
-        .frame(width: Self.width, height: 590)
+        .padding(.bottom, 4)
+        .frame(width: Self.width, height: 590 + extraHeight)
+        .offset(offset)
         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
         .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
         .accessibilityIdentifier("annotation.stampPanel")
@@ -75,6 +90,32 @@ struct StampPanel: View {
             Button("Cancel", role: .cancel) {}
         }
         .annotationBarSurface()
+    }
+
+    private var handle: some View {
+        Capsule().fill(.secondary.opacity(0.6)).frame(width: 44, height: 5).padding(.top, 6).padding(.bottom, 6)
+            .contentShape(Rectangle())
+            .accessibilityIdentifier("annotation.stampPanel.handle")
+    }
+
+    private var resizeHandle: some View {
+        Capsule().fill(.secondary.opacity(0.6)).frame(width: 44, height: 5).padding(.vertical, 6)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 2, coordinateSpace: .global)
+                .onChanged { extraHeight = min(260, max(-200, resizeStart + $0.translation.height)) }
+                .onEnded { _ in resizeStart = extraHeight })
+            .accessibilityIdentifier("annotation.stampPanel.resize")
+    }
+
+    private var pageDots: some View {
+        HStack(spacing: 8) {
+            ForEach(pages.indices, id: \.self) { index in
+                Circle().fill(index == page ? Color.primary : Color.secondary.opacity(0.5)).frame(width: 6, height: 6)
+            }
+        }
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        .background(.thinMaterial, in: Capsule())
+        .accessibilityHidden(true)
     }
 
     private var header: some View {

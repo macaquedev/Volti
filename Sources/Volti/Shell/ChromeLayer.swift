@@ -72,8 +72,8 @@ struct ChromeLayer: View {
                 if annotations.showsStampPanel, annotations.selectedPreset?.kind == .stamp {
                     StampPanel(annotations: annotations)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .padding(.leading, 6)
-                        .padding(.top, 330)
+                        .padding(.leading, 10)
+                        .padding(.top, 303)
                         .transition(.opacity)
                 }
                 if annotations.showsLayers {
