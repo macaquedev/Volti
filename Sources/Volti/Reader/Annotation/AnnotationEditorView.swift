@@ -639,18 +639,51 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         textField.textColor = (mark.map { RGBA(hex: $0.colour) } ?? TextStyleDefaults.colour).uiColor
         textField.text = mark?.content ?? ""
         textField.textAlignment = .center
-        textField.backgroundColor = UIColor.white.withAlphaComponent(0.9)
-        textField.layer.borderColor = UIColor.systemBlue.cgColor
-        textField.layer.borderWidth = 2
+        textField.backgroundColor = UIColor(white: 0.88, alpha: 0.92)
+        textField.layer.borderWidth = 0
         textField.autocapitalizationType = .sentences
         textField.returnKeyType = .done
         textField.accessibilityIdentifier = "annotation.text.field"
         textField.delegate = self
+        textField.inputAccessoryView = textAccessoryBar()
         let centre = point.applying(toView)
         let width = max(220, ((mark?.content ?? "") as NSString).size(withAttributes: [.font: textField.font as Any]).width + 60)
         textField.frame = CGRect(x: centre.x - width / 2, y: centre.y - size * 0.8, width: width, height: size * 1.6)
         addSubview(textField)
         textField.becomeFirstResponder()
+    }
+
+    /// forScore keeps layers, format, delete and done above the keyboard while a text box is being edited.
+    private func textAccessoryBar() -> UIToolbar {
+        let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
+        func item(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> UIBarButtonItem {
+            let button = UIBarButtonItem(image: UIImage(systemName: symbol), primaryAction: UIAction { _ in action() })
+            button.accessibilityLabel = label
+            button.accessibilityIdentifier = "annotation.text.bar.\(label.lowercased())"
+            return button
+        }
+        bar.items = [
+            UIBarButtonItem(systemItem: .flexibleSpace),
+            item("square.3.layers.3d", "Layers") { [weak self] in self?.model.showsLayers = true },
+            item("textformat", "Format") { [weak self] in
+                guard let self else { return }
+                finishInlineEdit()
+                if let mark = selectedText { presentTextFormat(mark, AnnotationRenderer.markBounds(mark).applying(toView)) }
+            },
+            item("trash", "Delete") { [weak self] in self?.discardInlineEdit() },
+            item("checkmark", "Done") { [weak self] in self?.finishInlineEdit() },
+        ]
+        return bar
+    }
+
+    private func discardInlineEdit() {
+        guard let edit = inlineEdit else { return }
+        textField.text = edit.mark?.content ?? ""
+        finishInlineEdit()
+        if let mark = edit.mark {
+            selectedTextID = nil
+            model.deleteMark(mark)
+        }
     }
 
     private func finishInlineEdit() {

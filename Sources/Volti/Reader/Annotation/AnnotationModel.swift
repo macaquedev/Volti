@@ -742,6 +742,13 @@ final class AnnotationModel {
         onToolChange()
     }
 
+    /// Long-press drag in the preset row drops the dragged preset into the target's slot.
+    func movePreset(_ id: UUID, onto target: UUID) {
+        guard id != target, let from = presets.firstIndex(where: { $0.id == id }),
+              let to = presets.firstIndex(where: { $0.id == target }) else { return }
+        presets.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+    }
+
     func remove(_ preset: AnnotationPreset) {
         guard presets.count > 1 else { return }
         presets.removeAll { $0.id == preset.id }

@@ -289,6 +289,14 @@ private struct PresetButton: View {
         .accessibilityLabel(preset.kind.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("annotation.preset.\(annotations.presets.firstIndex(of: preset) ?? 0)")
+        .draggable(preset.id.uuidString) {
+            PresetGlyph(preset: preset).padding(8).background(Theme.annotationBar.selection, in: Circle())
+        }
+        .dropDestination(for: String.self) { items, _ in
+            guard let dragged = items.first.flatMap(UUID.init(uuidString:)) else { return false }
+            annotations.movePreset(dragged, onto: preset.id)
+            return true
+        }
         .popover(isPresented: $editing) {
             if preset.kind == .arc {
                 ShapesPopover(preset: preset, annotations: annotations)
