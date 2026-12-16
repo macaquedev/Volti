@@ -78,6 +78,7 @@ struct ScoreGridCell: View {
     let isEditing: Bool
     let isSelected: Bool
     var showsTempo = false
+    var isCurrent = false
     let onInfo: () -> Void
 
     var body: some View {
@@ -103,7 +104,7 @@ struct ScoreGridCell: View {
             VStack(spacing: 0) {
                 Text(score.title)
                     .font(.system(size: 17))
-                    .foregroundStyle(Theme.panel.primaryText)
+                    .foregroundStyle(isCurrent ? Theme.panel.accent : Theme.panel.primaryText)
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
                 if showsTempo, let tempo = score.tempo { TempoCaption(tempo: tempo) }

@@ -3,13 +3,14 @@ import SwiftUI
 /// forScore's full-screen setlist editor: the setlist on the left, a score picker on the right.
 struct SetlistEditor: View {
     let setlist: Setlist
+    var replacingIndex: Int?
     @Environment(AppModel.self) private var app
     @Environment(LibraryModel.self) private var library
     @Environment(TabsModel.self) private var tabs
     @Environment(\.dismiss) private var dismiss
     @State private var placeholderName = ""
     @State private var askingPlaceholder = false
-    @State private var sort = EditorSort.manual
+    @State private var sort = SetlistItemSort.manual
     @State private var shuffleSeed = UInt64.random(in: .min ... .max)
 
     @State private var draft: [DraftItem] = []
@@ -21,33 +22,8 @@ struct SetlistEditor: View {
     private var hasChanges: Bool { draft != original }
 
     private var shownItems: [DraftItem] {
-        func title(_ item: DraftItem) -> String {
-            library.score(id: item.scoreID)?.title ?? item.placeholderTitle ?? ""
-        }
-        switch sort {
-        case .manual: return items
-        case .title: return items.sorted { title($0).localizedStandardCompare(title($1)) == .orderedAscending }
-        case .fresh:
-            return items.sorted {
-                (library.score(id: $0.scoreID)?.lastOpenedAt ?? .distantPast)
-                    < (library.score(id: $1.scoreID)?.lastOpenedAt ?? .distantPast)
-            }
-        case .shuffle:
-            return items.sorted { Self.shuffleKey($0.id, shuffleSeed) < Self.shuffleKey($1.id, shuffleSeed) }
-        case .tempo:
-            return items.sorted {
-                switch (library.score(id: $0.scoreID)?.tempo, library.score(id: $1.scoreID)?.tempo) {
-                case let (lhs?, rhs?): lhs < rhs
-                case (nil, _?): false
-                case (_?, nil): true
-                case (nil, nil): false
-                }
-            }
-        }
-    }
-
-    private static func shuffleKey(_ id: UUID, _ seed: UInt64) -> UInt64 {
-        (UInt64(truncatingIfNeeded: id.hashValue) &+ seed) &* 0x9E37_79B9_7F4A_7C15
+        sort.ordered(items, library: library, seed: shuffleSeed,
+                     scoreID: \.scoreID, placeholder: \.placeholderTitle, identity: { $0.id.hashValue })
     }
 
     var body: some View {
@@ -62,12 +38,13 @@ struct SetlistEditor: View {
             guard original.isEmpty, draft.isEmpty else { return }
             original = library.items(in: setlist.id).map(DraftItem.init)
             draft = original
+            if let replacingIndex, draft.indices.contains(replacingIndex) { selected = draft[replacingIndex].id }
         }
         .onChange(of: sort) { if sort == .shuffle { shuffleSeed = .random(in: .min ... .max) } }
-        .alert("Placeholder", isPresented: $askingPlaceholder) {
+        .alert("Add Placeholder", isPresented: $askingPlaceholder) {
             TextField("Name", text: $placeholderName).alertTextField()
             Button("Cancel", role: .cancel) {}
-            Button("Add") { addPlaceholder() }
+            Button("OK") { addPlaceholder() }
         }
     }
 
@@ -95,7 +72,7 @@ struct SetlistEditor: View {
                     Menu {
                         Section("Sorting") {
                             Picker("Sorting", selection: $sort) {
-                                ForEach(EditorSort.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                                ForEach(SetlistItemSort.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
                             }
                         }
                     } label: { PickerCapsuleIcon(symbol: "ellipsis.circle") }
@@ -117,8 +94,7 @@ struct SetlistEditor: View {
                     let score = library.score(id: item.scoreID)
                     Text(score?.title ?? item.placeholderTitle ?? "Missing score")
                         .font(.system(size: 17))
-                        .italic(score == nil)
-                        .foregroundStyle(score == nil ? Theme.panel.secondaryText : Theme.panel.primaryText)
+                        .foregroundStyle(Theme.panel.primaryText)
                         .frame(minHeight: 56, alignment: .leading)
                         .padding(.leading, 12)
                         .listRowSeparatorTint(Theme.panel.separator)
@@ -191,11 +167,42 @@ private struct DraftItem: Identifiable, Equatable {
     init(_ item: SetlistItem) { self.init(scoreID: item.scoreID, placeholderTitle: item.placeholderTitle) }
 }
 
-private enum EditorSort: String, CaseIterable, Identifiable {
+enum SetlistItemSort: String, CaseIterable, Identifiable {
     case manual, title, fresh, shuffle, tempo
 
     var id: String { rawValue }
     var title: String { rawValue.capitalized }
+    @MainActor func ordered<T>(
+        _ items: [T], library: LibraryModel, seed: UInt64,
+        scoreID: (T) -> Int64?, placeholder: (T) -> String?, identity: (T) -> Int
+    ) -> [T] {
+        func score(_ item: T) -> Score? { library.score(id: scoreID(item)) }
+        func title(_ item: T) -> String { score(item)?.title ?? placeholder(item) ?? "" }
+        switch self {
+        case .manual: return items
+        case .title: return items.sorted { title($0).localizedStandardCompare(title($1)) == .orderedAscending }
+        case .fresh:
+            return items.sorted {
+                (score($0)?.lastOpenedAt ?? .distantPast) < (score($1)?.lastOpenedAt ?? .distantPast)
+            }
+        case .shuffle:
+            return items.sorted { Self.shuffleKey(identity($0), seed) < Self.shuffleKey(identity($1), seed) }
+        case .tempo:
+            return items.sorted {
+                switch (score($0)?.tempo, score($1)?.tempo) {
+                case let (lhs?, rhs?): lhs < rhs
+                case (nil, _?): false
+                case (_?, nil): true
+                case (nil, nil): false
+                }
+            }
+        }
+    }
+
+    private static func shuffleKey(_ identity: Int, _ seed: UInt64) -> UInt64 {
+        (UInt64(truncatingIfNeeded: identity) &+ seed) &* 0x9E37_79B9_7F4A_7C15
+    }
+
     var symbol: String {
         switch self {
         case .manual: "list.bullet"

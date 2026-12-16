@@ -100,8 +100,8 @@ private struct SetlistsListView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .onChange(of: isEditing) { if !isEditing { selection = [] } }
-        .alert(creating == .folder ? "New Folder" : "New Setlist", isPresented: Binding(get: { creating != nil }, set: { if !$0 { creating = nil } })) {
-            TextField("Title", text: $newName).alertTextField()
+        .alert(creating == .folder ? "Name this folder:" : "Name this setlist:", isPresented: Binding(get: { creating != nil }, set: { if !$0 { creating = nil } })) {
+            TextField(creating == .folder ? "My Folder" : "My Setlist", text: $newName).alertTextField()
             Button("Cancel", role: .cancel) {}
             Button("Create") { create() }
         }
@@ -211,13 +211,20 @@ private struct SetlistsListView: View {
         guard !name.isEmpty, let creating else { return }
         let collections = app.collections
         let parent = parentID
-        Task { try? await collections.createSetlist(title: name, isFolder: creating == .folder, parentID: parent) }
+        let isFolder = creating == .folder
+        Task {
+            guard let made = try? await collections.createSetlist(title: name, isFolder: isFolder, parentID: parent) else { return }
+            if !isFolder, let id = made.id { shell.setlistsMenu.path.append(SetlistRoute(id: id)) }
+        }
     }
 
     private func delete(_ setlists: [Setlist]) {
         let ids = setlists.compactMap(\.id)
         pendingDelete = []
         selection = []
+        if let last = UserDefaults.standard.object(forKey: SetlistsMenuState.lastViewedKey) as? Int64, ids.contains(last) {
+            SetlistsMenuState.remember(nil)
+        }
         let collections = app.collections
         Task { try? await collections.deleteSetlists(ids: ids) }
     }

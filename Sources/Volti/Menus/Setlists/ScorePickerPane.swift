@@ -39,6 +39,7 @@ struct ScorePickerPane: View {
     @Environment(LibraryModel.self) private var library
     @Environment(ViewingSettings.self) private var settings
     @AppStorage("setlistEditor.pickerSegment") private var segment = PickerSegment.allScores
+    @State private var collapsedSections = Set<String>()
     @State private var group: PickerGroup?
     @State private var sort = ScoreSort.title
     @State private var query = ""
@@ -85,6 +86,30 @@ struct ScorePickerPane: View {
         return query.isEmpty ? rows : rows.filter { $0.title.localizedCaseInsensitiveContains(query) }
     }
 
+    private func sectionHeader(_ title: String) -> some View {
+        let collapsible = segment == .recent
+        let isCollapsed = collapsedSections.contains(title)
+        return HStack {
+            PanelSectionHeader(title: title)
+            Spacer()
+            if collapsible {
+                Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.panel.secondaryText)
+                    .padding(.trailing, 20)
+            }
+        }
+        .padding(.leading, 20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.black)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard collapsible else { return }
+            if isCollapsed { collapsedSections.remove(title) } else { collapsedSections.insert(title) }
+        }
+        .listRowInsets(EdgeInsets())
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             topBar
@@ -101,13 +126,11 @@ struct ScorePickerPane: View {
                     } else {
                         ForEach(derived.sections) { section in
                             Section {
-                                ForEach(section.rows) { row($0) }
+                                if !collapsedSections.contains(section.letter) {
+                                    ForEach(section.rows) { row($0) }
+                                }
                             } header: {
-                                PanelSectionHeader(title: section.letter)
-                                    .padding(.leading, 20)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(Color.black)
-                                    .listRowInsets(EdgeInsets())
+                                sectionHeader(section.letter)
                             }
                             .id(section.letter)
                         }

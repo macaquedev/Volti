@@ -31,6 +31,17 @@ struct SetlistRoute: Hashable {
 @MainActor
 @Observable
 final class SetlistsMenuState {
+    static let lastViewedKey = "lastViewedSetlistID"
+
     var path = NavigationPath()
     var sort: SetlistSort = .manual
+
+    init() {
+        let id = UserDefaults.standard.object(forKey: Self.lastViewedKey) as? Int64
+        if let id { path = NavigationPath([SetlistRoute(id: id)]) }
+    }
+
+    static func remember(_ id: Int64?) {
+        UserDefaults.standard.set(id, forKey: lastViewedKey)
+    }
 }
