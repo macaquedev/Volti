@@ -151,7 +151,7 @@ private struct SearchResultsList: View {
             content()
         } header: {
             PanelSectionHeader(title: title, size: 17)
-                .padding(.top, -2)
+                .padding(.top, -12)
                 .padding(.bottom, 4)
                 .panelSectionHeader(leading: Self.contentInset, background: Theme.panel.sidebar)
         }
@@ -184,7 +184,7 @@ private struct SearchResultsList: View {
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer(minLength: 0)
         }
-        .frame(minHeight: hit.subtitle == nil ? 54 : 68)
+        .frame(minHeight: hit.subtitle == nil ? 52 : 68)
         .contentShape(Rectangle())
         .rowAction(hit.action)
         .accessibilityIdentifier("menu.search.hit.\(hit.id)")
