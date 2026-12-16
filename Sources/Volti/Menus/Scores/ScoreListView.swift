@@ -17,6 +17,7 @@ struct ScoreListView: View {
     @State private var findRevealed = false
     @State private var derived = ScoreListDerived()
     @State private var pendingDelete: [Score] = []
+    @State private var collapsedRecents = Set<String>()
 
     private var state: ScoresMenuState { shell.scoresMenu }
     private var filter: ScoreFilter { shell.panels.scoreFilter }
@@ -95,9 +96,11 @@ struct ScoreListView: View {
                 } else {
                     ForEach(derived.sections) { section in
                         Section {
-                            ForEach(section.rows) { row($0) }
+                            if !recentOnly || !collapsedRecents.contains(section.letter) {
+                                ForEach(section.rows) { row($0) }
+                            }
                         } header: {
-                            PanelSectionHeader(title: section.letter)
+                            sectionHeader(section.letter)
                                 .padding(.leading, 20)
                                 .padding(.bottom, 9)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -113,7 +116,7 @@ struct ScoreListView: View {
             .darkPanelList()
             .revealsFindOnPull($findRevealed)
             .overlay(alignment: .trailing) {
-                if settings.showIndexStrip, !derived.sections.isEmpty, query.isEmpty {
+                if settings.showIndexStrip, !recentOnly, !derived.sections.isEmpty, query.isEmpty {
                     AlphabetIndexStrip(letters: derived.sections.map(\.letter)) { letter in
                         proxy.scrollTo(letter, anchor: .top)
                     }
@@ -121,6 +124,27 @@ struct ScoreListView: View {
                     .padding(.vertical, 120)
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func sectionHeader(_ name: String) -> some View {
+        if recentOnly {
+            Button {
+                if collapsedRecents.contains(name) { collapsedRecents.remove(name) } else { collapsedRecents.insert(name) }
+            } label: {
+                HStack {
+                    PanelSectionHeader(title: name, size: 17)
+                    Spacer()
+                    Image(systemName: collapsedRecents.contains(name) ? "chevron.right" : "chevron.down")
+                        .foregroundStyle(Theme.panel.secondaryText)
+                        .padding(.trailing, 26)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } else {
+            PanelSectionHeader(title: name)
         }
     }
 
@@ -142,7 +166,7 @@ struct ScoreListView: View {
         .rowAction { activate(score) }
         .accessibilityIdentifier("menu.scores.row.\(score.title)")
         .panelListRow(insetLeading: 20)
-        .padding(.trailing, 35)
+        .padding(.trailing, recentOnly ? 11 : 35)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [score] }
                 .disabled(Restrictions.preventsDeleting)

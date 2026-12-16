@@ -10,7 +10,7 @@ enum ScoresSegment: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .allScores: "All Scores"
-        case .recent: "Recent"
+        case .recent: "Recents"
         case .composers: "Composers"
         case .genres: "Genres"
         case .tags: "Tags"

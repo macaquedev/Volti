@@ -102,7 +102,7 @@ extension Image {
 struct IconSegmentBar<ID: Hashable>: View {
     let items: [SegmentItem<ID>]
     @Binding var selection: ID
-    var selectedFill: Color = Color(red: 0.34, green: 0.71, blue: 0.88)
+    var selectedFill: Color = Color(red: 0.2, green: 0.7, blue: 0.9)
 
     var body: some View {
         HStack(spacing: 0) {

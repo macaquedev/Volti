@@ -12,11 +12,17 @@ struct ScoreListDerived {
             filter.matches(score)
                 && (trimmed.isEmpty || score.title.localizedCaseInsensitiveContains(trimmed))
         }
-        let ordered: [Score]
         if recentOnly {
-            ordered = filtered.filter { $0.lastOpenedAt != nil }
-                .sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) }
-        } else {
+            let played = Array(filtered.filter { $0.lastOpenedAt != nil }
+                .sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) }.prefix(5))
+            let added = Array(filtered.sorted { $0.addedAt > $1.addedAt }.prefix(10))
+            let groups = [("Recently Played", played), ("Recently Added", added), ("Now Playing", filtered)]
+                .filter { !$0.1.isEmpty }
+                .map { IndexedSection(letter: $0.0, rows: $0.1) }
+            return ScoreListDerived(visible: filtered, sections: groups)
+        }
+        let ordered: [Score]
+        do {
             switch sort {
             case .title:
                 ordered = filtered
@@ -33,7 +39,7 @@ struct ScoreListDerived {
                 }
             }
         }
-        let grouped = !recentOnly && sort == .title && groupsByLetter
+        let grouped = sort == .title && groupsByLetter
         return ScoreListDerived(visible: ordered, sections: grouped ? SectionBuilder.sections(from: ordered) : [])
     }
 }
