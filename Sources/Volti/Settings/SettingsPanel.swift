@@ -63,14 +63,15 @@ private struct SettingsHeader<Leading: View>: View {
 struct SettingsSubpage: View {
     let route: SettingsRoute
     let onBack: () -> Void
+    @State private var titleOverride: String?
 
     var body: some View {
         VStack(spacing: 0) {
-            SettingsHeader(title: route.title) {
+            SettingsHeader(title: titleOverride ?? route.title) {
                 CircleIconButton(symbol: "chevron.left", label: "Back", action: onBack)
                     .accessibilityIdentifier("settings.back")
             }
-            content
+            content.onPreferenceChange(SettingsTitleKey.self) { titleOverride = $0 }
         }
         .cardPage()
     }

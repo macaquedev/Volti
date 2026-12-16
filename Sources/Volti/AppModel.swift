@@ -35,6 +35,16 @@ final class AppModel {
         sidecar = LibrarySidecar(dbQueue: queue, documentsURL: documents)
         tabs = TabsModel(store: store, shell: shell)
         usage = UsageTracker(store: UsageStore(dbQueue: queue))
+        ShortcutCenter.shared.shellHandler = { [weak shell] action in
+            switch action {
+            case .scores: shell?.present(.scores)
+            case .bookmarks: shell?.present(.bookmarks)
+            case .setlists: shell?.present(.setlists)
+            case .search: shell?.present(.search)
+            case .tools: shell?.present(.tools)
+            default: break
+            }
+        }
         tabs.onPageTurn = { [weak usage] in usage?.pageTurned() }
         faceEngine.onTurn = { [weak tabs] direction in tabs?.active?.turn(direction) }
         tabs.runExternalButton = { [audio] button in

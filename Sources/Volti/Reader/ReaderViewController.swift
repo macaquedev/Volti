@@ -805,18 +805,30 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     override var keyCommands: [UIKeyCommand]? {
         guard editor?.isEditingText != true else { return nil }
-        let next = [UIKeyCommand.inputRightArrow, UIKeyCommand.inputDownArrow, "\r", UIKeyCommand.inputPageDown]
-        let previous = [UIKeyCommand.inputLeftArrow, UIKeyCommand.inputUpArrow, " ", UIKeyCommand.inputPageUp]
-        return next.map { makeCommand($0, #selector(handleNextKey)) }
-            + previous.map { makeCommand($0, #selector(handlePreviousKey)) }
+        return ShortcutStore.shared.allBindings.map { binding in
+            let command = UIKeyCommand(input: binding.input, modifierFlags: binding.modifierFlags, action: #selector(handleShortcut(_:)))
+            command.wantsPriorityOverSystemBehavior = true
+            return command
+        }
     }
 
-    private func makeCommand(_ input: String, _ action: Selector) -> UIKeyCommand {
-        let command = UIKeyCommand(input: input, modifierFlags: [], action: action)
-        command.wantsPriorityOverSystemBehavior = true
-        return command
+    @objc private func handleShortcut(_ command: UIKeyCommand) {
+        let binding = KeyBinding(command.input ?? "", flags: command.modifierFlags)
+        guard let action = ShortcutStore.shared.action(for: binding) else { return }
+        perform(action)
     }
 
-    @objc private func handleNextKey() { turn(.next) }
-    @objc private func handlePreviousKey() { turn(.previous) }
+    private func perform(_ action: ShortcutAction) {
+        let turning: Set<ShortcutAction> = [.previousPage, .nextPage, .partialTurns]
+        if turning.contains(action), editor != nil, !ShortcutStore.shared.allowsTurnsWhileEditing { return }
+        switch action {
+        case .nextPage, .partialTurns: turn(.next)
+        case .previousPage: turn(.previous)
+        case .nextScore: _ = model.onFlip(.next, nil)
+        case .previousScore: _ = model.onFlip(.previous, nil)
+        case .flagPage: model.toggleFlag()
+        default: ShortcutCenter.shared.shellHandler?(action)
+        }
+    }
+
 }

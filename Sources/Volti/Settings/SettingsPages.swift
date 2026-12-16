@@ -171,24 +171,6 @@ struct GesturesPage: View {
     }
 }
 
-struct ShortcutsPage: View {
-    private let shortcuts = [
-        ("Right arrow, Space, Page Down", "Next page"),
-        ("Left arrow, Page Up", "Previous page"),
-        ("Return", "Next page"),
-    ]
-
-    var body: some View {
-        SettingsScroll {
-            SettingsGroup(footer: "Bluetooth page turners that act as keyboards work automatically.") {
-                ForEach(shortcuts, id: \.0) { shortcut in
-                    SettingsButtonRow(title: shortcut.1, value: shortcut.0) {}
-                }
-            }
-        }
-    }
-}
-
 struct ControlsPage: View {
     @Environment(ViewingSettings.self) private var settings
 
