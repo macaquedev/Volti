@@ -28,7 +28,7 @@ struct ForScoreImportSummary: Codable, Sendable {
             "Text marks: \(textMarks)",
             "Setlists: \(setlistsCreated) created, \(setlistsAlreadyPresent.count) already present",
         ]
-        if !setlistItemsSkipped.isEmpty { lines.append("Setlist items skipped (not in library): \(setlistItemsSkipped.count)") }
+        if !setlistItemsSkipped.isEmpty { lines.append("Setlist items without a score (added as placeholders): \(setlistItemsSkipped.count)") }
         lines += unmappedFieldLines
         lines += skipped.map { "Skipped: \($0)" }
         if !warnings.isEmpty { lines.append("Warnings: \(warnings.count)") }
@@ -254,16 +254,17 @@ struct ForScoreImporter: Sendable {
                 summary.setlistsAlreadyPresent.append(setlist.name)
                 continue
             }
-            var ids: [Int64] = []
+            var entries: [(scoreID: Int64?, placeholderTitle: String?)] = []
             for entry in setlist.entries {
                 if let id = scoreIDs[entry.filename] {
-                    ids.append(id)
+                    entries.append((id, nil))
                 } else {
+                    entries.append((nil, entry.title))
                     summary.setlistItemsSkipped.append("\(setlist.name): \(entry.filename)")
                 }
             }
             let created = try await collections.createSetlist(title: setlist.name)
-            if let id = created.id, !ids.isEmpty { try await collections.append(scoreIDs: ids, to: id) }
+            if let id = created.id, !entries.isEmpty { try await collections.replaceItems(in: id, with: entries) }
             existing.insert(setlist.name)
             summary.setlistsCreated += 1
         }
