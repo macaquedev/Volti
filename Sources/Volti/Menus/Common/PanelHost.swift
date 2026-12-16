@@ -52,6 +52,8 @@ struct PanelHost: View {
         case .tool(.piano):
             PianoTool()
                 .panelSurface()
+        case .tool(.templates):
+            CenteredCard(width: 580, height: 656) { TemplatesTool().cardPage() }
         case .tool(.record):
             RecordTool()
                 .panelSurface()

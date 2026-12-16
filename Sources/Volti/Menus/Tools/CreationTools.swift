@@ -120,7 +120,7 @@ private struct DocumentScanner: UIViewControllerRepresentable {
 // MARK: Templates
 
 enum PaperTemplate: String, CaseIterable, Identifiable {
-    case staves12, staves10, grandStaff, tablature, blank
+    case blank, staves12, staves10, grandStaff, tablature
 
     var id: String { rawValue }
 
@@ -193,60 +193,84 @@ enum PaperSize: String, CaseIterable, Identifiable {
 struct TemplatesTool: View {
     @Environment(AppModel.self) private var app
     @Environment(ShellModel.self) private var shell
-    @State private var template = PaperTemplate.staves12
-    @State private var size = Locale.current.region?.identifier == "US" ? PaperSize.letter : .a4
-    @State private var pages = 4
+    @State private var selected: [PaperTemplate] = []
+    @State private var pages = 1
+    private let size = Locale.current.region?.identifier == "US" ? PaperSize.letter : .a4
 
     var body: some View {
-        HStack(alignment: .top, spacing: 26) {
+        VStack(spacing: 0) {
+            CardHeader(title: "Templates", topInset: 12, height: 64) {
+                CircleIconButton(symbol: "xmark", label: "Close", action: shell.dismissPanel)
+                    .accessibilityIdentifier("menu.tool.close")
+            } trailing: {
+                PillTextButton(title: "Save", isEnabled: !selected.isEmpty, action: create)
+                    .accessibilityIdentifier("menu.tool.templates.create")
+            }
+            HStack(spacing: 10) {
+                Spacer()
+                Text("\(pages) \(pages == 1 ? "Page" : "Pages")").font(.system(size: 15)).foregroundStyle(Theme.panel.primaryText)
+                HStack(spacing: 0) {
+                    stepButton("minus", enabled: pages > 1) { pages -= 1 }
+                    Rectangle().fill(Theme.panel.secondaryText.opacity(0.4)).frame(width: 1, height: 20)
+                    stepButton("plus", enabled: pages < 40) { pages += 1 }
+                }
+                .background(Theme.panel.group, in: Capsule())
+            }
+            .padding(.horizontal, 14).frame(height: 44)
+            .background(Theme.panel.group.opacity(0.6), in: Capsule())
+            .padding(.horizontal, 6)
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 88), GridItem(.flexible())], spacing: 24) {
+                    ForEach(PaperTemplate.allCases) { option in cell(option) }
+                }
+                .padding(.horizontal, 60).padding(.top, 24).padding(.bottom, 24)
+            }
+        }
+    }
+
+    private func stepButton(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.panel.primaryText.opacity(enabled ? 1 : 0.35))
+                .frame(width: 44, height: 30)
+        }
+        .buttonStyle(.plain).disabled(!enabled)
+        .accessibilityLabel(symbol == "plus" ? "More pages" : "Fewer pages")
+    }
+
+    private func cell(_ option: PaperTemplate) -> some View {
+        let isSelected = selected.contains(option)
+        return Button {
+            if let index = selected.firstIndex(of: option) { selected.remove(at: index) } else { selected.append(option) }
+        } label: {
             Canvas { context, canvasSize in
                 let rect = CGRect(origin: .zero, size: canvasSize)
                 context.fill(Path(rect), with: .color(Theme.page.paper))
-                context.withCGContext { template.draw(in: rect, context: $0) }
+                context.withCGContext { option.draw(in: rect, context: $0) }
             }
             .aspectRatio(size.bounds.width / size.bounds.height, contentMode: .fit)
-            .frame(width: 190)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
-            .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 18) {
-                VStack(spacing: 0) {
-                    ForEach(PaperTemplate.allCases) { option in
-                        Button { template = option } label: {
-                            HStack {
-                                Text(option.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
-                                Spacer()
-                                if option == template { Image(systemName: "checkmark").foregroundStyle(Theme.panel.accent) }
-                            }
-                            .padding(.horizontal, 16)
-                            .frame(height: 46)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("menu.tool.templates.\(option.rawValue)")
-                    }
-                }
-                .background(Theme.panel.group, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                Picker("Paper size", selection: $size) {
-                    ForEach(PaperSize.allCases) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                Stepper("\(pages) \(pages == 1 ? "page" : "pages")", value: $pages, in: 1...40)
-                    .foregroundStyle(Theme.panel.primaryText)
-                PillTextButton(title: "Create Score", isProminent: true, action: create)
-                    .accessibilityIdentifier("menu.tool.templates.create")
+            .overlay(alignment: .bottomTrailing) {
+                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                    .font(.system(size: 22, weight: .light))
+                    .foregroundStyle(isSelected ? Theme.panel.accent : Color.gray)
+                    .padding(8)
             }
         }
-        .padding(.horizontal, 30)
-        .padding(.top, 10)
+        .buttonStyle(.plain)
+        .accessibilityLabel(option.title)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("menu.tool.templates.\(option.rawValue)")
     }
 
     private func create() {
-        let url = GeneratedPDF.temporaryURL(named: template.title)
+        let url = GeneratedPDF.temporaryURL(named: selected.count == 1 ? selected[0].title : "Templates")
         let renderer = UIGraphicsPDFRenderer(bounds: size.bounds)
         try? renderer.writePDF(to: url) { context in
-            for _ in 0..<pages {
-                context.beginPage()
-                template.draw(in: size.bounds, context: context.cgContext)
+            for template in selected {
+                for _ in 0..<pages {
+                    context.beginPage()
+                    template.draw(in: size.bounds, context: context.cgContext)
+                }
             }
         }
         Task {
