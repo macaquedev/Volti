@@ -11,7 +11,7 @@ struct ScoresMenu: View {
                 .navigationDestination(for: CategoryRoute.self) { route in
                     ScoreListView(
                         title: route.name,
-                        scores: library.scoresByTitle.filter { route.segment.values(of: $0).contains(route.name) },
+                        scores: library.scoresByTitle.filter { route.segment.contains($0, name: route.name) },
                         onBack: { state.path.removeLast() })
                 }
         }
@@ -44,7 +44,8 @@ private struct CategoryListView: View {
     private var rows: [(name: String, count: Int)] {
         var counts: [String: Int] = [:]
         for score in library.scores {
-            for value in segment.values(of: score) { counts[value, default: 0] += 1 }
+            let values = segment.values(of: score)
+            for value in values.isEmpty ? [segment.emptyName] : values { counts[value, default: 0] += 1 }
         }
         return counts
             .map { (name: $0.key, count: $0.value) }

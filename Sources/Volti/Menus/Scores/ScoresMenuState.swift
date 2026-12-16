@@ -46,6 +46,13 @@ enum ScoresSegment: String, CaseIterable, Identifiable {
         }
     }
 
+    var emptyName: String { "No \(title)" }
+
+    func contains(_ score: Score, name: String) -> Bool {
+        let values = values(of: score)
+        return values.isEmpty ? name == emptyName : values.contains(name)
+    }
+
     static var items: [SegmentItem<ScoresSegment>] {
         allCases.map { segment in
             segment == .tags
