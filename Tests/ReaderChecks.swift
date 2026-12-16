@@ -3,6 +3,8 @@ import Foundation
 @main
 struct ReaderChecks {
     static func main() {
+        checkPageNumbers()
+        checkSeekBar()
         let order = SearchCategory.ordered("tags,invalid,scores,tags")
         precondition(order.prefix(2) == [.tags, .scores])
         precondition(Set(order) == Set(SearchCategory.allCases) && order.count == SearchCategory.allCases.count)
@@ -81,5 +83,49 @@ struct ReaderChecks {
         precondition(box.fittingPage(aspect: 0.25) == CGSize(width: 50, height: 200))
         precondition(box.fittingPage(aspect: 0) == .zero)
         print("Reader geometry and paging passed for 200 document layouts")
+    }
+
+    static func checkPageNumbers() {
+        for (first, preview, labels) in [
+            (1, 0, ["1", "2", "3", "4"]),
+            (37, 0, ["37", "38", "39", "40"]),
+            (0, 1, ["i", "1", "2", "3"]),
+            (-1, 2, ["i", "ii", "1", "2"]),
+            (-20, 0, ["i", "ii", "iii", "iv"]),
+        ] {
+            let pages = PageNumbering(first: first, count: labels.count)
+            precondition(pages.previewPage == preview && pages.lastLabel == labels.last)
+            precondition(labels.indices.map(pages.label) == labels)
+            let offset = PageNumbering.offset(count: labels.count) { labels[$0] }
+            let imported = PageNumbering(first: offset, count: labels.count)
+            precondition(labels.indices.map(imported.label) == labels)
+        }
+        precondition(PageNumbering(first: -100, count: 120).label(98) == "xcix")
+        precondition(PageNumbering.offset(count: 3) { ["i", "A", "1"][$0] } == nil)
+        precondition(PageNumbering.offset(count: 3) { ["3", "4a", "5"][$0] } == nil)
+        precondition(PageNumbering.offset(count: 1) { _ in "1" } == nil)
+        precondition(PageNumbering(count: 0).lastLabel == "1")
+        print("PASS: printed numbers, front matter, preview position and PDF labels")
+    }
+
+    static func checkSeekBar() {
+        // Measured on a 1024 pt iPad. Dot centres are in native pixels.
+        for (count, markers, firstX) in [(4, 4, 879), (7, 7, 747), (10, 10, 615),
+                                        (28, 28, 41), (42, 40, 41), (396, 40, 41)] {
+            let layout = SeekBarLayout(width: 1024, pages: count)
+            precondition(layout.markers == markers && layout.markerX(0) * 2 == CGFloat(firstX))
+            precondition(layout.markerX(markers - 1) * 2 == CGFloat(2048 - firstX))
+        }
+        for width: CGFloat in [320, 768, 1024, 1366] {
+            for count in 2...396 {
+                let layout = SeekBarLayout(width: width, pages: count)
+                precondition(layout.page(at: -50) == 0 && layout.page(at: width + 50) == count - 1)
+                for page in 0..<count {
+                    precondition(layout.page(at: layout.thumbX(page)) == page)
+                    if layout.markers == count { precondition(layout.markerX(page) == layout.thumbX(page)) }
+                }
+            }
+        }
+        print("PASS: seek bar marker positions, endpoints and page selection")
     }
 }

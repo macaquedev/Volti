@@ -1,26 +1,18 @@
 import SwiftUI
 
 struct SeekBar: View {
-    private static let thumbDiameter: CGFloat = 28
-    private static let dotDiameter: CGFloat = 3.5
-    private static let dotSpacing: CGFloat = 30
-    /// forScore gives each page its own dot this far apart while they fit, centred.
-    private static let pageSpacing: CGFloat = 50
-    private static let trackInset: CGFloat = 17
+    private static let thumbDiameter: CGFloat = 27
     private static let barHeight: CGFloat = 44
 
     let model: ReaderModel
     let upNextTitle: String?
     @Environment(LibraryModel.self) private var library
     @Environment(ShellModel.self) private var shell
-    @State private var scrubPage: Int?
-
-    private var lastIndex: Int { max(1, model.pageCount - 1) }
-    private var displayedPage: Int { scrubPage ?? model.currentPage }
+    @GestureState private var contact: (x: CGFloat, moved: Bool)?
 
     var body: some View {
         VStack(spacing: 6) {
-            if scrubPage == nil, let upNextTitle {
+            if contact == nil, let upNextTitle {
                 bubble("Up next: \(upNextTitle)", weight: .regular)
             }
             if model.pageCount > 1 {
@@ -28,7 +20,7 @@ struct SeekBar: View {
                     .frame(height: Self.barHeight)
                     .accessibilityElement()
                     .accessibilityLabel("Page")
-                    .accessibilityValue("\(displayedPage + 1) of \(model.pageCount)")
+                    .accessibilityValue("\(model.numbering.label(model.currentPage)) of \(model.numbering.lastLabel)")
                     .accessibilityAdjustableAction { direction in
                         switch direction {
                         case .increment: model.jump(model.currentPage + 1)
@@ -39,8 +31,7 @@ struct SeekBar: View {
                     .accessibilityIdentifier("seekbar.slider")
             }
         }
-        .padding(.bottom, -3)
-        .animation(Motion.scrubPreview, value: scrubPage != nil)
+        .padding(.bottom, 2)
     }
 
     private func bubble(_ text: String, weight: Font.Weight) -> some View {
@@ -52,85 +43,73 @@ struct SeekBar: View {
     }
 
     private func track(width: CGFloat) -> some View {
-        let available = max(1, width - 2 * Self.trackInset)
-        let perPage = CGFloat(lastIndex) * Self.pageSpacing <= available
-        let usable = perPage ? CGFloat(lastIndex) * Self.pageSpacing : available
-        // forScore's per-page track sits one track inset left of centre.
-        let inset = perPage ? (width - usable) / 2 - Self.trackInset : Self.trackInset
-        let fraction = CGFloat(displayedPage) / CGFloat(lastIndex)
-        let dotCount = perPage ? model.pageCount : max(2, Int(usable / Self.dotSpacing) + 1)
-        return ZStack(alignment: .leading) {
-            HStack(spacing: 0) {
-                ForEach(0..<dotCount, id: \.self) { index in
-                    Circle()
-                        .fill(Theme.chrome.seekDot)
-                        .frame(width: Self.dotDiameter, height: Self.dotDiameter)
-                    if index < dotCount - 1 { Spacer(minLength: 0) }
-                }
+        let layout = SeekBarLayout(width: width, pages: model.pageCount)
+        let diameter: CGFloat = layout.markers == layout.pages ? 4 : 3
+        let thumb = contact.map { layout.clamped($0.x) } ?? layout.thumbX(model.currentPage)
+        return ZStack {
+            ForEach(0..<layout.markers, id: \.self) { index in
+                Circle()
+                    .fill(Theme.chrome.seekDot)
+                    .frame(width: diameter, height: diameter)
+                    .position(x: layout.markerX(index), y: Self.barHeight / 2)
             }
-            .padding(.leading, inset)
-            .padding(.trailing, width - usable - inset)
             Circle()
                 .fill(Theme.chrome.seekThumb)
                 .shadow(color: Theme.shadow.opacity(0.25), radius: 3, y: 1)
                 .frame(width: Self.thumbDiameter, height: Self.thumbDiameter)
-                .offset(x: inset + fraction * usable - Self.thumbDiameter / 2)
+                .position(x: thumb, y: Self.barHeight / 2)
         }
         .frame(width: width, height: Self.barHeight)
-        .overlay(alignment: .bottomLeading) {
-            if let scrubPage {
+        .overlay(alignment: .bottom) {
+            if let contact, contact.moved {
+                let scrubPage = layout.page(at: contact.x)
                 let physical = model.renderer?.physical(of: scrubPage) ?? scrubPage
                 let label = library.bookmarks(for: model.score.id).label(at: physical)
-                let cardWidth = min(width, label == nil ? 150 : 230)
-                let x = min(width - cardWidth, max(0, inset + fraction * usable - cardWidth / 2))
-                SeekPreview(score: model.score, page: scrubPage, physical: physical, bookmark: label)
-                    .frame(width: cardWidth)
+                SeekPreview(score: model.score, page: model.numbering.label(scrubPage), physical: physical, bookmark: label)
+                    .frame(width: min(width, 207))
                     .fixedSize(horizontal: false, vertical: true)
-                    .offset(x: x, y: -Self.barHeight - 6)
+                    .offset(y: -Self.barHeight / 2 - 71)
                     .allowsHitTesting(false)
             }
         }
         .contentShape(Rectangle())
         .gesture(
             DragGesture(minimumDistance: 0)
-                .onChanged { value in
-                    let page = page(at: value.location.x, inset: inset, usable: usable)
-                    if scrubPage != page { scrubPage = page }
+                .updating($contact) { value, state, _ in
+                    state = (value.location.x, state?.moved == true || abs(value.translation.width) > 1)
                 }
-                .onEnded { _ in
-                    if let page = scrubPage {
-                        model.jump(page)
-                        withAnimation(Motion.chrome) { shell.controlsVisible = false }
-                    }
-                    scrubPage = nil
+                .onEnded { value in
+                    model.jump(layout.page(at: value.location.x))
+                    withAnimation(Motion.chrome) { shell.controlsVisible = false }
                 })
-    }
-
-    private func page(at x: CGFloat, inset: CGFloat, usable: CGFloat) -> Int {
-        let fraction = min(1, max(0, (x - inset) / usable))
-        return Int((fraction * CGFloat(lastIndex)).rounded())
     }
 }
 
 private struct SeekPreview: View {
     let score: Score
-    let page: Int
+    let page: String
     let physical: Int
     let bookmark: String?
 
     var body: some View {
         VStack(spacing: 6) {
-            PageThumbnail(score: score, page: physical, size: CGSize(width: 130, height: 170))
-                .id(physical)
+            PageThumbnail(score: score, page: physical, size: CGSize(width: 190, height: 248), revealOnPaper: true)
+                .clipShape(RoundedRectangle(cornerRadius: 5))
             if let bookmark {
                 Text(bookmark).lineLimit(2).multilineTextAlignment(.center)
             }
-            Text("Page \(page + 1)").monospacedDigit()
+            Text("Page \(page)").offset(y: 1)
         }
-        .font(.footnote.weight(.semibold))
+        .font(.system(size: 14, weight: .semibold))
         .foregroundStyle(.white)
-        .padding(10)
-        .background(Color(white: 0.38, opacity: 0.96), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.horizontal, 8.5)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .background {
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(Color(white: 0.5))
+                .shadow(color: .black.opacity(0.22), radius: 18, y: 8)
+        }
         .transition(.opacity)
         .accessibilityIdentifier("seekbar.preview")
     }

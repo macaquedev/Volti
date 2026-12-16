@@ -22,14 +22,20 @@ final class ThumbnailCache: @unchecked Sendable {
     func thumbnail(for url: URL, key: String, size: CGSize, page: Int = 0) async -> UIImage? {
         let cacheKey = Self.cacheKey(key, size)
         if let hit = cache.object(forKey: cacheKey) { return hit }
-        let image: UIImage? = await withCheckedContinuation { continuation in
-            queue.addOperation {
-                let document = PDFDocument(url: url)
-                let index = min(max(page, 0), max((document?.pageCount ?? 1) - 1, 0))
-                let image = document?.page(at: index)?.thumbnail(of: size, for: .cropBox)
-                continuation.resume(returning: image)
+        let token = RenderToken()
+        let image: UIImage? = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                queue.addOperation {
+                    guard !token.isCancelled, let document = PDFDocument(url: url),
+                          !token.isCancelled else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
+                    let index = min(max(page, 0), max(document.pageCount - 1, 0))
+                    continuation.resume(returning: document.page(at: index)?.thumbnail(of: size, for: .cropBox))
+                }
             }
-        }
+        } onCancel: { token.cancel() }
         if let image { cache.setObject(image, forKey: cacheKey, cost: Int(size.width * size.height * 4)) }
         return image
     }

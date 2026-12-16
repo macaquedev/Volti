@@ -12,7 +12,6 @@ enum Motion {
     static let annotateExit: Animation? = nil
     static let utilityPanelOpen: Animation? = nil
     static let utilityPanelClose: Animation = .easeInOut(duration: 0.21)
-    static let scrubPreview: Animation = .easeOut(duration: 0.12)
 
     // Sidebars (Scores, Bookmarks, Setlists, Tools) and their dimming scrim
     static let sidebarOpen: Animation = .spring(response: 0.34, dampingFraction: 1)

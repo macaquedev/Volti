@@ -63,7 +63,10 @@ struct PageThumbnail: View {
             image = hit
             return
         }
-        image = await ThumbnailCache.shared.thumbnail(for: app.store.fileURL(for: score), key: key, size: pixels, page: page)
+        if revealOnPaper { image = nil }
+        let loaded = await ThumbnailCache.shared.thumbnail(for: app.store.fileURL(for: score), key: key, size: pixels, page: page)
+        guard !Task.isCancelled else { return }
+        image = loaded
     }
 }
 

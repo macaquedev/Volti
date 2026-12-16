@@ -73,9 +73,6 @@ struct PanelHost: View {
                 .panelSurface()
         case .metadata(let ids, let tab):
             MetadataPanel(scores: ids.compactMap { library.score(id: $0) }, library: library, initialTab: tab)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Theme.panel.card)
-                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 36, topTrailingRadius: 36, style: .continuous))
                 .ignoresSafeArea(.container, edges: .bottom)
                 .panelSurface()
         }

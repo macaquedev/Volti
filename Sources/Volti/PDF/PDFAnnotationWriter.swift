@@ -49,6 +49,22 @@ struct PDFMetadataDraft: Sendable {
     var title: String
     var author: String?
     var keywords: String?
+    var pageLabels: PDFValue?
+}
+
+extension PageNumbering {
+    /// A PDF number tree. Each entry begins at a zero-based physical page.
+    var pdfLabels: PDFValue {
+        var ranges: [PDFValue] = []
+        if frontMatterCount > 0 {
+            ranges += [.integer(0), .dictionary(PDFDictionary(["S": .name("r")]))]
+        }
+        if frontMatterCount < count {
+            let decimal = PDFDictionary(["S": .name("D"), "St": .integer(max(1, first))])
+            ranges += [.integer(frontMatterCount), .dictionary(decimal)]
+        }
+        return .dictionary(PDFDictionary(["Nums": .array(ranges)]))
+    }
 }
 
 struct PDFAnnotationExport: Sendable {
@@ -118,6 +134,7 @@ enum PDFAnnotationWriter {
         }
 
         var catalog = file.catalog
+        if let labels = export.metadata?.pageLabels { catalog["PageLabels"] = labels }
         catalog["OCProperties"] = optionalContent(file: file, layers: export.layers, references: layerReferences)
         catalog[markerKey] = .integer(written)
         if file.version < 1.5 { catalog["Version"] = .name("1.5") }

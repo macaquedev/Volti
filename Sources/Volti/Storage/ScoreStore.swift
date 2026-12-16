@@ -200,6 +200,7 @@ struct ScannedFile: Sendable {
     let file: DiskFile
     let sha256: String
     let pageCount: Int
+    let firstPageNumber: Int?
     let title: String
     let composer: String?
 
@@ -208,6 +209,7 @@ struct ScannedFile: Sendable {
         sha256 = try FileHash.sha256(of: file.url)
         let document = PDFDocument(url: file.url)
         pageCount = document?.pageCount ?? 0
+        firstPageNumber = PageNumbering.offset(count: pageCount) { document?.page(at: $0)?.label }
         let embeddedTitle = (document?.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         title = embeddedTitle.flatMap { $0.isEmpty ? nil : $0 }
@@ -223,7 +225,8 @@ extension Score {
         self.init(
             id: nil, filename: scan.file.name, title: scan.title, composer: scan.composer,
             pageCount: scan.pageCount, addedAt: Date(), lastOpenedAt: nil, lastPage: 0,
-            sha256: scan.sha256, fileSize: scan.file.size, modifiedAt: scan.file.modified)
+            sha256: scan.sha256, fileSize: scan.file.size, modifiedAt: scan.file.modified,
+            firstPageNumber: scan.firstPageNumber)
     }
 
     mutating func apply(_ scan: ScannedFile) {

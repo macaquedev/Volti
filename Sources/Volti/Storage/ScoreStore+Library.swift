@@ -66,9 +66,24 @@ extension ScoreStore {
         }
     }
 
-    func save(_ scores: [Score]) throws {
+    func setFirstPageNumber(_ number: Int, for id: Int64) throws {
         try dbQueue.write { db in
-            for score in scores { try score.update(db) }
+            try db.execute(sql: "UPDATE score SET firstPageNumber = ? WHERE id = ? AND deletedAt IS NULL",
+                           arguments: [number, id])
+        }
+    }
+
+    func save(_ scores: [Score], originals: [Score] = []) throws {
+        let previous = Dictionary(originals.compactMap { score in score.id.map { ($0, score) } },
+                                  uniquingKeysWith: { first, _ in first })
+        try dbQueue.write { db in
+            for score in scores {
+                if let id = score.id, let original = previous[id] {
+                    try score.updateChanges(db, from: original)
+                } else {
+                    try score.update(db)
+                }
+            }
         }
     }
 
@@ -123,5 +138,6 @@ extension Score {
         durationSeconds = other.durationSeconds
         tempo = other.tempo
         musicalKey = other.musicalKey
+        firstPageNumber = other.firstPageNumber
     }
 }

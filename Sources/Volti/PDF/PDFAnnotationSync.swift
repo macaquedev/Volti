@@ -187,10 +187,12 @@ actor PDFAnnotationSync {
         }
         let metadata = PDFMetadataDraft(
             title: score.title, author: score.composerList.first,
-            keywords: (score.tagList + score.genreList).isEmpty ? nil : (score.tagList + score.genreList).joined(separator: ", "))
+            keywords: (score.tagList + score.genreList).isEmpty ? nil : (score.tagList + score.genreList).joined(separator: ", "),
+            pageLabels: score.firstPageNumber.map { PageNumbering(first: $0, count: pages.count).pdfLabels })
         let info = file.info
         let metadataMatches = info["Title"]?.text == metadata.title && info["Author"]?.text == metadata.author
             && info["Keywords"]?.text == metadata.keywords
+            && (metadata.pageLabels == nil || file.resolve(file.catalog["PageLabels"]) == metadata.pageLabels)
         var output = base
         var count = 0
         var date = state?.writtenAt ?? Date()

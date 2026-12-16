@@ -10,8 +10,8 @@ extension AppModel {
         do { try await store.duplicate(scores) } catch { errorMessage = error.localizedDescription }
     }
 
-    func save(_ scores: [Score]) async {
-        do { try await store.save(scores) } catch { errorMessage = error.localizedDescription }
+    func save(_ scores: [Score], originals: [Score] = []) async {
+        do { try await store.save(scores, originals: originals) } catch { errorMessage = error.localizedDescription }
     }
 
     /// Fills each score's title and composer from the PDF's embedded document properties.

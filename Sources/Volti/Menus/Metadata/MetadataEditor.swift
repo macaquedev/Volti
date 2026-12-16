@@ -125,14 +125,13 @@ struct MetadataValues: Codable, Equatable {
 @MainActor
 @Observable
 final class MetadataEditor {
-    let scores: [Score]
+    private(set) var scores: [Score]
     var values: MetadataValues {
         didSet { markChangedFields(from: oldValue) }
     }
     var applied: Set<MetadataField> = []
     var adding: Set<MetadataField> = []
     var previewPage: Int
-    var coverPage: Int
     var setlistMembership: [Int64: Bool] = [:]
     var audioFilename: String?
     var midiProgram: Int?
@@ -142,8 +141,7 @@ final class MetadataEditor {
         self.scores = scores
         values = MetadataValues.common(scores)
         let first = scores.first
-        previewPage = first?.coverPage ?? 0
-        coverPage = first?.coverPage ?? 0
+        previewPage = first?.numbering.previewPage ?? 0
         audioFilename = first?.audioFilename
         midiProgram = first?.midiProgram
         midiChannel = first?.midiChannel
@@ -159,6 +157,17 @@ final class MetadataEditor {
     @ObservationIgnored private var originalMembership: [Int64: Bool] = [:]
 
     var isSingle: Bool { scores.count == 1 }
+
+    /// Unlike the other fields, the offset takes effect as soon as the user chooses Set.
+    func setPageNumber(_ text: String, store: ScoreStore) async throws {
+        guard isSingle, let id = scores[0].id else { return }
+        let numbering = PageNumbering(first: Int(text), count: scores[0].pageCount)
+        if numbering.first != scores[0].numbering.first {
+            try await store.setFirstPageNumber(numbering.first, for: id)
+            scores[0].firstPageNumber = numbering.first
+        }
+        previewPage = numbering.previewPage
+    }
 
     func toggle(_ field: MetadataField) {
         if !applied.contains(field) {
@@ -188,7 +197,6 @@ final class MetadataEditor {
             var copy = score
             values.apply(applied, adding: adding, to: &copy)
             if isSingle {
-                copy.coverPage = coverPage
                 copy.audioFilename = audioFilename
                 copy.midiProgram = midiProgram
                 copy.midiChannel = midiChannel

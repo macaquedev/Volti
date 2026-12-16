@@ -32,6 +32,7 @@ struct Score: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistab
     var tempo: Int? = nil
     var musicalKey: String? = nil
     var coverPage: Int = 0
+    var firstPageNumber: Int?
     var audioFilename: String? = nil
     var midiProgram: Int? = nil
     var midiChannel: Int? = nil
@@ -46,6 +47,7 @@ struct Score: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistab
 
 extension Score {
     var isDeleted: Bool { deletedAt != nil }
+    var numbering: PageNumbering { PageNumbering(first: firstPageNumber, count: pageCount) }
 
     var composerList: [String] { Self.values(in: composer) }
     var genreList: [String] { Self.values(in: genres) }

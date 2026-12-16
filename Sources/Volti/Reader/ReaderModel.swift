@@ -186,10 +186,13 @@ final class ReaderModel: Identifiable {
         }
     }
 
+    var numbering: PageNumbering { PageNumbering(first: score.firstPageNumber, count: pageCount) }
+
     var pageRangeLabel: String {
-        let first = currentPage + 1
-        guard visiblePageCount > 1 else { return "p. \(first) of \(max(pageCount, 1))" }
-        return "pp. \(first)-\(first + visiblePageCount - 1) of \(pageCount)"
+        let first = numbering.label(currentPage)
+        guard visiblePageCount > 1 else { return "p. \(first) of \(numbering.lastLabel)" }
+        let last = numbering.label(currentPage + visiblePageCount - 1)
+        return "pp. \(first)-\(last) of \(numbering.lastLabel)"
     }
 
     var isCurrentPageFlagged: Bool { flaggedPages.contains(physicalPage) }

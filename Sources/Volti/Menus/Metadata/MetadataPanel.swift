@@ -2,6 +2,8 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct MetadataPanel: View {
+    private let sidebarWidth: CGFloat = 320
+    private let corners = UnevenRoundedRectangle(topLeadingRadius: 36, topTrailingRadius: 36, style: .continuous)
     @Environment(AppModel.self) private var app
     private let library: LibraryModel
     @Environment(ShellModel.self) private var shell
@@ -18,7 +20,7 @@ struct MetadataPanel: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar.frame(width: 320)
+            sidebar.frame(width: sidebarWidth)
             VStack(spacing: 0) {
                 paneHeader
                 switch tab {
@@ -34,6 +36,16 @@ struct MetadataPanel: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipShape(corners)
+        .background {
+            HStack(spacing: 0) {
+                Theme.panel.metadataSidebar.frame(width: sidebarWidth)
+                Theme.panel.card
+            }
+            .clipShape(corners)
+            .ignoresSafeArea(edges: .bottom)
         }
         .confirmationDialog("Fetch PDF Info", isPresented: Binding(
             get: { fetched != nil }, set: { if !$0 { fetched = nil } }
@@ -89,7 +101,6 @@ struct MetadataPanel: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 10)
         .frame(maxHeight: .infinity)
-        .background(Theme.panel.metadataSidebar)
     }
 
     @ViewBuilder
@@ -140,7 +151,7 @@ struct MetadataPanel: View {
         let ids = editor.scores.compactMap(\.id)
         let collections = app.collections
         Task {
-            await app.save(updated)
+            await app.save(updated, originals: editor.scores)
             for setlistID in changes.added {
                 let existing = Set(library.items(in: setlistID).compactMap(\.scoreID))
                 try? await collections.append(scoreIDs: ids.filter { !existing.contains($0) }, to: setlistID)
@@ -192,8 +203,10 @@ private struct SetlistSortToggle: View {
 // MARK: Properties
 
 private struct PropertiesPane: View {
+    @Environment(AppModel.self) private var app
     @Bindable var editor: MetadataEditor
     let onOpen: () -> Void
+    @State private var showingOffset = false
 
     var body: some View {
         ScrollView {
@@ -206,17 +219,31 @@ private struct PropertiesPane: View {
             .padding(.bottom, 40)
         }
         .scrollDismissesKeyboard(.interactively)
+        .background {
+            PanelTextPrompt(isPresented: $showingOffset, title: "Page number offset",
+                            initialValue: String(editor.scores.first?.numbering.first ?? 1), action: "Set",
+                            keyboard: .numbersAndPunctuation, allowedCharacters: CharacterSet(charactersIn: "-0123456789")) { value in
+                Task {
+                    do { try await editor.setPageNumber(value, store: app.store) }
+                    catch { app.errorMessage = error.localizedDescription }
+                }
+            }
+            .frame(width: 0, height: 0)
+        }
     }
 
     private func preview(_ score: Score) -> some View {
-        let pageCount = max(score.pageCount, 1)
+        let numbering = score.numbering
+        let pageCount = numbering.count
+        let page = numbering.label(editor.previewPage)
         return HStack(alignment: .top, spacing: 22) {
             PageThumbnail(score: score, page: editor.previewPage, size: CGSize(width: 190, height: 248), revealOnPaper: true)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
                 .rowAction(onOpen)
                 .disabled(!editor.isSingle)
-                .accessibilityLabel("Open Page \(editor.previewPage + 1)")
+                .accessibilityLabel("Open Page \(page)")
+                .accessibilityIdentifier("menu.metadata.preview")
                 .simultaneousGesture(DragGesture(minimumDistance: 32).onEnded { gesture in
                     let offset = gesture.translation
                     guard editor.isSingle, abs(offset.width) > abs(offset.height) else { return }
@@ -230,23 +257,25 @@ private struct PropertiesPane: View {
                 } else {
                     Text("\(editor.scores.count) Items").font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
                 }
-                Text("Page \(editor.previewPage + 1) of \(pageCount)")
+                Text("Page \(page) of \(numbering.lastLabel)")
                     .font(.system(size: 12)).foregroundStyle(Theme.panel.primaryText).padding(.top, 4)
                 Spacer(minLength: 20)
                 if editor.isSingle {
                     HStack(spacing: 7) {
                         stepButton("chevron.left", enabled: editor.previewPage > 0) { editor.previewPage -= 1 }
                         stepButton("chevron.right", enabled: editor.previewPage < pageCount - 1) { editor.previewPage += 1 }
-                        Button { editor.coverPage = editor.previewPage } label: {
-                            Image(systemName: "book.pages")
+                        Button { showingOffset = true } label: {
+                            Image(systemName: numbering.first == 1 ? "magazine" : "magazine.fill")
                                 .font(.system(size: 24))
                                 .frame(width: 44, height: 44)
                                 .foregroundStyle(Theme.panel.accent)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityAddTraits(editor.coverPage == editor.previewPage ? .isSelected : [])
-                        .accessibilityLabel("Use this page as the thumbnail")
-                        .accessibilityIdentifier("menu.metadata.cover")
+                        .disabled(Restrictions.preventsMetadataEditing)
+                        .accessibilityLabel("Page number offset")
+                        .accessibilityValue(String(numbering.first))
+                        .accessibilityIdentifier("menu.metadata.offset")
                     }
                     PageScrubber(page: $editor.previewPage, count: pageCount)
                         .frame(width: 218, height: 28)
@@ -268,6 +297,7 @@ private struct PropertiesPane: View {
                 .font(.system(size: 24, weight: .medium))
                 .frame(width: 44, height: 44)
                 .foregroundStyle(enabled ? Theme.panel.accent : Theme.panel.tertiaryText)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled)

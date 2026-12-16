@@ -80,6 +80,17 @@ enum AppDatabase {
         ImportMigrations.register(in: &migrator)
         PDFExportMigrations.register(in: &migrator)
         UsageMigrations.register(in: &migrator)
+        migrator.registerMigration("score-page-numbering") { db in
+            try db.alter(table: "score") { $0.add(column: "firstPageNumber", .integer) }
+            try db.execute(sql: """
+                CREATE TRIGGER pdfExport_page_numbering AFTER UPDATE OF firstPageNumber ON score
+                WHEN NEW.deletedAt IS NULL AND NEW.firstPageNumber IS NOT OLD.firstPageNumber
+                BEGIN
+                    INSERT OR REPLACE INTO pdfExportQueue (scoreID, queuedAt)
+                    VALUES (NEW.id, julianday('now') * 86400.0);
+                END
+                """)
+        }
 
         return migrator
     }
