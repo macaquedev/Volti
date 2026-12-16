@@ -454,13 +454,14 @@ final class AnnotationModel {
 
     // MARK: Marks
 
-    func addMark(kind: AnnotationMark.Kind, content: String, at point: CGPoint, size: Double, colour: RGBA) {
+    func addMark(kind: AnnotationMark.Kind, content: String, at point: CGPoint, size: Double, colour: RGBA, tinted: Bool? = nil) {
         guard let layerID = activeLayerID else { return }
         let mark = AnnotationMark(
             id: nil, layerID: layerID, page: editingPage, kind: kind, content: content,
             x: point.x, y: point.y, size: size, colour: colour.hex,
             fontFamily: kind == .text ? TextStyleDefaults.family : TextFont.defaultFamily,
-            fontStyle: kind == .text ? TextStyleDefaults.style : TextFont.defaultStyle)
+            fontStyle: kind == .text ? TextStyleDefaults.style : TextFont.defaultStyle,
+            tinted: tinted)
         do {
             let inserted = try store.insert(mark)
             marks.append(inserted)
@@ -528,7 +529,7 @@ final class AnnotationModel {
             let inserted = try store.insert(AnnotationMark(
                 id: nil, layerID: mark.layerID, page: mark.page, kind: mark.kind, content: mark.content,
                 x: mark.x, y: mark.y, size: mark.size, colour: mark.colour,
-                fontFamily: mark.fontFamily, fontStyle: mark.fontStyle))
+                fontFamily: mark.fontFamily, fontStyle: mark.fontStyle, tinted: mark.tinted))
             marks.append(inserted)
             registerUndo { $0.deleteMark(inserted) }
             marksChanged()

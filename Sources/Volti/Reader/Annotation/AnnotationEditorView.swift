@@ -759,7 +759,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
             beginInlineEdit(nil, at: point)
         case .preset:
             guard let preset = model.selectedPreset, preset.kind == .stamp else { return }
-            model.addMark(kind: .stamp, content: preset.stamp, at: point, size: preset.width, colour: preset.colour)
+            model.addMark(kind: .stamp, content: preset.stamp, at: point, size: preset.width, colour: preset.colour, tinted: preset.tintsStamps)
         default:
             break
         }

@@ -69,6 +69,9 @@ enum ReaderMigrations {
                 t.add(column: "fontStyle", .text).notNull().defaults(to: "Regular")
             }
         }
+        migrator.registerMigration("reader-stamp-tint") { db in
+            try db.alter(table: "annotationMark") { t in t.add(column: "tinted", .boolean) }
+        }
         migrator.registerMigration("reader-page-crops") { db in
             try db.create(table: "pageCrop") { t in
                 t.column("scoreID", .integer).notNull().indexed().references("score", onDelete: .cascade)

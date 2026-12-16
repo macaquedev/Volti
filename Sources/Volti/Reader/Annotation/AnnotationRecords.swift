@@ -57,6 +57,8 @@ struct AnnotationMark: Codable, Identifiable, Hashable, FetchableRecord, Mutable
     var colour: String
     var fontFamily: String = TextFont.defaultFamily
     var fontStyle: String = TextFont.defaultStyle
+    /// Stamps only. nil is a stamp made before tint could be switched off: glyphs tinted, images plain.
+    var tinted: Bool?
 
     mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }

@@ -90,6 +90,7 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
     var overlay = false
     var shape = AnnotationShape.arc
     var shapeColours: [String: RGBA] = [:]
+    var tintsStamps = true
 
     func colour(for shape: AnnotationShape) -> RGBA { shapeColours[shape.rawValue] ?? colour }
     var shapeColour: RGBA { colour(for: shape) }
@@ -107,7 +108,7 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
 }
 
 extension AnnotationPreset {
-    private enum CodingKeys: String, CodingKey { case id, kind, colour, width, stamp, overlay, shape, shapeColours }
+    private enum CodingKeys: String, CodingKey { case id, kind, colour, width, stamp, overlay, shape, shapeColours, tintsStamps }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -119,6 +120,7 @@ extension AnnotationPreset {
         overlay = try values.decodeIfPresent(Bool.self, forKey: .overlay) ?? (kind == .highlighter)
         shape = try values.decodeIfPresent(AnnotationShape.self, forKey: .shape) ?? .arc
         shapeColours = try values.decodeIfPresent([String: RGBA].self, forKey: .shapeColours) ?? [:]
+        tintsStamps = try values.decodeIfPresent(Bool.self, forKey: .tintsStamps) ?? true
     }
 }
 

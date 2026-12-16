@@ -53,7 +53,7 @@ enum AnnotationAppearance {
     // MARK: Marks
 
     static func mark(_ mark: AnnotationMark, layerID: Int64, page: Int) -> PDFAnnotationDraft? {
-        let colour = RGBA(hex: mark.colour)
+        let colour = mark.kind == .stamp && mark.tinted == false ? RGBA.black : RGBA(hex: mark.colour)
         let name = name(layerID: layerID, page: page, kind: "mark:\(mark.id ?? 0)")
         let centre = CGPoint(x: mark.x, y: mark.y)
         switch mark.kind {

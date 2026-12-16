@@ -97,25 +97,27 @@ enum AnnotationRenderer {
             let bounds = text.boundingRect(with: CGSize(width: 10_000, height: 10_000), options: [.usesLineFragmentOrigin], context: nil)
             text.draw(at: CGPoint(x: centre.x - bounds.width / 2, y: centre.y - bounds.height / 2))
         case .stamp:
-            drawStamp(StampLibrary.stamp(id: mark.content), centre: centre, box: size, colour: colour)
+            drawStamp(StampLibrary.stamp(id: mark.content), centre: centre, box: size, colour: colour, tinted: mark.tinted)
         }
     }
 
-    static func drawStamp(_ stamp: Stamp, centre: CGPoint, box: CGFloat, colour: UIColor) {
+    static func drawStamp(_ stamp: Stamp, centre: CGPoint, box: CGFloat, colour: UIColor, tinted: Bool? = true) {
+        let ink = tinted == false ? UIColor.black : colour
         switch stamp.artwork {
         case .music(let glyph):
-            colour.setFill()
+            ink.setFill()
             UIBezierPath(cgPath: StampGeometry.path(for: glyph, centre: centre, box: box)).fill()
         case .symbol(let name):
             let configuration = UIImage.SymbolConfiguration(pointSize: box * 0.7)
             guard let image = UIImage(systemName: name, withConfiguration: configuration)?
-                .withTintColor(colour, renderingMode: .alwaysOriginal) else { return }
+                .withTintColor(ink, renderingMode: .alwaysOriginal) else { return }
             image.draw(at: CGPoint(x: centre.x - image.size.width / 2, y: centre.y - image.size.height / 2))
         case .image(let url):
             guard let image = UIImage(contentsOfFile: url.path) else { return }
             let fitted = min(box / image.size.width, box / image.size.height)
             let size = CGSize(width: image.size.width * fitted, height: image.size.height * fitted)
-            image.draw(in: CGRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height))
+            let drawn = tinted == true ? image.withTintColor(colour, renderingMode: .alwaysTemplate) : image
+            drawn.draw(in: CGRect(x: centre.x - size.width / 2, y: centre.y - size.height / 2, width: size.width, height: size.height))
         }
     }
 
