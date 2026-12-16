@@ -32,6 +32,8 @@ struct PanelHost: View {
             CenteredCard(width: 580, height: 650) { BookmarkCard(draft: draft) }
         case .filters:
             CenteredCard(width: 520, height: 700) { FiltersCard() }
+        case .setlistFilters:
+            CenteredCard(width: 580, height: 658) { SetlistFiltersCard() }
         case .tool(.rearrange):
             RearrangeScreen()
                 .panelSurface()

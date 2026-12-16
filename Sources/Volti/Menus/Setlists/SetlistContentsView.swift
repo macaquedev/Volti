@@ -17,9 +17,19 @@ struct SetlistContentsView: View {
         Binding(get: { ScoreLayout(rawValue: layoutRaw) ?? .list }, set: { layoutRaw = $0.rawValue })
     }
 
+    private var filter: SetlistContentFilter { shell.setlistsMenu.contentFilter }
+
     private var items: [SetlistItem] {
-        sort.ordered(library.items(in: setlist.id), library: library, seed: shuffleSeed,
+        sort.ordered(filteredItems, library: library, seed: shuffleSeed,
                      scoreID: \.scoreID, placeholder: \.placeholderTitle, identity: { $0.id.hashValue })
+    }
+    private var filteredItems: [SetlistItem] {
+        let all = library.items(in: setlist.id)
+        guard filter.isActive else { return all }
+        let membership = library.setlistTitlesByScore()
+        return all.filter { item in
+            library.score(id: item.scoreID).map { filter.matches($0, setlistTitles: membership[$0.id ?? 0] ?? []) } ?? false
+        }
     }
     private var queue: [Score] { items.compactMap { library.score(id: $0.scoreID) } }
     private var showsGrid: Bool { layout.wrappedValue == .grid }
@@ -27,7 +37,8 @@ struct SetlistContentsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SidebarTopBar(identifier: "setlist", onBack: { SetlistsMenuState.remember(nil); shell.setlistsMenu.path.removeLast() }, isEditing: $isEditing) {
+            SidebarTopBar(identifier: "setlist", onBack: { SetlistsMenuState.remember(nil); shell.setlistsMenu.path.removeLast() }, isEditing: $isEditing,
+                           moreIsHighlighted: filter.isActive) {
                 if isEditing { editActions } else { moreActions }
             }
             if showsGrid { grid } else { list }
@@ -39,6 +50,7 @@ struct SetlistContentsView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .onAppear { SetlistsMenuState.remember(setlist.id) }
+        .onDisappear { shell.setlistsMenu.contentFilter = SetlistContentFilter() }
         .onChange(of: isEditing) { if !isEditing { selection = [] } }
         .onChange(of: sort) { if sort == .shuffle { shuffleSeed = .random(in: .min ... .max) } }
         .fullScreenCover(item: $editorRequest) { SetlistEditor(setlist: setlist, replacingIndex: $0.replacingIndex) }
@@ -126,6 +138,18 @@ struct SetlistContentsView: View {
                 MenuChoice(title: choice.title, symbol: choice.symbol, value: choice, selection: $sort)
             }
         }
+        Section("Filters") {
+            if filter.isActive {
+                Button("Edit", systemImage: "ellipsis") { shell.present(.setlistFilters, keepingMenu: true) }
+                Button("Reset", systemImage: "xmark.square", role: .destructive) {
+                    shell.setlistsMenu.contentFilter = SetlistContentFilter()
+                }
+            } else {
+                Button("Filters", systemImage: "line.3.horizontal.decrease.circle") {
+                    shell.present(.setlistFilters, keepingMenu: true)
+                }
+            }
+        }
         LayoutMenuSection(selection: layout)
     }
 
@@ -193,9 +217,20 @@ struct SetlistContentsView: View {
             Button("New Tab", systemImage: "plus.square.on.square") {
                 app.open(score, queue: queue, inNewTab: true)
             }
+            Button("New Window", systemImage: "macwindow.badge.plus") {
+                app.open(score, queue: queue, inNewTab: true)
+            }
             Divider()
             ShareLink("Share", item: app.store.fileURL(for: score))
             Button("Edit", systemImage: "info.circle") { shell.showMetadata(for: [score]) }
+        }
+        Button("Copy", systemImage: "doc.on.doc") { shell.setlistsMenu.clipboard = [item] }
+        Button("Cut", systemImage: "scissors") {
+            shell.setlistsMenu.clipboard = [item]
+            remove([item])
+        }
+        if !shell.setlistsMenu.clipboard.isEmpty {
+            Button("Paste", systemImage: "doc.on.clipboard") { paste() }
         }
         Button("Replace", systemImage: "plusminus") { edit(replacing: item) }
         Menu("Move", systemImage: "arrow.up.arrow.down") {
@@ -205,6 +240,22 @@ struct SetlistContentsView: View {
         Menu("Remove\u{2026}", systemImage: "scissors") {
             Button("Remove", systemImage: "scissors", role: .destructive) { remove([item]) }
             Button("Cancel", systemImage: "arrow.counterclockwise") {}
+        }
+    }
+
+    private func paste() {
+        let collections = app.collections
+        let target = setlist.id
+        let copied = shell.setlistsMenu.clipboard
+        guard let target else { return }
+        Task {
+            for entry in copied {
+                if let scoreID = entry.scoreID {
+                    try? await collections.append(scoreIDs: [scoreID], to: target)
+                } else if let title = entry.placeholderTitle {
+                    try? await collections.appendPlaceholder(title, to: target)
+                }
+            }
         }
     }
 
@@ -224,6 +275,10 @@ struct SetlistContentsView: View {
             if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
         } else if let score {
             app.open(score, queue: queue)
+        } else if let title = item.placeholderTitle {
+            app.tabs.showPlaceholder(title)
+            shell.dismissMenu()
+            shell.controlsVisible = false
         }
     }
 

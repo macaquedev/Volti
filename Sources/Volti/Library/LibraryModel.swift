@@ -21,6 +21,17 @@ final class LibraryModel {
         setlistItems.filter { $0.setlistID == setlistID }.sorted { $0.position < $1.position }
     }
 
+    /// Titles of the setlists each score appears in, for the setlist filters.
+    func setlistTitlesByScore() -> [Int64: [String]] {
+        let titles = Dictionary(uniqueKeysWithValues: setlists.compactMap { setlist in setlist.id.map { ($0, setlist.title) } })
+        var result: [Int64: [String]] = [:]
+        for item in setlistItems {
+            guard let scoreID = item.scoreID, let title = titles[item.setlistID] else { continue }
+            if !(result[scoreID]?.contains(title) ?? false) { result[scoreID, default: []].append(title) }
+        }
+        return result
+    }
+
     func scores(in setlistID: Int64?) -> [Score] {
         items(in: setlistID).compactMap { score(id: $0.scoreID) }
     }

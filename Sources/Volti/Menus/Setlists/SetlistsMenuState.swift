@@ -35,6 +35,10 @@ final class SetlistsMenuState {
 
     var path = NavigationPath()
     var sort: SetlistSort = .manual
+    /// Items copied or cut from a setlist; Paste appends them to the end of the setlist being viewed.
+    var clipboard: [SetlistItem] = []
+    /// Filters applied to the contents of the setlist being viewed; cleared on leaving it.
+    var contentFilter = SetlistContentFilter()
 
     init() {
         let id = UserDefaults.standard.object(forKey: Self.lastViewedKey) as? Int64

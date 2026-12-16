@@ -6,6 +6,7 @@ struct SidebarTopBar<MoreMenu: View>: View {
     var onBack: (() -> Void)?
     var isEditing: Binding<Bool>?
     var showsMoreWhenIdle = true
+    var moreIsHighlighted = false
     @ViewBuilder let moreMenu: () -> MoreMenu
 
     private var showsMore: Bool { showsMoreWhenIdle || isEditing?.wrappedValue == true }
@@ -22,9 +23,10 @@ struct SidebarTopBar<MoreMenu: View>: View {
                     Menu {
                         moreMenu()
                     } label: {
-                        Image(systemName: isEditing?.wrappedValue == true ? "chevron.down.circle" : "ellipsis.circle")
+                        Image(systemName: isEditing?.wrappedValue == true ? "chevron.down.circle"
+                              : moreIsHighlighted ? "line.3.horizontal.decrease.circle.fill" : "ellipsis.circle")
                             .font(.system(size: 22, weight: .regular))
-                            .foregroundStyle(Theme.panel.primaryText)
+                            .foregroundStyle(moreIsHighlighted && isEditing?.wrappedValue != true ? Theme.panel.accent : Theme.panel.primaryText)
                             .frame(width: 52, height: 44)
                             .contentShape(Rectangle())
                     }

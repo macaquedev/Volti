@@ -44,6 +44,7 @@ enum ShellPanel: Identifiable {
     case metadata(scoreIDs: [Int64], tab: MetadataTab)
     case bookmark(BookmarkDraft)
     case filters
+    case setlistFilters
     case tool(ToolPanel)
 
     var dimsBackdrop: Bool {
@@ -61,6 +62,7 @@ enum ShellPanel: Identifiable {
         case .metadata(let ids, _): "metadata-\(ids.map(String.init).joined(separator: ","))"
         case .bookmark(let draft): "bookmark-\(draft.id)"
         case .filters: "filters"
+        case .setlistFilters: "setlistFilters"
         case .tool(let tool): "tool-\(tool.rawValue)"
         }
     }
