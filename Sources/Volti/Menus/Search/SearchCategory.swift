@@ -1,7 +1,7 @@
 import Foundation
 
 enum SearchCategory: String, CaseIterable, Identifiable {
-    case actions, scores, bookmarks, setlists, composers, genres, tags, labels
+    case actions, scores, bookmarks, setlists, annotations, composers, genres, tags, labels
 
     static let orderKey = "setting.searchOrder"
 
@@ -23,6 +23,7 @@ enum SearchCategory: String, CaseIterable, Identifiable {
         case .labels: "tag"
         case .setlists: "music.note.list"
         case .bookmarks: "book"
+        case .annotations: "pencil"
         case .actions: "bolt"
         }
     }

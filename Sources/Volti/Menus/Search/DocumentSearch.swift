@@ -70,7 +70,7 @@ struct DocumentSearchResults: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Theme.panel.accent)
                 .frame(width: 56, alignment: .leading)
-            highlighted(match.snippet)
+            highlightedSearchText(match.snippet, query: query)
                 .font(.system(size: 17))
                 .lineLimit(2)
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
@@ -81,20 +81,23 @@ struct DocumentSearchResults: View {
         .rowAction {
             model.show(physicalPage: match.page)
             shell.dismissMenu()
+            shell.controlsVisible = false
         }
         .accessibilityIdentifier("menu.search.match.\(match.id)")
         .panelListRow()
     }
+}
 
-    private func highlighted(_ snippet: String) -> Text {
-        var attributed = AttributedString(snippet)
-        attributed.foregroundColor = Theme.panel.primaryText
-        var searchStart = attributed.startIndex
-        while let range = attributed[searchStart...].range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) {
-            attributed[range].foregroundColor = Theme.panel.accent
-            attributed[range].font = .system(size: 17, weight: .semibold)
-            searchStart = range.upperBound
-        }
-        return Text(attributed)
+func highlightedSearchText(_ snippet: String, query: String) -> Text {
+    guard !query.isEmpty else { return Text(snippet) }
+    var attributed = AttributedString(snippet)
+    attributed.foregroundColor = Theme.panel.primaryText
+    var searchStart = attributed.startIndex
+    while let range = attributed[searchStart...].range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) {
+        attributed[range].foregroundColor = Theme.panel.accent
+        attributed[range].font = .system(size: 17, weight: .semibold)
+        guard range.upperBound > searchStart else { break }
+        searchStart = range.upperBound
     }
+    return Text(attributed)
 }

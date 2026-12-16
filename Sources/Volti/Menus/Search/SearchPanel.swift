@@ -61,6 +61,7 @@ private struct SearchHit: Identifiable {
     let symbol: String
     let title: String
     let subtitle: String?
+    var snippet: String? = nil
     let action: () -> Void
 }
 
@@ -76,6 +77,7 @@ private struct SearchResultsList: View {
     private static let contentInset: CGFloat = 85
     private static let trailingInset: CGFloat = 64
 
+    @State private var annotations: [AnnotationMatch] = []
     @AppStorage(SearchCategory.orderKey) private var order = ""
     private var filter: ScoreFilter { shell.panels.scoreFilter }
 
@@ -130,6 +132,19 @@ private struct SearchResultsList: View {
         .contentMargins(.leading, Self.contentInset, for: .scrollContent)
         .contentMargins(.trailing, Self.trailingInset, for: .scrollContent)
         .scrollDismissesKeyboard(.interactively)
+        .task(id: trimmed) {
+            annotations = []
+            let term = trimmed
+            guard !term.isEmpty, SearchCategory.annotations.isIncluded else { return }
+            do {
+                try await Task.sleep(for: .milliseconds(160))
+                let found = try await AnnotationMatch.find(term, in: app.store.dbQueue)
+                try Task.checkCancellation()
+                annotations = found
+            } catch {
+                if !Task.isCancelled { app.errorMessage = error.localizedDescription }
+            }
+        }
     }
 
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -163,6 +178,9 @@ private struct SearchResultsList: View {
                 .frame(width: 26)
             VStack(alignment: .leading, spacing: 2) {
                 Text(hit.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
+                if let snippet = hit.snippet {
+                    highlightedSearchText(snippet, query: trimmed).font(.system(size: 15)).lineLimit(3)
+                }
                 if let subtitle = hit.subtitle {
                     Text(subtitle).font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
                 }
@@ -210,6 +228,14 @@ private struct SearchResultsList: View {
             return scores.map { score in
                 SearchHit(id: "score-\(score.id ?? 0)", symbol: "doc", title: score.title, subtitle: nil) {
                     app.open(score, queue: FlipScope.browsingQueue(scores))
+                }
+            }
+        case .annotations:
+            return annotations.compactMap { match in
+                guard let score = library.score(id: match.scoreID), filter.matches(score) else { return nil }
+                return SearchHit(id: "annotation-\(match.id)", symbol: category.symbol, title: score.title,
+                                 subtitle: "Page \(match.page + 1)", snippet: match.snippet) {
+                    app.open(score, startPage: match.page)
                 }
             }
         case .bookmarks: return bookmarkHits
