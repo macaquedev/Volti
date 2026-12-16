@@ -802,8 +802,8 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     override var keyCommands: [UIKeyCommand]? {
         guard editor?.isEditingText != true else { return nil }
-        let next = [UIKeyCommand.inputRightArrow, UIKeyCommand.inputDownArrow, " ", "\r", UIKeyCommand.inputPageDown]
-        let previous = [UIKeyCommand.inputLeftArrow, UIKeyCommand.inputUpArrow, UIKeyCommand.inputPageUp]
+        let next = [UIKeyCommand.inputRightArrow, UIKeyCommand.inputDownArrow, "\r", UIKeyCommand.inputPageDown]
+        let previous = [UIKeyCommand.inputLeftArrow, UIKeyCommand.inputUpArrow, " ", UIKeyCommand.inputPageUp]
         return next.map { makeCommand($0, #selector(handleNextKey)) }
             + previous.map { makeCommand($0, #selector(handlePreviousKey)) }
     }
