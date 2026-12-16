@@ -175,7 +175,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         updateTextHandle()
         guard erasePath == nil, selection == nil else { return }
         show(model.image(layerID: layerID, page: page))
-        if model.tool == .lasso, usesImageLasso != model.hasImage(layerID: layerID, page: page) { applyTool() }
+        if model.tool == .lasso, usesImageLasso != usesCustomLasso { applyTool() }
     }
 
     private func show(_ image: CGImage?) {
@@ -191,6 +191,15 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         withoutAnimation { imageLayer.frame = AnnotationRenderer.imageRect(shownImage, width: bounds.width) }
     }
 
+    private var usesCustomLasso: Bool {
+        model.lassoShape == .rectangle || model.hasImage(layerID: layerID, page: page)
+    }
+
+    private var lassoOutlinePoints: [CGPoint] {
+        guard model.lassoShape == .rectangle, let first = lassoPoints.first, let last = lassoPoints.last else { return lassoPoints }
+        return [first, CGPoint(x: last.x, y: first.y), last, CGPoint(x: first.x, y: last.y)]
+    }
+
     func applyTool() {
         commitSelection()
         canvas.isRulerActive = model.isRulerActive
@@ -198,7 +207,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         switch model.tool {
         case .lasso:
             canvas.tool = PKLassoTool()
-            usesImageLasso = model.hasImage(layerID: layerID, page: page)
+            usesImageLasso = usesCustomLasso
             usesTouchLayer = usesImageLasso
         case .eraser:
             canvas.tool = PKEraserTool(.bitmap, width: model.eraserWidth)
@@ -399,7 +408,8 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
 
     private func drawLassoTrail() {
         let path = CGMutablePath()
-        path.addLines(between: lassoPoints)
+        path.addLines(between: lassoOutlinePoints)
+        if model.lassoShape == .rectangle { path.closeSubpath() }
         withoutAnimation {
             selectionLayer.setAffineTransform(.identity)
             lassoOutline.path = path
@@ -425,7 +435,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     }
 
     private func liftSelection() {
-        let points = lassoPoints
+        let points = lassoOutlinePoints
         lassoPoints = []
         withoutAnimation { lassoOutline.path = nil }
         guard points.count > 2 else { return }
@@ -767,7 +777,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
             arcStart = location
         case .changed:
             guard let start = arcStart else { return }
-            arcPreview.strokeColor = preset.colour.uiColor.cgColor
+            arcPreview.strokeColor = preset.shapeColour.uiColor.cgColor
             arcPreview.lineWidth = preset.width * 1.4
             arcPreview.path = shapePath(from: start, to: location, shape: preset.shape).cgPath
         case .ended:
@@ -804,7 +814,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
                 size: CGSize(width: width, height: width), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
         }
         let path = PKStrokePath(controlPoints: points, creationDate: Date())
-        return PKStroke(ink: PKInk(.pen, color: preset.colour.uiColor), path: path)
+        return PKStroke(ink: PKInk(.pen, color: preset.shapeColour.uiColor), path: path)
     }
 }
 

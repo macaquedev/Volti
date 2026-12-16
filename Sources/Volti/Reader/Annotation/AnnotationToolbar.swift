@@ -132,9 +132,7 @@ struct AnnotationToolbar: View {
             toolButton("ruler", label: "Ruler", identifier: "annotation.ruler", isSelected: annotations.isRulerActive) {
                 annotations.isRulerActive.toggle()
             }
-            toolButton("circle.dashed", label: "Select", identifier: "annotation.lasso", isSelected: annotations.tool == .lasso) {
-                annotations.tool = .lasso
-            }
+            LassoButton(annotations: annotations)
             toolButton("character.cursor.ibeam", label: "Text", identifier: "annotation.text", isSelected: annotations.tool == .text) {
                 annotations.tool = .text
             }
@@ -199,6 +197,67 @@ private struct ClearLayerButton: View {
         .accessibilityIdentifier("annotation.clear")
         .confirmationDialog("Clear this layer on this page?", isPresented: $confirming, titleVisibility: .visible) {
             Button("Clear", role: .destructive) { annotations.clearActiveLayer() }
+        }
+    }
+}
+
+private struct LassoButton: View {
+    let annotations: AnnotationModel
+    @State private var choosing = false
+
+    private var isSelected: Bool { annotations.tool == .lasso }
+
+    var body: some View {
+        Button {
+            if isSelected { choosing = true } else { annotations.tool = .lasso }
+        } label: {
+            Image(systemName: annotations.lassoShape.symbol)
+                .font(.system(size: 22, weight: .regular))
+                .foregroundStyle(Theme.annotationBar.accent)
+                .frame(width: AnnotationToolbarMetrics.toolWidth, height: AnnotationToolbarMetrics.toolRowHeight)
+                .background(isSelected ? Theme.annotationBar.selection : .clear)
+                .overlay(alignment: .bottom) {
+                    if isSelected {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Theme.annotationBar.presetMenuIndicator)
+                            .padding(.bottom, 2)
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Select")
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("annotation.lasso")
+        .popover(isPresented: $choosing) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Lasso")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                ForEach(LassoShape.allCases) { shape in
+                    Button {
+                        annotations.lassoShape = shape
+                        choosing = false
+                    } label: {
+                        HStack(spacing: 10) {
+                            Image(systemName: "checkmark").opacity(annotations.lassoShape == shape ? 1 : 0).frame(width: 18)
+                            Image(systemName: shape.symbol).frame(width: 24)
+                            Text(shape.title)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("annotation.lasso.\(shape.rawValue)")
+                }
+            }
+            .frame(width: 200)
+            .presentationCompactAdaptation(.popover)
         }
     }
 }
@@ -334,7 +393,7 @@ struct PresetGlyph: View {
                     path.move(to: first)
                     points.dropFirst().forEach { path.addLine(to: $0) }
                 }
-                context.stroke(path, with: .color(preset.colour.color), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                context.stroke(path, with: .color(preset.shapeColour.color), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
             }
             .frame(width: 30, height: 20)
         case .stamp:
@@ -356,10 +415,10 @@ private struct ShapesPopover: View {
         _draft = State(initialValue: preset)
     }
 
-    private var colour: Binding<Color> {
+    private func colour(for shape: AnnotationShape) -> Binding<Color> {
         Binding(
-            get: { draft.colour.color },
-            set: { draft.colour = RGBA(UIColor($0)) })
+            get: { draft.colour(for: shape).color },
+            set: { draft.shapeColours[shape.rawValue] = RGBA(UIColor($0)) })
     }
 
     var body: some View {
@@ -392,7 +451,7 @@ private struct ShapesPopover: View {
                             .frame(width: 30, height: 24)
                             Image(systemName: "checkmark").opacity(draft.shape == shape ? 1 : 0)
                             Spacer()
-                            ColorPicker("Colour", selection: colour, supportsOpacity: false).labelsHidden()
+                            ColorPicker("Colour", selection: colour(for: shape), supportsOpacity: false).labelsHidden()
                         }
                         .padding(.horizontal, 16)
                         .frame(height: 48)

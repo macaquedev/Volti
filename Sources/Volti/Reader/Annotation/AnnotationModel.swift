@@ -3,6 +3,14 @@ import Observation
 import PencilKit
 import UIKit
 
+enum LassoShape: String, CaseIterable, Identifiable {
+    case freeform, rectangle
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+    var symbol: String { self == .freeform ? "circle.dashed" : "rectangle.dashed" }
+}
+
 @MainActor
 @Observable
 final class AnnotationModel {
@@ -37,6 +45,12 @@ final class AnnotationModel {
     var presets: [AnnotationPreset] { didSet { PresetLibrary.save(presets) } }
     var tool: AnnotationTool { didSet { onToolChange() } }
     var isRulerActive = false { didSet { onToolChange() } }
+    var lassoShape = LassoShape(rawValue: UserDefaults.standard.string(forKey: "annotation.lassoShape") ?? "") ?? .freeform {
+        didSet {
+            UserDefaults.standard.set(lassoShape.rawValue, forKey: "annotation.lassoShape")
+            onToolChange()
+        }
+    }
     var showsLayers = false
     var showsStampPanel = false
     var eraserWidth: CGFloat = {
