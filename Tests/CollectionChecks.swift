@@ -71,3 +71,28 @@ precondition(UsageGoal.Period.allTime.interval(previous: false) == nil)
 print("PASS: leap month boundaries and all-time usage beyond 90 days")
 
 try checkLayers()
+
+let outer = try await store.createSetlist(title: "Concerts", isFolder: true)
+let inner = try await store.createSetlist(title: "December", isFolder: true, parentID: outer.id)
+let concert = try await store.createSetlist(title: "Evening", parentID: inner.id)
+let nested = [concert, outer, inner]
+precondition(nested.navigationIDs(to: concert.id!) == [outer.id!, inner.id!, concert.id!])
+precondition(nested.navigationIDs(to: inner.id!) == [outer.id!, inner.id!])
+precondition(nested.navigationIDs(to: -1).isEmpty)
+precondition([concert].navigationIDs(to: concert.id!) == [concert.id!])
+var cyclic = outer
+cyclic.parentID = inner.id
+precondition([concert, inner, cyclic].navigationIDs(to: concert.id!) == [outer.id!, inner.id!, concert.id!])
+print("PASS: nested setlist navigation, missing parents, stale IDs and cycles")
+
+func bookmark(_ title: String, _ start: Int, _ end: Int? = nil) -> PageBookmark {
+    PageBookmark(id: nil, scoreID: 1, title: title, startPage: start, endPage: end, createdAt: Date())
+}
+let entries = [bookmark("Movement", 1, 6), bookmark("Solo", 3, 4), bookmark("Coda", 6), bookmark("Ending", 6)]
+precondition(entries.label(at: 0) == nil)
+precondition(entries.label(at: 1) == "Movement")
+precondition(entries.label(at: 4) == "Solo")
+precondition(entries.label(at: 5) == "Movement")
+precondition(entries.label(at: 6) == "Coda · Ending")
+precondition(entries.label(at: 7) == nil)
+print("PASS: seek labels include range ends, overlapping sections and matching starts")

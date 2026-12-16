@@ -48,7 +48,7 @@ struct SetlistContentsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SidebarTopBar(identifier: "setlist", onBack: { SetlistsMenuState.remember(nil); shell.setlistsMenu.path.removeLast() }, isEditing: $isEditing,
+            SidebarTopBar(identifier: "setlist", onBack: { shell.setlistsMenu.path.removeLast() }, isEditing: $isEditing,
                            moreIsHighlighted: filter.isActive) {
                 if isEditing { editActions } else { moreActions }
             }
@@ -64,7 +64,6 @@ struct SetlistContentsView: View {
             }
         }
         .toolbar(.hidden, for: .navigationBar)
-        .onAppear { SetlistsMenuState.remember(setlist.id) }
         .onDisappear { shell.setlistsMenu.contentFilter = SetlistContentFilter() }
         .onChange(of: isEditing) { if !isEditing { selection = [] } }
         .onChange(of: sort) { if sort == .shuffle { shuffleSeed = .random(in: .min ... .max) } }
@@ -242,7 +241,7 @@ struct SetlistContentsView: View {
                     .tint(Theme.panel.swipeAction)
             }
         }
-        .contextMenu { itemMenu(item, score: score) }
+        .pageContextMenu(score: score, page: score?.coverPage ?? 0) { itemMenu(item, score: score) }
     }
 
     @ViewBuilder

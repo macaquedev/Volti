@@ -156,6 +156,20 @@ struct BookmarksMenu: View {
         .swipeActions(edge: .trailing) {
             Button("Delete", systemImage: "trash", role: .destructive) { deleteBookmarks([bookmark]) }
         }
+        .pageContextMenu(score: model?.score, page: bookmark.startPage) {
+            if !isEditing {
+                Button("New Tab", systemImage: "plus.square.on.square") { openInTab(bookmark) }
+                Button("Edit", systemImage: "info.circle") { edit(bookmark) }
+                Button("Delete", systemImage: "trash", role: .destructive) { deleteBookmarks([bookmark]) }
+            }
+        }
+    }
+
+    private func openInTab(_ bookmark: PageBookmark) {
+        guard let model else { return }
+        RecentBookmarks.record(bookmark)
+        app.open(model.score, queue: model.queue.items, position: model.queue.index,
+                 inNewTab: true, startPage: bookmark.startPage)
     }
 
     private func flagRow(_ flag: PageFlag) -> some View {
@@ -262,10 +276,7 @@ struct BookmarksMenu: View {
         let fileURL = model.map { app.store.fileURL(for: $0.score) }
         Section {
             Button("New Tab", systemImage: "plus.square.on.square") {
-                guard let first = chosen.first, let model else { return }
-                RecentBookmarks.record(first)
-                tabs.open(model.score, inNewTab: true, startPage: first.startPage)
-                shell.dismissMenu()
+                if let first = chosen.first { openInTab(first) }
             }
             .disabled(chosen.isEmpty || model == nil)
         }

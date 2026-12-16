@@ -45,3 +45,28 @@ struct PageBookmark: Codable, Identifiable, Hashable, FetchableRecord, MutablePe
 
     mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }
+
+extension Array where Element == Setlist {
+    /// Recover the full back stack from a saved or searched destination.
+    func navigationIDs(to destination: Int64) -> [Int64] {
+        let byID = Dictionary(compactMap { list in list.id.map { ($0, list) } }, uniquingKeysWith: { first, _ in first })
+        guard var row = byID[destination] else { return [] }
+        var ids = [destination]
+        var visited: Set<Int64> = [destination]
+        while let parent = row.parentID {
+            guard visited.insert(parent).inserted, let folder = byID[parent], folder.isFolder else { break }
+            ids.append(parent)
+            row = folder
+        }
+        return ids.reversed()
+    }
+}
+
+extension Array where Element == PageBookmark {
+    /// Prefer exact starts. Within overlapping ranges show the most specific recent start.
+    func label(at page: Int) -> String? {
+        let matches = filter { $0.startPage <= page && page <= ($0.endPage ?? $0.startPage) && !$0.title.isEmpty }
+        guard let start = matches.map(\.startPage).max() else { return nil }
+        return matches.filter { $0.startPage == start }.map(\.title).joined(separator: " · ")
+    }
+}

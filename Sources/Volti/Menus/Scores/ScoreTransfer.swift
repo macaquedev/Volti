@@ -18,9 +18,18 @@ struct ScoreTransfer: Codable, Transferable {
 extension View {
     func scoreContextMenu<Actions: View>(for score: Score, url: URL, @ViewBuilder actions: @escaping () -> Actions) -> some View {
         draggable(ScoreTransfer(scoreID: score.id, url: url))
-            .contextMenu(menuItems: actions) {
-                PageThumbnail(score: score, page: score.coverPage, size: CGSize(width: 300, height: 390))
+            .pageContextMenu(score: score, page: score.coverPage, actions: actions)
+    }
+
+    @ViewBuilder
+    func pageContextMenu<Actions: View>(score: Score?, page: Int, @ViewBuilder actions: @escaping () -> Actions) -> some View {
+        if let score {
+            contextMenu(menuItems: actions) {
+                PageThumbnail(score: score, page: page, size: CGSize(width: 300, height: 390))
             }
+        } else {
+            contextMenu(menuItems: actions)
+        }
     }
 }
 

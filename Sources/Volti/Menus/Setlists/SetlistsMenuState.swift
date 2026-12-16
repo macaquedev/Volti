@@ -31,21 +31,27 @@ struct SetlistRoute: Hashable {
 @MainActor
 @Observable
 final class SetlistsMenuState {
-    static let lastViewedKey = "lastViewedSetlistID"
+    private static let lastViewedKey = "lastViewedSetlistID"
 
-    var path = NavigationPath()
+    var path: [SetlistRoute] = [] {
+        didSet {
+            if path != oldValue { UserDefaults.standard.set(path.last?.id, forKey: Self.lastViewedKey) }
+        }
+    }
     var sort: SetlistSort = .manual
     /// Items copied or cut from a setlist; Paste appends them to the end of the setlist being viewed.
     var clipboard: [SetlistItem] = []
     /// Filters applied to the contents of the setlist being viewed; cleared on leaving it.
     var contentFilter = SetlistContentFilter()
 
-    init() {
-        let id = UserDefaults.standard.object(forKey: Self.lastViewedKey) as? Int64
-        if let id { path = NavigationPath([SetlistRoute(id: id)]) }
+    func restore(from lists: [Setlist]) {
+        guard let id = UserDefaults.standard.object(forKey: Self.lastViewedKey) as? Int64 else { return }
+        show(id, in: lists)
     }
 
-    static func remember(_ id: Int64?) {
-        UserDefaults.standard.set(id, forKey: lastViewedKey)
+    func show(_ id: Int64, in lists: [Setlist]) {
+        let routes = lists.navigationIDs(to: id).map(SetlistRoute.init)
+        if path != routes { path = routes }
+        if routes.isEmpty { UserDefaults.standard.removeObject(forKey: Self.lastViewedKey) }
     }
 }

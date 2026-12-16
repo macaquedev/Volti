@@ -286,7 +286,7 @@ private struct SearchResultsList: View {
 
     private func showSetlist(_ setlist: Setlist) {
         guard let id = setlist.id else { return }
-        shell.setlistsMenu.path = NavigationPath([SetlistRoute(id: id)])
+        shell.setlistsMenu.show(id, in: library.setlists)
         shell.present(.setlists)
     }
 

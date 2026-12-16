@@ -19,6 +19,10 @@ struct SetlistsMenu: View {
                 }
         }
         .tint(Theme.panel.accent)
+        .onChange(of: library.hasLoaded, initial: true) {
+            if library.hasLoaded { state.restore(from: library.setlists) }
+        }
+        .onChange(of: library.setlists) { state.restore(from: library.setlists) }
     }
 }
 
@@ -292,9 +296,6 @@ private struct SetlistsListView: View {
         let ids = setlists.compactMap(\.id)
         pendingDelete = []
         selection = []
-        if let last = UserDefaults.standard.object(forKey: SetlistsMenuState.lastViewedKey) as? Int64, ids.contains(last) {
-            SetlistsMenuState.remember(nil)
-        }
         let collections = app.collections
         Task { try? await collections.deleteSetlists(ids: ids) }
     }

@@ -19,10 +19,15 @@ struct ChromeLayer: View {
         return shell.controlsVisible && !settings.performanceMode
     }
 
-    /// forScore floats the next queued title top right on the last page while the controls are hidden.
-    private var upNextToast: String? {
-        guard !showsReadingChrome, !shell.showsDisplayOptions, editingAnnotations == nil, settings.upNext, settings.flipBetweenScores, !shell.audioFlipLocked,
-              let model = tabs.active, model.currentPage >= model.pageCount - 1 else { return nil }
+    private var showsSeekBar: Bool {
+        showsReadingChrome || (settings.keepSeekBarVisible && !settings.performanceMode
+            && !shell.showsDisplayOptions && editingAnnotations == nil)
+    }
+
+    private var upNextTitle: String? {
+        guard !shell.showsDisplayOptions, editingAnnotations == nil, settings.upNext,
+              settings.flipBetweenScores, !shell.audioFlipLocked, let model = tabs.active,
+              model.pageCount > 0, model.currentPage + model.visiblePageCount >= model.pageCount else { return nil }
         return model.nextInQueue?.title
     }
 
@@ -57,11 +62,11 @@ struct ChromeLayer: View {
                         .allowsHitTesting(showsReadingChrome)
                         .accessibilityHidden(!showsReadingChrome)
                 }
-                if let model = tabs.active, showsReadingChrome || (settings.keepSeekBarVisible && !settings.performanceMode && !shell.showsDisplayOptions) {
-                    SeekBar(model: model).transition(.move(edge: .bottom).combined(with: .opacity))
+                if let model = tabs.active, showsSeekBar {
+                    SeekBar(model: model, upNextTitle: upNextTitle).transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            if let title = upNextToast {
+            if !showsSeekBar, let title = upNextTitle {
                 Text("Up next: \(title)")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(.white)
