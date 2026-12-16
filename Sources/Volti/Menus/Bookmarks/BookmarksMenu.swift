@@ -40,7 +40,7 @@ struct BookmarksMenu: View {
             List {
                 VStack(alignment: .leading, spacing: 16) {
                     SidebarTitle(title: state.segment.title)
-                    FindField(text: $query, identifier: "menu.bookmarks.find")
+                    if !isEditing { FindField(text: $query, identifier: "menu.bookmarks.find") }
                     IconSegmentBar(items: BookmarksSegment.items, selection: $state.segment)
                 }
                 .padding(.top, 4)
