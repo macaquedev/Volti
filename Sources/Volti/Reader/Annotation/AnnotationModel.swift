@@ -195,9 +195,21 @@ final class AnnotationModel {
         onSessionChange()
     }
 
+    /// forScore's arrows save the page they leave, so a later cancel only discards what came after.
+    private func saveSessionBaseline() {
+        sessionDrawings = drawings
+        sessionMarks = marks
+        sessionImageData = imageData
+        sessionTouchedDrawings = []
+        sessionTouchedImages = []
+        sessionTouchedMarkPages = []
+        undoManager?.removeAllActions()
+    }
+
     func moveEditing(to page: Int) {
         guard isEditing, page != editingPage else { return }
         persistDrawings()
+        saveSessionBaseline()
         discardEmptyAutoLayers()
         prepare(page: page)
         onSessionChange()
