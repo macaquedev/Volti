@@ -778,7 +778,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     }
 
     @objc private func handleHold(_ recognizer: UILongPressGestureRecognizer) {
-        if recognizer.state == .began { model.beginAnnotating() }
+        guard recognizer.state == .began else { return }
+        let underTitleBar = reservesTitleBar && recognizer.location(in: nil).y < TitleBarMetrics.readerClearance + 36
+        if !underTitleBar { model.beginAnnotating() }
     }
 
     private func perform(_ zone: TapZone) {

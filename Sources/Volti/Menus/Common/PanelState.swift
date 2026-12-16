@@ -131,7 +131,7 @@ extension ShellModel {
         case .faceSettings:
             sheet = nil
             panels.panel = .settings(.faceGestures)
-        case .placeholder, nil:
+        case .placeholder, .nowPlaying, nil:
             break
         }
     }

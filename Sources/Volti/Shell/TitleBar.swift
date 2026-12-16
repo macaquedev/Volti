@@ -29,8 +29,10 @@ struct TitleBar: View {
             HStack(spacing: 0) {
                 AnnotateButton()
                 MenuButton(menu: .search, symbol: "magnifyingglass", label: "Search", identifier: "toolbar.search") { SearchPanel() }
+                    .contextMenu { SearchShortcuts() }
                 UtilityButton()
                 MenuButton(menu: .tools, symbol: "case", label: "Tools", identifier: "toolbar.tools") { ToolsMenu() }
+                    .contextMenu { ToolShortcuts() }
             }
             .padding(.horizontal, 2)
             .chromeCapsule()
@@ -119,6 +121,7 @@ private struct ScoresButton: View {
             Section("Scores") {
                 Button("Go Back", systemImage: "arrow.uturn.backward") { tabs.goBack() }
                     .disabled(tabs.history.isEmpty)
+                Button("Now Playing", systemImage: "list.number") { shell.sheet = .nowPlaying }
                 Button("Import", systemImage: "square.and.arrow.down") { shell.showingImporter = true }
             }
         }
@@ -167,6 +170,23 @@ private struct SetlistShortcuts: View {
     }
 }
 
+/// forScore's touch-and-hold menu on the Search button.
+private struct SearchShortcuts: View {
+    @Environment(AppModel.self) private var app
+    @Environment(LibraryModel.self) private var library
+    @Environment(TabsModel.self) private var tabs
+
+    var body: some View {
+        let played = library.scores.filter { $0.lastOpenedAt != nil && $0.id != tabs.active?.score.id }
+            .sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) }
+        Section("Recently Played") {
+            ForEach(played.prefix(5)) { score in
+                Button(score.title, systemImage: "doc") { app.open(score) }
+            }
+        }
+    }
+}
+
 private struct ServicesButton: View {
     @Environment(ShellModel.self) private var shell
 
@@ -178,6 +198,12 @@ private struct ServicesButton: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Services")
             .accessibilityIdentifier("toolbar.services")
+            .contextMenu {
+                Section("Cloud Storage") {
+                    Button("Dropbox", systemImage: "shippingbox") { shell.present(.services) }
+                    Button("Files", systemImage: "folder") { shell.showingImporter = true }
+                }
+            }
     }
 }
 

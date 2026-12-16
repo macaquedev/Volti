@@ -10,12 +10,14 @@ enum ShellSheet: Identifiable {
     case faceSettings
     case properties(Score)
     case placeholder(String)
+    case nowPlaying
 
     var id: String {
         switch self {
         case .faceSettings: "face"
         case .properties(let score): "properties-\(score.id ?? 0)"
         case .placeholder(let name): "placeholder-\(name)"
+        case .nowPlaying: "nowPlaying"
         }
     }
 }

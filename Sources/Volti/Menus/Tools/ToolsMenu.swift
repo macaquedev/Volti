@@ -85,7 +85,7 @@ struct ToolsMenu: View {
     @ViewBuilder
     private func row(_ tool: Tool) -> some View {
         let isAvailable = !tool.needsScore || tabs.active != nil
-        Button { perform(tool) } label: { label(tool, isAvailable: isAvailable) }
+        Button { run(tool, in: shell) } label: { label(tool, isAvailable: isAvailable) }
             .buttonStyle(.plain)
             .disabled(!isAvailable)
     }
@@ -106,28 +106,62 @@ struct ToolsMenu: View {
         .contentShape(Rectangle())
         .opacity(isAvailable ? 1 : 0.4)
     }
+}
 
-    private func perform(_ tool: Tool) {
-        switch tool {
-        case .annotate: shell.request(.annotate)
-        case .services: shell.present(.services)
-        case .backup: shell.present(.backups)
-        case .settings: shell.present(.settings(.root))
-        case .share: shell.present(.tool(.share))
-        case .links: shell.present(.tool(.links))
-        case .buttons: shell.present(.tool(.buttons))
-        case .rearrange: shell.present(.tool(.rearrange))
-        case .crop: shell.present(.tool(.crop))
-        case .store: shell.present(.tool(.store))
-        case .scan: shell.present(.tool(.scan))
-        case .templates: shell.present(.tool(.templates))
-        case .piano: shell.present(.tool(.piano))
-        case .record: shell.present(.tool(.record))
-        case .cue: shell.present(.tool(.cue))
-        case .devices: shell.present(.tool(.devices))
-        case .dashboard: shell.present(.tool(.dashboard))
-        case .sync: shell.present(.tool(.sync))
-        case .support: shell.present(.tool(.support))
+@MainActor private func run(_ tool: Tool, in shell: ShellModel) {
+    RecentTools.record(tool)
+    switch tool {
+    case .annotate: shell.request(.annotate)
+    case .services: shell.present(.services)
+    case .backup: shell.present(.backups)
+    case .settings: shell.present(.settings(.root))
+    case .share: shell.present(.tool(.share))
+    case .links: shell.present(.tool(.links))
+    case .buttons: shell.present(.tool(.buttons))
+    case .rearrange: shell.present(.tool(.rearrange))
+    case .crop: shell.present(.tool(.crop))
+    case .store: shell.present(.tool(.store))
+    case .scan: shell.present(.tool(.scan))
+    case .templates: shell.present(.tool(.templates))
+    case .piano: shell.present(.tool(.piano))
+    case .record: shell.present(.tool(.record))
+    case .cue: shell.present(.tool(.cue))
+    case .devices: shell.present(.tool(.devices))
+    case .dashboard: shell.present(.tool(.dashboard))
+    case .sync: shell.present(.tool(.sync))
+    case .support: shell.present(.tool(.support))
+    }
+}
+
+private enum RecentTools {
+    static let key = "tools.recent"
+    static let limit = 5
+
+    static func record(_ tool: Tool) {
+        let kept = load().filter { $0 != tool }
+        UserDefaults.standard.set(([tool] + kept).prefix(limit).map(\.rawValue).joined(separator: ","), forKey: key)
+    }
+
+    static func load() -> [Tool] {
+        parse(UserDefaults.standard.string(forKey: key) ?? "")
+    }
+
+    static func parse(_ stored: String) -> [Tool] {
+        stored.split(separator: ",").compactMap { Tool(rawValue: String($0)) }
+    }
+}
+
+/// forScore's touch-and-hold menu on the Tools button: the tools used most recently.
+struct ToolShortcuts: View {
+    @Environment(ShellModel.self) private var shell
+    @Environment(TabsModel.self) private var tabs
+    @AppStorage(RecentTools.key) private var stored = ""
+
+    var body: some View {
+        Section("Recent") {
+            ForEach(RecentTools.parse(stored).filter { !$0.needsScore || tabs.active != nil }) { tool in
+                Button(tool.title, systemImage: tool.symbol) { run(tool, in: shell) }
+            }
         }
     }
 }

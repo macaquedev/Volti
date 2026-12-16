@@ -106,6 +106,8 @@ private struct ShellSheetContent: View {
             NavigationStack { FaceGestureSettingsView() }
         case .properties(let score):
             PropertiesSheet(score: score)
+        case .nowPlaying:
+            NowPlayingSheet()
         case .placeholder(let name):
             NavigationStack {
                 FeaturePlaceholderView(title: name, symbol: "hammer", message: "\(name) is not available yet.")
