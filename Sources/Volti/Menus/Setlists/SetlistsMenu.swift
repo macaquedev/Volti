@@ -200,10 +200,6 @@ private struct SetlistsListView: View {
             return
         }
         shell.setlistsMenu.path.append(SetlistRoute(id: id))
-        let queue = library.scores(in: id)
-        if !setlist.isFolder, let first = queue.first {
-            app.tabs.open(first, queue: queue)
-        }
     }
 
     private func create() {

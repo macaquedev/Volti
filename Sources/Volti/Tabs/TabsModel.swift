@@ -8,6 +8,8 @@ final class TabsModel {
     private(set) var tabs: [ReaderModel] = []
     private(set) var activeID: ReaderModel.ID?
     private(set) var history: [Score] = []
+    /// Name of the setlist placeholder being shown as a blank titled page; any other navigation clears it.
+    private(set) var placeholderTitle: String?
 
     @ObservationIgnored private let store: ScoreStore
     @ObservationIgnored private let shell: ShellModel
@@ -24,7 +26,10 @@ final class TabsModel {
     var active: ReaderModel? { tabs.first { $0.id == activeID } }
     var isEmpty: Bool { tabs.isEmpty }
 
+    func showPlaceholder(_ title: String) { placeholderTitle = title }
+
     func open(_ score: Score, queue: [Score] = [], inNewTab: Bool = false, startPage: Int? = nil) {
+        placeholderTitle = nil
         if let existing = tabs.first(where: { $0.score.id == score.id }), startPage == nil {
             existing.queue = queue
             preload(around: score, in: queue)
@@ -45,6 +50,7 @@ final class TabsModel {
     }
 
     func goBack() {
+        placeholderTitle = nil
         guard let previous = history.popLast() else { return }
         let model = makeModel(previous, queue: active?.queue ?? [], startPage: nil)
         if let index = tabs.firstIndex(where: { $0.id == activeID }) {
@@ -55,7 +61,10 @@ final class TabsModel {
         activeID = model.id
     }
 
-    func activate(_ id: ReaderModel.ID) { activeID = id }
+    func activate(_ id: ReaderModel.ID) {
+        placeholderTitle = nil
+        activeID = id
+    }
 
     func flushPositions() {
         for tab in tabs { tab.pageSaver?.flush() }
@@ -86,6 +95,7 @@ final class TabsModel {
             _ = await flipped.renderer?.preview(index: startPage, pixelSize: Self.previewWarmSize)
             flippingFrom.remove(model.id)
             guard let index = tabs.firstIndex(where: { $0.id == model.id }) else { return }
+            placeholderTitle = nil
             tabs[index] = flipped
             if activeID == model.id { activeID = flipped.id }
             let store = store

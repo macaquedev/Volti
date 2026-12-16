@@ -121,7 +121,9 @@ private struct ReaderStage: View {
     @Environment(ViewingSettings.self) private var settings
 
     var body: some View {
-        if let model = tabs.active {
+        if let title = tabs.placeholderTitle {
+            PlaceholderPage(title: title, reservesTitleBar: shell.controlsVisible && !settings.performanceMode)
+        } else if let model = tabs.active {
             ReaderContent(
                 model: model, options: settings.options, dimsPages: settings.pageDimming,
                 reservesTitleBar: shell.controlsVisible && !settings.performanceMode)
@@ -130,6 +132,29 @@ private struct ReaderStage: View {
         } else {
             EmptyReaderView()
         }
+    }
+}
+
+/// What forScore shows for a setlist placeholder: a blank white page carrying only its name.
+private struct PlaceholderPage: View {
+    let title: String
+    let reservesTitleBar: Bool
+    @Environment(ShellModel.self) private var shell
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .top) {
+                Theme.page.paper.ignoresSafeArea()
+                Text(title)
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(.black)
+                    .padding(.top, proxy.size.height * 0.276 - 11 + (reservesTitleBar ? 54 : 0))
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture { shell.toggleControls() }
+        }
+        .accessibilityIdentifier("reader.placeholder")
     }
 }
 

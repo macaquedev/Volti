@@ -226,7 +226,19 @@ private struct CentreCapsule: View {
             .accessibilityLabel("Display Options")
             .accessibilityIdentifier("toolbar.displayOptions")
 
-            if let model = tabs.active {
+            if let placeholder = tabs.placeholderTitle {
+                Text(verbatim: "\(placeholder), p. 1 of 1")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Theme.chrome.icon)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .accessibilityIdentifier("toolbar.title")
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.down.circle")
+                    .font(.system(size: 22, weight: .light))
+                    .foregroundStyle(Theme.chrome.icon)
+                    .frame(width: 44, height: TitleBarMetrics.height)
+            } else if let model = tabs.active {
                 Text(verbatim: "\(model.title), \(model.pageRangeLabel)")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Theme.chrome.icon)
