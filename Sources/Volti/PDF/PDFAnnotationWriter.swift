@@ -306,14 +306,11 @@ enum PDFAnnotationWriter {
     }
 
     private static func optionalContent(file: PDFFile, layers: [PDFLayerDraft], references: [Int64: PDFReference]) -> PDFValue {
-        var properties = file.resolve(file.catalog["OCProperties"]).dictionary ?? PDFDictionary()
+        var (properties, defaults, on, off) = file.optionalContent
         let previous = file.resolve(properties["OCGs"]).array ?? []
         let added = layers.compactMap { layer in references[layer.id].map { (layer, $0) } }
         let groups = previous + added.map { .reference($0.1) }
         properties["OCGs"] = .array(groups)
-        var defaults = file.resolve(properties["D"]).dictionary ?? PDFDictionary()
-        var on = file.resolve(defaults["ON"]).array ?? []
-        var off = file.resolve(defaults["OFF"]).array ?? []
         for (layer, reference) in added {
             if layer.isVisible { on.append(.reference(reference)) } else { off.append(.reference(reference)) }
         }

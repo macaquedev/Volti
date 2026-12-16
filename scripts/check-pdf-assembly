@@ -37,6 +37,15 @@ def source(path, name):
         doc.xref_set_key(parent, "Resources", doc.xref_get_key(doc[0].xref, "Resources")[1])
         for page in doc:
             doc.xref_set_key(page.xref, "Resources", "null")
+        # Optional content names can be indirect, including in object streams.
+        indirect = doc.get_new_xref()
+        if name == "A":
+            doc.update_object(indirect, "/OCG")
+            doc.xref_set_key(layer, "Type", f"{indirect} 0 R")
+        else:
+            doc.update_object(indirect, "/OFF")
+            doc.xref_set_key(doc.pdf_catalog(), "OCProperties/D/BaseState", f"{indirect} 0 R")
+            doc.xref_set_key(doc.pdf_catalog(), "OCProperties/D/OFF", "null")
         doc.save(path, garbage=4, deflate=True)
     if name == "A":
         # Incremental edit leaves a superseded title in the input bytes.
@@ -85,9 +94,9 @@ def check(path, expected, links=None, rotations=None):
             assert ink.vertices == original.vertices and ink.xref not in ink_refs
             assert doc.xref_get_key(ink.xref, "P") == ("xref", f"{page.xref} 0 R")
             ink_refs.add(ink.xref)
-            assert layers[ink.get_oc()]["name"] == before.parent.get_ocgs()[original.get_oc()]["name"]
-            assert (ink.get_oc() in doc.get_layer().get("off", [])) == (
-                original.get_oc() in before.parent.get_layer().get("off", []))
+            source_layer = before.parent.get_ocgs()[original.get_oc()]
+            assert layers[ink.get_oc()]["name"] == source_layer["name"]
+            assert (ink.get_oc() in doc.get_layer().get("off", [])) == (not source_layer["on"])
             ink.set_border(width=8)
             ink.update()
             assert ink.border["width"] == 8 and original.border["width"] == 5

@@ -49,6 +49,10 @@ def fixture(path):
             doc.xref_set_key(ink.xref, "NM", f"(source-{index})")
             text = page.add_freetext_annot((80, 510, 250, 545), "A tempo", fontname="Cour", fontsize=16)
             doc.xref_set_key(text.xref, "NM", f"(volti:33:{index}:text)")
+            if index == 1:
+                subtype = doc.get_new_xref()
+                doc.update_object(subtype, "/FreeText")
+                doc.xref_set_key(text.xref, "Subtype", f"{subtype} 0 R")
             highlight = page.add_highlight_annot(pdf.Rect(80, 430, 270, 454))
             doc.xref_set_key(highlight.xref, "NM", f"(highlight-{index})")
         doc.save(path, garbage=4, deflate=True)

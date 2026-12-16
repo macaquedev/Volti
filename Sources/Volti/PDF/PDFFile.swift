@@ -340,6 +340,14 @@ final class PDFFile {
 
     var info: PDFDictionary { resolve(trailer["Info"]).dictionary ?? PDFDictionary() }
 
+    /// Read the catalog and its default layer configuration the same way for
+    /// incremental exports and for new page trees. All entries may be indirect.
+    var optionalContent: (properties: PDFDictionary, defaults: PDFDictionary, on: [PDFValue], off: [PDFValue]) {
+        let properties = resolve(catalog["OCProperties"]).dictionary ?? PDFDictionary()
+        let defaults = resolve(properties["D"]).dictionary ?? PDFDictionary()
+        return (properties, defaults, resolve(defaults["ON"]).array ?? [], resolve(defaults["OFF"]).array ?? [])
+    }
+
     func pages() throws -> [PDFPageEntry] {
         guard let root = catalog["Pages"]?.reference else { throw PDFError("catalog has no /Pages") }
         var pages: [PDFPageEntry] = []

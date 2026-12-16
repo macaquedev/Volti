@@ -28,6 +28,9 @@ struct PDFPageAssembly {
     struct Source {
         let file: PDFFile
         let pages: [PDFPageEntry]
+        private let baseOff: Bool
+        private let on: Set<PDFReference>
+        private let off: Set<PDFReference>
 
         init(_ file: PDFFile) throws {
             if let error = file.encryptionProblem { throw PDFError(error) }
@@ -36,6 +39,14 @@ struct PDFPageAssembly {
             }
             self.file = file
             pages = try file.pages()
+            let layers = file.optionalContent
+            baseOff = file.resolve(layers.defaults["BaseState"]).name == "OFF"
+            on = Set(layers.on.compactMap(\.reference))
+            off = Set(layers.off.compactMap(\.reference))
+        }
+
+        func isHidden(_ layer: PDFReference) -> Bool {
+            off.contains(layer) || (baseOff && !on.contains(layer))
         }
     }
 
@@ -81,12 +92,13 @@ struct PDFPageAssembly {
         let excluded = Set(source.pages.map(\.reference)).subtracting(first.keys)
         for group in occurrences {
             try Task.checkCancellation()
-            try appendGroup(group, file: file, first: first, excluded: excluded)
+            try appendGroup(group, source: source, first: first, excluded: excluded)
         }
     }
 
-    private mutating func appendGroup(_ group: [(PDFPageEntry, PDFReference, Int)], file: PDFFile,
+    private mutating func appendGroup(_ group: [(PDFPageEntry, PDFReference, Int)], source: Source,
                                       first: [PDFReference: PDFReference], excluded: Set<PDFReference>) throws {
+        let file = source.file
         var references = first
         for (page, target, _) in group { references[page.reference] = target }
 
@@ -130,11 +142,6 @@ struct PDFPageAssembly {
             output.replace(target, with: .dictionary(mapped))
         }
 
-        let layers = file.resolve(file.catalog["OCProperties"]).dictionary
-        let config = file.resolve(layers?["D"]).dictionary
-        let baseOff = config?["BaseState"]?.name == "OFF"
-        let on = Set((file.resolve(config?["ON"]).array ?? []).compactMap(\.reference))
-        let off = Set((file.resolve(config?["OFF"]).array ?? []).compactMap(\.reference))
         while let item = pending.popLast() {
             try Task.checkCancellation()
             let (value, stream) = try file.fetch(item.source, includingStream: true)
@@ -144,10 +151,10 @@ struct PDFPageAssembly {
                 let mapped = copy(.dictionary(dictionary)).dictionary ?? PDFDictionary()
                 output.writeStream(item.target, dictionary: mapped, data: stream.data)
             } else {
-                let type = value.dictionary?["Type"]?.name
+                let type = file.resolve(value.dictionary?["Type"]).name
                 if type == "OCG" {
                     groups.append(.reference(item.target))
-                    if off.contains(item.source) || (baseOff && !on.contains(item.source)) {
+                    if source.isHidden(item.source) {
                         hidden.append(.reference(item.target))
                     }
                 }

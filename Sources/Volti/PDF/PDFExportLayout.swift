@@ -96,7 +96,7 @@ struct PDFExportLayout {
             })
         }
         if scale != 1 {
-            if source["Subtype"]?.name == "FreeText", let appearance = file.resolve(source["DA"]).stringData,
+            if file.resolve(source["Subtype"]).name == "FreeText", let appearance = file.resolve(source["DA"]).stringData,
                let adjusted = scaledTextAppearance(appearance) {
                 result["DA"] = .string(adjusted)
             }
