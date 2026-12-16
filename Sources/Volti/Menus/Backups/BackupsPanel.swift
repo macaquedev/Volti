@@ -231,6 +231,7 @@ private struct BackupsRoot: View {
             }
         }
         .accessibilityAddTraits(.isButton)
+        .draggable(backup.url)
         .accessibilityIdentifier("menu.backups.row.\(backup.name)")
         .panelListRow()
         .swipeActions(edge: .trailing) {

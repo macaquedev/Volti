@@ -56,6 +56,7 @@ struct ToolPanelView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         }
         .cardPage()
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("menu.tool.\(tool.rawValue)")
     }
 
@@ -65,7 +66,7 @@ struct ToolPanelView: View {
         case .store:
             ToolInfo(symbol: tool.symbol, message: "The Store sells scores and books to add to your library.",
                      status: "Not available in Volti. Import PDFs from Services or Files.")
-        case .scan: ScanTool()
+        case .scan: EmptyView()
         case .templates: TemplatesTool()
         case .piano: PianoTool()
         case .record: RecordTool()
@@ -83,8 +84,7 @@ struct ToolPanelView: View {
             ToolInfo(symbol: tool.symbol, message: "Sync copies scores, metadata and annotations between your devices.",
                      status: "Volti keeps scores in step with Dropbox instead: Tools ▸ Services ▸ account settings ▸ Automatic Sync.")
         case .support:
-            ToolInfo(symbol: tool.symbol, message: "Volti is free and open source.",
-                     status: "Report problems or request features on the project's issue tracker. Settings ▸ Help covers the basics.")
+            SupportSummary()
         }
     }
 }
@@ -121,5 +121,33 @@ extension AppModel {
         try? FileManager.default.removeItem(at: url)
         if let score = imported.first { open(score) }
         return imported.first
+    }
+}
+
+private struct SupportSummary: View {
+    @Environment(LibraryModel.self) private var library
+
+    private var version: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "Development"
+        let build = info?["CFBundleVersion"] as? String ?? "local"
+        return "Volti \(version) (\(build))"
+    }
+
+    var body: some View {
+        let pages = library.scores.reduce(0) { $0 + $1.pageCount }
+        let lists = library.setlists.filter { !$0.isFolder }.count
+        VStack(spacing: 16) {
+            Text(version).font(.headline)
+            LabeledContent("Scores", value: String(library.scores.count))
+            LabeledContent("Pages", value: String(pages))
+            LabeledContent("Bookmarks", value: String(library.bookmarks.count))
+            LabeledContent("Setlists", value: String(lists))
+            Divider()
+            ShareLink(item: "\(version)\n\(library.scores.count) scores, \(pages) pages, \(library.bookmarks.count) bookmarks, \(lists) setlists") {
+                Label("Share Support Details", systemImage: "square.and.arrow.up")
+            }.foregroundStyle(Theme.panel.accent)
+        }
+        .padding(28).foregroundStyle(Theme.panel.primaryText)
     }
 }

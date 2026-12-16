@@ -9,7 +9,10 @@ struct PanelHost: View {
             if let panel = shell.panels.panel, panel.dimsBackdrop {
                 Theme.panel.scrim
                     .ignoresSafeArea()
-                    .onTapGesture(perform: shell.dismissPanel)
+                    .onTapGesture {
+                        if case .tool(.scan) = panel { return }
+                        shell.dismissPanel()
+                    }
                     .accessibilityHidden(true)
                     .transition(.opacity)
             }
@@ -56,6 +59,8 @@ struct PanelHost: View {
         case .tool(.piano):
             PianoTool()
                 .panelSurface()
+        case .tool(.scan):
+            CenteredCard(width: 580, height: 700) { ScanTool().cardPage() }
         case .tool(.templates):
             CenteredCard(width: 580, height: 656) { TemplatesTool().cardPage() }
         case .tool(.record):
