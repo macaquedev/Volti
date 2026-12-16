@@ -27,10 +27,23 @@ struct ReaderChecks {
         let standard = SpreadLayout(container: portrait, options: .init(displayMode: .standard), isHalfStep: false)
         let fit = SpreadLayout(container: portrait, options: .init(displayMode: .bestFit), isHalfStep: false)
         let zoomed = SpreadLayout(container: portrait, options: .init(displayMode: .zoomed), isHalfStep: false)
-        precondition(standard.geometry(aspects: [0.6]).frames[0].height <= portrait.height)
-        precondition(fit.geometry(aspects: [0.6]).frames[0].height > portrait.height)
-        let wide = zoomed.geometry(aspects: [0.9])
-        precondition(wide.offset.x > 0 && wide.offset.x * 2 == wide.content.width - portrait.width)
+        for layout in [standard, fit, zoomed] {
+            let withToolbar = SpreadLayout(container: CGSize(width: 1024, height: 1280),
+                                           options: layout.options, isHalfStep: false, viewport: portrait)
+            for (aspect, width, height) in [(595.0 / 842, 945.9, 1338.56), (0.5, 669.28, 1338.56),
+                                            (1.4, 1024, 731.43), (1.0, 1024, 1024)] {
+                let page = layout.geometry(aspects: [aspect]).frames[0]
+                precondition(abs(page.width - width) < 0.1 && abs(page.height - height) < 0.1)
+                precondition(page.midX == portrait.width / 2 && page.minY == 0)
+                precondition(page == withToolbar.geometry(aspects: [aspect]).frames[0])
+            }
+        }
+        let scoreFrame = fit.geometry(aspects: [612.0 / 800]).frames[0]
+        precondition(scoreFrame.minX == 0 && scoreFrame.width == portrait.width)
+        precondition(abs(scoreFrame.height - 1338.56) < 0.01)
+        let narrow = CGSize(width: 820, height: 1180)
+        let wide = SpreadLayout(container: narrow, options: zoomed.options, isHalfStep: false).geometry(aspects: [0.9])
+        precondition(wide.offset.x > 0 && wide.offset.x * 2 == wide.content.width - narrow.width)
         precondition(fit.geometry(aspects: [1.4]) == zoomed.geometry(aspects: [1.4]))
         let singleStep = SpreadLayout(container: landscape, options: .init(twoUp: true, pageAdvance: .singlePage),
                                       isHalfStep: false)

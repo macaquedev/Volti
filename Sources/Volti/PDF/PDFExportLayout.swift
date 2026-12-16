@@ -20,13 +20,14 @@ struct PDFExportLayout {
             throw PDFError("Invalid page size.")
         }
         let landscape = aspect == .standard && source.width > source.height
-        let factor = landscape ? 800 / source.width : min(612 / source.width, 800 / source.height)
+        let standard = AnnotationSpace.sheet
+        let factor = landscape ? standard.height / source.width : min(standard.width / source.width, standard.height / source.height)
         let width = source.width * factor
         let height = source.height * factor
         let size: CGSize
         switch aspect {
         case .standard:
-            size = landscape ? CGSize(width: 800, height: 612) : CGSize(width: 612, height: 800)
+            size = landscape ? CGSize(width: standard.height, height: standard.width) : standard
         case .original:
             size = CGSize(width: max(1, width.rounded()), height: max(1, height.rounded()))
         }

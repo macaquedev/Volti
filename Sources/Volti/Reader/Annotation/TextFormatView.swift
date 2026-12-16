@@ -97,7 +97,7 @@ struct TextFormatView: View {
 @MainActor
 enum TextStyleDefaults {
     /// forScore sizes text in PDF points; a letter page is 612 points wide.
-    static let unitsPerPoint = Double(AnnotationSpace.width) / 612
+    static let unitsPerPoint = Double(AnnotationSpace.width / AnnotationSpace.sheet.width)
     static let defaultPoints = 16.0
     private static let sizeKey = "annotation.text.points"
     private static let colourKey = "annotation.text.colour"

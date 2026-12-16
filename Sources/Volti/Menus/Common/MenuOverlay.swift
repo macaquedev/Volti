@@ -126,6 +126,7 @@ struct DockedSidebarInset: ViewModifier {
                 .padding(.leading, inset)
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
         }
+            .ignoresSafeArea(.container, edges: bottomInset == 0 ? .bottom : [])
             .animation(Motion.sidebar(opening: inset > 0), value: inset)
             .animation(.easeInOut(duration: 0.25), value: bottomInset)
     }

@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -f "$tmp/check-reader"; rmdir "$tmp"' EXIT
 swiftc Sources/Volti/Settings/ViewingEnums.swift \
-    Sources/Volti/Reader/{ViewingOptions,PageSize,PlaybackQueue,SpreadLayout,PageNumbering}.swift \
+    Sources/Volti/Reader/{ViewingOptions,PageSize,PlaybackQueue,SpreadLayout,PageNumbering,Annotation/AnnotationSpace}.swift \
     Sources/Volti/Shell/SeekBarLayout.swift \
     Sources/Volti/Menus/Search/SearchCategory.swift \
     Tests/ReaderChecks.swift -o "$tmp/check-reader"

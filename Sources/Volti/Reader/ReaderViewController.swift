@@ -125,13 +125,15 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private var pageScrollsVertically: Bool { canvas?.geometry.scrollsVertically == true }
 
     private var contentInsets: UIEdgeInsets {
+        let portraitFit = view.bounds.width <= view.bounds.height && !options.halfPageTurns
+        let pageTop = portraitFit ? safeAreaInsets.top : 0
         if let annotations, annotations.isEditing {
             let bar = AnnotationToolbarMetrics.height
             return annotations.barAtBottom
-                ? UIEdgeInsets(top: 0, left: 0, bottom: safeAreaInsets.bottom + bar, right: 0)
-                : UIEdgeInsets(top: pageScrollsVertically ? 0 : safeAreaInsets.top + bar, left: 0, bottom: 0, right: 0)
+                ? UIEdgeInsets(top: pageTop, left: 0, bottom: safeAreaInsets.bottom + bar, right: 0)
+                : UIEdgeInsets(top: portraitFit || pageScrollsVertically ? pageTop : safeAreaInsets.top + bar, left: 0, bottom: 0, right: 0)
         }
-        guard reservesTitleBar else { return .zero }
+        guard reservesTitleBar else { return UIEdgeInsets(top: pageTop, left: 0, bottom: 0, right: 0) }
         let padsPageTop = view.bounds.width > view.bounds.height && (options.landscapeScroll || options.twoUp)
         let top = safeAreaInsets.top + TitleBarMetrics.readerClearance - (padsPageTop ? SpreadLayout.landscapeScrollTopPad : 0)
         return UIEdgeInsets(top: top, left: 0, bottom: 0, right: 0)
@@ -224,7 +226,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         if annotations?.isEditing == true && UserDefaults.standard.bool(forKey: SettingsKeys.exitTwoUp) {
             effective.twoUp = false
         }
-        return SpreadLayout(container: host.bounds.size, options: effective, isHalfStep: half)
+        return SpreadLayout(container: host.bounds.size, options: effective, isHalfStep: half, viewport: view.bounds.size)
     }
 
     private var rules: PagingRules { layout(half: false).rules(pageCount: renderer.pageCount) }

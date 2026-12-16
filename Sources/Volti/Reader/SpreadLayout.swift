@@ -18,8 +18,10 @@ struct SpreadLayout {
     let container: CGSize
     let options: ViewingOptions
     let isHalfStep: Bool
+    /// The full window. Showing the title bar moves the sheet down without rescaling it.
+    var viewport: CGSize? = nil
 
-    var isLandscape: Bool { container.width > container.height }
+    var isLandscape: Bool { (viewport ?? container).width > (viewport ?? container).height }
     var usesTwoUp: Bool { isLandscape && options.twoUp }
     var usesHalfPage: Bool { !isLandscape && options.halfPageTurns }
     var scrollsLandscape: Bool { isLandscape && options.landscapeScroll && !usesTwoUp }
@@ -72,21 +74,24 @@ struct SpreadLayout {
             let offset = CGPoint(x: 0, y: anchor == .bottom ? max(0, content.height - container.height) : 0)
             return SpreadGeometry(content: content, frames: [frame], offset: offset, scrollsVertically: true)
         }
-        if scrollsPortrait {
-            let fitted = container.width - 2 * Self.portraitSideMargin
-            let width = options.displayMode == .zoomed && aspect < 1 ? max(fitted, container.height * aspect) : fitted
-            let size = CGSize(width: width, height: width / aspect)
-            let content = CGSize(width: max(width, container.width), height: max(size.height, container.height))
-            let frame = CGRect(origin: CGPoint(x: (content.width - width) / 2, y: 0), size: size)
-            let offset = CGPoint(x: (content.width - container.width) / 2,
-                                 y: anchor == .bottom ? max(0, content.height - container.height) : 0)
-            return SpreadGeometry(content: content, frames: [frame], offset: offset, scrollsVertically: true)
-        }
         if !isLandscape {
-            let box = CGSize(width: container.width - 2 * Self.portraitSideMargin, height: container.height)
-            return centeredSingle(pageSize(in: box, aspect: aspect))
+            var result = centeredSingle(portraitSize(aspect: aspect))
+            result.scrollsVertically = scrollsPortrait
+            if scrollsPortrait && anchor == .bottom { result.offset.y = result.content.height - container.height }
+            return result
         }
         return centeredSingle(container.fittingPage(aspect: aspect))
+    }
+
+    private func portraitSize(aspect: CGFloat) -> CGSize {
+        let window = viewport ?? container
+        let fullHeightWidth = (window.height * 0.75).rounded(.down)
+        let standardWidth = min(window.width, fullHeightWidth)
+        let sheet = AnnotationSpace.sheet
+        let canvasWidth = options.displayMode == .standard ? standardWidth : fullHeightWidth
+        let width = options.displayMode == .bestFit ? window.width : canvasWidth
+        let box = CGSize(width: width, height: canvasWidth * sheet.height / sheet.width)
+        return box.fittingPage(aspect: aspect)
     }
 
     private func centeredSingle(_ size: CGSize) -> SpreadGeometry {
