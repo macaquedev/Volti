@@ -98,7 +98,7 @@ struct DisplayOptionsOverlay: View {
 
     private func sepiaPill(width: CGFloat) -> some View {
         OptionPill(label: "Sepia", identifier: "displayOptions.tile.sepia", isSelected: settings.sepia, width: width) { _ in
-            Image(systemName: "sunrise").font(.system(size: 30, weight: .light))
+            Image(systemName: "sun.horizon").font(.system(size: 38, weight: .regular))
         } action: { settings.sepia.toggle() }
     }
 
