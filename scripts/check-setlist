@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Check visible score rows in an open setlist without activating a swipe action."""
+import json
+from pathlib import Path
+import subprocess
+import time
+
+
+def run(*args):
+    data = subprocess.check_output([Path(__file__).with_name("osctl"), *args])
+    return json.loads(data)
+
+
+def check(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+initial = run("state")
+check(initial["menu"] == "setlists" and not initial["panel"], "Open a setlist in list view")
+nodes = run("tree", "--json")["nodes"]
+rows = [node for node in nodes if node.get("identifier", "").startswith("menu.setlist.row.")]
+buttons = [node for node in nodes if node.get("identifier") == "menu.setlist.info"]
+check(buttons, "No visible score Info buttons")
+
+for button in buttons:
+    center = button["frame"]["y"] + button["frame"]["h"] / 2
+    matching = [row for row in rows if row["frame"]["y"] <= center <= row["frame"]["y"] + row["frame"]["h"]]
+    check(len(matching) == 1, "Expected one separate score control beside each Info button")
+    check(matching[0].get("actions") == ["Share", "Remove"], "Unexpected swipe actions")
+
+run("tap", "--identifier", "menu.setlist.info")
+try:
+    time.sleep(0.7)
+    state = run("state")
+    check((state["panel"] or "").startswith("metadata-"), "Info did not open metadata")
+    check(all(state[k] == initial[k] for k in ("score", "page", "tabCount", "libraryCount")),
+          "Info changed the open score, page, tabs or library")
+finally:
+    if (run("state")["panel"] or "").startswith("metadata-"):
+        run("tap", "--identifier", "menu.metadata.close")
+print(f"{len(buttons)} score rows expose Share and Remove. Info preserved reader state.")

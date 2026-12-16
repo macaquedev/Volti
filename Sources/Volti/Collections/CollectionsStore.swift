@@ -5,17 +5,38 @@ struct CollectionsStore: Sendable {
     let dbQueue: DatabaseQueue
 
     @discardableResult
-    func createSetlist(title: String, isFolder: Bool = false, parentID: Int64? = nil) async throws -> Setlist {
+    func createSetlist(title: String, isFolder: Bool = false, parentID: Int64? = nil, atTop: Bool = false) async throws -> Setlist {
         try await dbQueue.write { db in
-            let next = try Int.fetchOne(db, sql: "SELECT COALESCE(MAX(position), -1) + 1 FROM setlist") ?? 0
-            var setlist = Setlist(id: nil, title: title, isFolder: isFolder, parentID: parentID, position: next, createdAt: Date())
-            try setlist.insert(db)
-            return setlist
+            try Self.insert(title, folder: isFolder, parent: parentID, atTop: atTop, db: db)
         }
     }
 
-    func updateSetlist(_ setlist: Setlist) async throws {
-        try await dbQueue.write { db in try setlist.update(db) }
+    private static func insert(_ title: String, folder: Bool, parent: Int64?, atTop: Bool, db: Database) throws -> Setlist {
+        let sql = atTop ? "SELECT MIN(position) - 1 FROM setlist" : "SELECT MAX(position) + 1 FROM setlist"
+        let position = try Int.fetchOne(db, sql: sql) ?? 0
+        var row = Setlist(id: nil, title: title, isFolder: folder, parentID: parent, position: position, createdAt: Date())
+        try row.insert(db)
+        return row
+    }
+
+    func editSetlists(_ ids: [Int64], title: String?, parentID: Int64?, newFolder: String?) async throws {
+        guard !ids.isEmpty else { return }
+        try await dbQueue.write { db in
+            let destination = try newFolder.map {
+                try Self.insert($0, folder: true, parent: nil, atTop: false, db: db).id
+            } ?? parentID
+            var next = try Int.fetchOne(db, sql: "SELECT MAX(position) + 1 FROM setlist") ?? 0
+            for id in ids {
+                guard var row = try Setlist.fetchOne(db, key: id) else { continue }
+                if ids.count == 1, let title, !title.isEmpty { row.title = title }
+                if !row.isFolder, row.parentID != destination {
+                    row.parentID = destination
+                    row.position = next
+                    next += 1
+                }
+                try row.update(db)
+            }
+        }
     }
 
     func deleteSetlists(ids: [Int64]) async throws {
@@ -28,6 +49,9 @@ struct CollectionsStore: Sendable {
             var copy = setlist
             copy.id = nil
             copy.title = "\(setlist.title) copy"
+            copy.createdAt = Date()
+            try db.execute(sql: "UPDATE setlist SET position = position + 1 WHERE parentID IS ? AND position > ?",
+                           arguments: [copy.parentID, copy.position])
             copy.position += 1
             try copy.insert(db)
             for item in try SetlistItem.filter(Column("setlistID") == sourceID).fetchAll(db) {

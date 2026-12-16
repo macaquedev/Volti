@@ -6,6 +6,8 @@ struct SetlistContentsView: View {
     @Environment(LibraryModel.self) private var library
     @Environment(ShellModel.self) private var shell
     @Environment(TabsModel.self) private var tabs
+    @State private var findRevealed = false
+    @State private var query = ""
     @State private var isEditing = false
     @State private var selection = Set<Int64>()
     @State private var editorRequest: EditorRequest?
@@ -24,7 +26,10 @@ struct SetlistContentsView: View {
                      scoreID: \.scoreID, placeholder: \.placeholderTitle, identity: { $0.id.hashValue })
     }
     private var filteredItems: [SetlistItem] {
-        let all = library.items(in: setlist.id)
+        let all = library.items(in: setlist.id).filter { item in
+            query.isEmpty || (library.score(id: item.scoreID)?.title ?? item.placeholderTitle ?? "")
+                .localizedCaseInsensitiveContains(query)
+        }
         guard filter.isActive else { return all }
         let membership = library.setlistTitlesByScore()
         return all.filter { item in
@@ -39,7 +44,7 @@ struct SetlistContentsView: View {
                  inNewTab: inNewTab)
     }
     private var showsGrid: Bool { layout.wrappedValue == .grid }
-    private var reorderable: Bool { sort == .manual && !showsGrid }
+    private var reorderable: Bool { sort == .manual && !showsGrid && !filter.isActive && query.isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -47,7 +52,11 @@ struct SetlistContentsView: View {
                            moreIsHighlighted: filter.isActive) {
                 if isEditing { editActions } else { moreActions }
             }
-            if showsGrid { grid } else { list }
+            Group {
+                if showsGrid { grid } else { list }
+            }
+            .setlistRefresh(sort, seed: $shuffleSeed)
+            .revealsFindOnPull($findRevealed)
         }
         .overlay(alignment: .bottom) {
             SidebarBottomBar {
@@ -62,9 +71,18 @@ struct SetlistContentsView: View {
         .fullScreenCover(item: $editorRequest) { SetlistEditor(setlist: setlist, replacingIndex: $0.replacingIndex) }
     }
 
+    private var header: some View {
+        VStack(spacing: 12) {
+            SidebarTitle(title: setlist.title)
+            if findRevealed || !query.isEmpty {
+                FindField(text: $query, identifier: "menu.setlist.find")
+            }
+        }
+    }
+
     private var list: some View {
             List {
-                SidebarTitle(title: setlist.title)
+                header
                     .padding(.top, 4)
                     .padding(.bottom, 6)
                     .listRowSeparator(.hidden)
@@ -75,16 +93,16 @@ struct SetlistContentsView: View {
                         .panelListRow(insetLeading: 20)
                         .padding(.trailing, 20)
                 }
-                .onMove(perform: move)
+                .onMove(perform: reorderable ? { move(from: $0, to: $1) } : nil)
                 Color.clear.frame(height: 72).listRowSeparator(.hidden).panelListRow()
             }
             .darkPanelList()
-            .environment(\.editMode, .constant(isEditing && reorderable ? .active : .inactive))
+            .environment(\.editMode, Binding<EditMode>.constant(isEditing && reorderable ? .active : .inactive))
     }
 
     private var grid: some View {
         ScrollView {
-            SidebarTitle(title: setlist.title)
+            header
                 .padding(.top, 4)
                 .padding(.bottom, 6)
                 .padding(.horizontal, 20)
@@ -181,23 +199,31 @@ struct SetlistContentsView: View {
         let score = library.score(id: item.scoreID)
         let isSelected = item.id.map(selection.contains) ?? false
         return HStack(spacing: 14) {
-            if isEditing { SelectionCircle(isSelected: isSelected) }
-            VStack(alignment: .leading, spacing: 26) {
-                Text(score?.title ?? item.placeholderTitle ?? "Missing score")
-                    .font(.system(size: 17))
-                    .foregroundStyle(titleColor(score))
-                    .fixedSize(horizontal: false, vertical: true)
-                if let tempo = score?.tempo {
-                    HStack(spacing: 4) {
-                        Image(systemName: "metronome")
-                        Text("\(tempo)")
+            Button { activate(item, score: score) } label: {
+                HStack(spacing: 14) {
+                    if isEditing { SelectionCircle(isSelected: isSelected) }
+                    VStack(alignment: .leading, spacing: 26) {
+                        Text(score?.title ?? item.placeholderTitle ?? "Missing score")
+                            .font(.system(size: 17))
+                            .foregroundStyle(titleColor(score))
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let tempo = score?.tempo {
+                            HStack(spacing: 4) {
+                                Image(systemName: "metronome")
+                                Text("\(tempo)")
+                            }
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Theme.panel.secondaryText)
+                        }
                     }
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Theme.panel.secondaryText)
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    Spacer(minLength: 4)
                 }
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
             }
-            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-            Spacer(minLength: 4)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("menu.setlist.row.\(score?.title ?? item.placeholderTitle ?? "missing")")
             if !isEditing {
                 if let score {
                     InfoButton(identifier: "menu.setlist.info") { shell.showMetadata(for: [score]) }
@@ -208,10 +234,6 @@ struct SetlistContentsView: View {
                 }
             }
         }
-        .padding(.vertical, 6)
-        .contentShape(Rectangle())
-        .rowAction { activate(item, score: score) }
-        .accessibilityIdentifier("menu.setlist.row.\(score?.title ?? item.placeholderTitle ?? "missing")")
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Remove", systemImage: "minus.circle") { remove([item]) }
                 .tint(Theme.panel.removeAction)
@@ -313,17 +335,18 @@ struct SetlistContentsView: View {
 
     private func relocate(_ moved: [SetlistItem], toTop: Bool) {
         let movedIDs = moved.compactMap(\.id)
-        let rest = items.compactMap(\.id).filter { !movedIDs.contains($0) }
+        let moving = Set(movedIDs)
+        let rest = library.items(in: setlist.id).compactMap(\.id).filter { !moving.contains($0) }
+        sort = .manual
         reorder(toTop ? movedIDs + rest : rest + movedIDs)
-    }
-
-    private func shuffle() {
-        reorder(items.compactMap(\.id).shuffled())
     }
 
     private func reorder(_ ids: [Int64]) {
         let collections = app.collections
-        Task { try? await collections.reorderItems(ids) }
+        Task {
+            do { try await collections.reorderItems(ids) }
+            catch { app.errorMessage = error.localizedDescription }
+        }
     }
 }
 

@@ -32,7 +32,10 @@ struct ShareSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Spacer()
         }
-        .task(id: score.sha256) { plainPDF = await Self.strippedCopy(of: app.store.fileURL(for: score), named: score.title) }
+        .task(id: score.sha256) {
+            do { plainPDF = try await PDFExport.make([app.store.fileURL(for: score)], named: score.title, annotated: false) }
+            catch { app.errorMessage = error.localizedDescription }
+        }
     }
 
     private func card(_ title: String, url: URL?, annotated: Bool = false) -> some View {
@@ -55,18 +58,30 @@ struct ShareSheet: View {
                     .offset(x: 6, y: 6)
             }
     }
+}
 
-    private static func strippedCopy(of source: URL, named title: String) async -> URL? {
-        await Task.detached(priority: .userInitiated) {
-            guard let document = PDFDocument(url: source) else { return nil }
-            for index in 0..<document.pageCount {
-                guard let page = document.page(at: index) else { continue }
-                page.annotations.forEach(page.removeAnnotation)
+enum PDFExport {
+    static func make(_ files: [URL], named title: String, annotated burnIn: Bool) async throws -> URL {
+        try await Task.detached(priority: .userInitiated) {
+            let name = title.replacingOccurrences(of: "/", with: "-")
+            let output = PDFDocument()
+            for file in files {
+                guard let source = PDFDocument(url: file), source.pageCount > 0 else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                for index in 0..<source.pageCount {
+                    guard let page = source.page(at: index)?.copy() as? PDFPage else { throw CocoaError(.fileReadCorruptFile) }
+                    if !burnIn { page.annotations.forEach(page.removeAnnotation) }
+                    output.insert(page, at: output.pageCount)
+                }
             }
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("share-plain", isDirectory: true)
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let url = directory.appendingPathComponent("\(title).pdf")
-            return document.write(to: url) ? url : nil
+            let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appendingPathComponent(name + ".pdf")
+            guard output.write(to: url, withOptions: [.burnInAnnotationsOption: burnIn]) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            return url
         }.value
     }
 }

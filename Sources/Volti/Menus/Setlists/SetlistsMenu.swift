@@ -32,8 +32,19 @@ private struct SetlistsListView: View {
     @State private var selection = Set<Int64>()
     @State private var creating: Creation?
     @State private var newName = ""
-    @State private var infoSetlist: Setlist?
+    @State private var atTop = false
+    @State private var query = ""
+    @State private var findRevealed = false
+    @State private var editingLists: EditingLists?
+    @State private var sharing: Setlist?
     @State private var pendingDelete: [Setlist] = []
+
+    private struct EditingLists: Identifiable {
+        let lists: [Setlist]
+        var id: [Int64] { lists.compactMap(\.id) }
+    }
+
+    private var reorderable: Bool { shell.setlistsMenu.sort == .manual && query.isEmpty }
 
     private enum Creation: Identifiable {
         case setlist, folder
@@ -41,7 +52,7 @@ private struct SetlistsListView: View {
     }
 
     private var rows: [Setlist] {
-        let siblings = library.setlists.filter { $0.parentID == parentID }
+        let siblings = library.setlists.filter { $0.parentID == parentID && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)) }
         switch shell.setlistsMenu.sort {
         case .manual: return siblings.sorted { $0.position < $1.position }
         case .alphabetical: return siblings.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
@@ -69,15 +80,21 @@ private struct SetlistsListView: View {
                     .listRowSeparator(.hidden)
                     .panelListRow(insetLeading: 20)
                     .padding(.trailing, 20)
+                if findRevealed || !query.isEmpty {
+                    FindField(text: $query, identifier: "menu.setlists.find")
+                        .listRowSeparator(.hidden).panelListRow(insetLeading: 20).padding(.trailing, 20)
+                }
                 ForEach(rows) { setlist in
                     row(setlist)
                         .panelListRow(insetLeading: 20)
                         .padding(.trailing, 20)
                 }
-                .onMove(perform: move)
+                .onMove(perform: reorderable ? { move(from: $0, to: $1) } : nil)
                 Color.clear.frame(height: 72).listRowSeparator(.hidden).panelListRow()
             }
             .darkPanelList()
+            .revealsFindOnPull($findRevealed)
+            .environment(\.editMode, Binding<EditMode>.constant(isEditing && reorderable ? .active : .inactive))
         }
         .overlay(alignment: .bottom) {
             SidebarBottomBar {
@@ -90,9 +107,6 @@ private struct SetlistsListView: View {
                         .foregroundStyle(Theme.panel.primaryText)
                         .frame(width: 50, height: 50)
                         .glassCircle()
-                } primaryAction: {
-                    newName = ""
-                    creating = .setlist
                 }
                 .accessibilityLabel("New Setlist")
                 .accessibilityIdentifier("menu.setlists.new")
@@ -100,10 +114,28 @@ private struct SetlistsListView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .onChange(of: isEditing) { if !isEditing { selection = [] } }
-        .alert(creating == .folder ? "Name this folder:" : "Name this setlist:", isPresented: Binding(get: { creating != nil }, set: { if !$0 { creating = nil } })) {
-            TextField(creating == .folder ? "My Folder" : "My Setlist", text: $newName).alertTextField()
-            Button("Cancel", role: .cancel) {}
-            Button("Create") { create() }
+        .sheet(item: $creating) { kind in
+            NavigationStack {
+                Form {
+                    HStack {
+                        TextField(kind == .folder ? "My Folder" : "My Setlist", text: $newName)
+                        Button(atTop ? "Insert at Top" : "Insert at Bottom",
+                               systemImage: atTop ? "arrow.up.to.line" : "arrow.down.to.line") { atTop.toggle() }
+                            .labelStyle(.iconOnly)
+                            .buttonStyle(.borderless)
+                    }
+                }
+                .navigationTitle(kind == .folder ? "New Folder" : "New Setlist")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Cancel") { creating = nil } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Create") { create() }
+                            .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+            }
+            .presentationDetents([.height(180)])
         }
         .confirmationDialog(
             pendingDelete.count == 1 ? "Delete \(pendingDelete[0].title)?" : "Delete \(pendingDelete.count) setlists?",
@@ -114,7 +146,10 @@ private struct SetlistsListView: View {
         } message: {
             Text("The scores stay in your library.")
         }
-        .sheet(item: $infoSetlist) { SetlistInfoSheet(setlist: $0) }
+        .sheet(item: $editingLists) { request in
+            SetlistInfoSheet(lists: request.lists) { isEditing = false }
+        }
+        .sheet(item: $sharing) { SetlistShareSheet(setlist: $0) }
     }
 
     @ViewBuilder
@@ -139,11 +174,11 @@ private struct SetlistsListView: View {
             Button("Select None", systemImage: "circle") { selection = [] }
         }
         Section {
-            Button("Duplicate", systemImage: "plus.square.on.square") {
-                let collections = app.collections
-                Task { for setlist in chosen where !setlist.isFolder { try? await collections.duplicateSetlist(setlist) } }
+            if chosen.count == 1, let list = chosen.first, !list.isFolder {
+                singleActions(list)
             }
-            .disabled(chosen.isEmpty)
+            Button("Edit", systemImage: "info.circle") { editingLists = EditingLists(lists: chosen) }
+                .disabled(chosen.isEmpty || (chosen.count > 1 && chosen.contains(where: \.isFolder)))
             Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = chosen }
                 .disabled(chosen.isEmpty)
         }
@@ -155,42 +190,53 @@ private struct SetlistsListView: View {
             : library.items(in: setlist.id).count
         let isSelected = setlist.id.map(selection.contains) ?? false
         return HStack(spacing: 14) {
-            if isEditing { SelectionCircle(isSelected: isSelected) }
-            Image(systemName: setlist.isFolder ? "folder" : "music.note.list")
-                .font(.system(size: 24))
-                .foregroundStyle(Theme.panel.accent)
-                .frame(width: 30)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(setlist.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
-                Text(count == 1 ? "1 Item" : "\(count) Items")
-                    .font(.system(size: 15))
-                    .foregroundStyle(Theme.panel.secondaryText)
+            Button { activate(setlist) } label: {
+                HStack(spacing: 14) {
+                    if isEditing { SelectionCircle(isSelected: isSelected) }
+                    Image(systemName: setlist.isFolder ? "folder" : "music.note.list")
+                        .font(.system(size: 24))
+                        .foregroundStyle(Theme.panel.accent)
+                        .frame(width: 30)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(setlist.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
+                        Text(count == 1 ? "1 Item" : "\(count) Items")
+                            .font(.system(size: 15))
+                            .foregroundStyle(Theme.panel.secondaryText)
+                    }
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    Spacer(minLength: 4)
+                }
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
             }
-            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-            Spacer(minLength: 4)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("menu.setlists.row.\(setlist.title)")
             if !isEditing {
-                InfoButton(identifier: "menu.setlists.info") { infoSetlist = setlist }
+                InfoButton(identifier: "menu.setlists.info") { editingLists = EditingLists(lists: [setlist]) }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Theme.panel.tertiaryText)
             }
         }
-        .padding(.vertical, 6)
-        .contentShape(Rectangle())
-        .rowAction { activate(setlist) }
-        .accessibilityIdentifier("menu.setlists.row.\(setlist.title)")
         .swipeActions(edge: .trailing) {
             Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [setlist] }
         }
         .contextMenu {
-            Button("Duplicate", systemImage: "plus.square.on.square") {
-                let collections = app.collections
-                Task { try? await collections.duplicateSetlist(setlist) }
-            }
-            .disabled(setlist.isFolder)
-            Button("Info", systemImage: "info.circle") { infoSetlist = setlist }
+            if !setlist.isFolder { singleActions(setlist) }
+            Button("Info", systemImage: "info.circle") { editingLists = EditingLists(lists: [setlist]) }
             Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [setlist] }
         }
+    }
+
+    @ViewBuilder
+    private func singleActions(_ setlist: Setlist) -> some View {
+        Button("Duplicate", systemImage: "plus.square.on.square") {
+            Task {
+                do { try await app.collections.duplicateSetlist(setlist) }
+                catch { app.errorMessage = error.localizedDescription }
+            }
+        }
+        Button("Share", systemImage: "square.and.arrow.up") { sharing = setlist }
     }
 
     private func activate(_ setlist: Setlist) {
@@ -208,9 +254,12 @@ private struct SetlistsListView: View {
         let collections = app.collections
         let parent = parentID
         let isFolder = creating == .folder
+        self.creating = nil
         Task {
-            guard let made = try? await collections.createSetlist(title: name, isFolder: isFolder, parentID: parent) else { return }
-            if !isFolder, let id = made.id { shell.setlistsMenu.path.append(SetlistRoute(id: id)) }
+            do {
+                let made = try await collections.createSetlist(title: name, isFolder: isFolder, parentID: parent, atTop: atTop)
+                if !isFolder, let id = made.id { shell.setlistsMenu.path.append(SetlistRoute(id: id)) }
+            } catch { app.errorMessage = error.localizedDescription }
         }
     }
 
@@ -226,7 +275,7 @@ private struct SetlistsListView: View {
     }
 
     private func move(from source: IndexSet, to destination: Int) {
-        guard shell.setlistsMenu.sort == .manual else { return }
+        guard reorderable else { return }
         var ids = rows.compactMap(\.id)
         ids.move(fromOffsets: source, toOffset: destination)
         let collections = app.collections
@@ -235,32 +284,37 @@ private struct SetlistsListView: View {
 }
 
 struct SetlistInfoSheet: View {
-    let setlist: Setlist
+    let lists: [Setlist]
+    let onSave: () -> Void
+    @State private var newFolder = ""
     @State private var name: String
     @State private var parentID: Int64?
     @Environment(AppModel.self) private var app
     @Environment(LibraryModel.self) private var library
     @Environment(\.dismiss) private var dismiss
 
-    init(setlist: Setlist) {
-        self.setlist = setlist
-        _name = State(initialValue: setlist.title)
-        _parentID = State(initialValue: setlist.parentID)
+    init(lists: [Setlist], onSave: @escaping () -> Void) {
+        self.lists = lists
+        self.onSave = onSave
+        _name = State(initialValue: lists.first?.title ?? "")
+        _parentID = State(initialValue: lists.first?.parentID)
     }
+
+    private var folderName: String { newFolder.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Name") { TextField("Name", text: $name) }
-                Section("Folder") {
-                    folderRow("No Folder", id: nil)
-                    ForEach(library.setlists.filter { $0.isFolder && $0.id != setlist.id }) { folderRow($0.title, id: $0.id) }
-                }
-                Section("Library") {
-                    HStack { Text("No Library"); Spacer(); Image(systemName: "checkmark").foregroundStyle(Theme.chrome.accent) }
+                if lists.count == 1 { Section("Name") { TextField("Name", text: $name) } }
+                if lists.first?.isFolder == false {
+                    Section("Folder") {
+                        folderRow("No Folder", id: nil)
+                        ForEach(library.setlists.filter(\.isFolder)) { folderRow($0.title, id: $0.id) }
+                        TextField("New Folder", text: $newFolder)
+                    }
                 }
             }
-            .navigationTitle(setlist.title)
+            .navigationTitle(lists.count == 1 ? name : "\(lists.count) Setlists")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -278,19 +332,21 @@ struct SetlistInfoSheet: View {
         HStack {
             Text(title)
             Spacer()
-            if parentID == id { Image(systemName: "checkmark").foregroundStyle(Theme.chrome.accent) }
+            if folderName.isEmpty && parentID == id { Image(systemName: "checkmark").foregroundStyle(Theme.chrome.accent) }
         }
         .contentShape(Rectangle())
-        .rowAction { parentID = id }
+        .rowAction { newFolder = ""; parentID = id }
     }
 
     private func save() {
-        var updated = setlist
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        updated.title = trimmed.isEmpty ? setlist.title : trimmed
-        updated.parentID = parentID
-        let collections = app.collections
-        Task { try? await collections.updateSetlist(updated) }
-        dismiss()
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        Task {
+            do {
+                try await app.collections.editSetlists(lists.compactMap(\.id), title: title, parentID: parentID,
+                                                      newFolder: folderName.isEmpty ? nil : folderName)
+                onSave()
+                dismiss()
+            } catch { app.errorMessage = error.localizedDescription }
+        }
     }
 }

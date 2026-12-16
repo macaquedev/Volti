@@ -114,6 +114,7 @@ struct SetlistEditor: View {
                 } : nil)
             }
             .darkPanelList()
+            .setlistRefresh(sort, seed: $shuffleSeed)
             .environment(\.editMode, .constant(.active))
         }
     }
@@ -200,7 +201,11 @@ enum SetlistItemSort: String, CaseIterable, Identifiable {
     }
 
     private static func shuffleKey(_ identity: Int, _ seed: UInt64) -> UInt64 {
-        (UInt64(truncatingIfNeeded: identity) &+ seed) &* 0x9E37_79B9_7F4A_7C15
+        // Mix each identity with the seed. Adding a constant only rotates the old order.
+        var hasher = Hasher()
+        hasher.combine(seed)
+        hasher.combine(identity)
+        return UInt64(truncatingIfNeeded: hasher.finalize())
     }
 
     var symbol: String {
@@ -236,3 +241,14 @@ struct PickerCapsuleIcon: View {
     }
 }
 
+
+extension View {
+    @ViewBuilder
+    func setlistRefresh(_ sort: SetlistItemSort, seed: Binding<UInt64>) -> some View {
+        if sort == .shuffle {
+            refreshable {
+                await MainActor.run { seed.wrappedValue = .random(in: .min ... .max) }
+            }
+        } else { self }
+    }
+}
