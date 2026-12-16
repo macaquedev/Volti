@@ -253,7 +253,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         _ requested: ReadingPosition, direction: TurnDirection?, anchor: ScrollAnchor = .top,
         draggedFrom origin: PageCurlView.Origin? = nil
     ) {
-        profileTurn { $0.begin("\(options.pageTransition) \(position.page + 1)→\(requested.page + 1)") }
+        #if VOLTI_REMOTE
+        TurnProfiler.shared.begin("\(options.pageTransition) \(position.page + 1)→\(requested.page + 1)")
+        #endif
         let target = rules.normalized(requested)
         position = target
 
@@ -264,14 +266,20 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         let newCanvas = prepared ?? makeCanvas(pages: spread.pages, geometry: spread.geometry)
         renderToken.cancel()
         renderToken = RenderToken()
-        profileTurn { $0.lap(prepared == nil ? "canvas" : "prepared canvas") }
+        #if VOLTI_REMOTE
+        TurnProfiler.shared.lap(prepared == nil ? "canvas" : "prepared canvas")
+        #endif
         if prepared == nil { populate(newCanvas, zoom: 1) }
         newCanvas.isEditingAnnotations = annotations?.isEditing == true
         transition(to: newCanvas, direction: direction, draggedFrom: origin)
-        profileTurn { $0.watchAnimation(for: Motion.pageTurnDuration) }
+        #if VOLTI_REMOTE
+        TurnProfiler.shared.watchAnimation(for: Motion.pageTurnDuration)
+        #endif
         model.positionDidChange(target)
         prefetchNeighbours()
-        profileTurn { $0.lap("after") }
+        #if VOLTI_REMOTE
+        TurnProfiler.shared.lap("after")
+        #endif
         if annotations?.isEditing == true { editingPageDidAppear() }
     }
 
@@ -279,7 +287,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         let token = renderToken
         for (slot, page) in zip(target.slots, target.pages) {
             let size = pixelSize(slot.bounds.size, zoom: zoom)
-            defer { profileTurn { $0.lap("page \(page + 1) image") } }
+            #if VOLTI_REMOTE
+            defer { TurnProfiler.shared.lap("page \(page + 1) image") }
+            #endif
             if let cached = renderer.cachedImage(index: page, pixelSize: size) {
                 slot.image = cached
                 continue
@@ -298,7 +308,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         }
         showLinks(on: target)
         refreshAnnotations(on: target, zoom: zoom)
-        profileTurn { $0.lap("annotations") }
+        #if VOLTI_REMOTE
+        TurnProfiler.shared.lap("annotations")
+        #endif
         scheduleFlapPreparation()
     }
 
@@ -307,12 +319,6 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             follow: { [weak model] in model?.follow($0) }, deleteLink: { [weak model] in model?.deleteLink($0) },
             press: { [weak model] in model?.press($0) }, deleteButton: { [weak model] in model?.deleteButton($0) })
         target.setMarkers(links: model.links, buttons: model.buttons, frames: target.pages.map(renderer.frame(of:)), actions: actions)
-    }
-
-    private func profileTurn(_ body: (TurnProfiler) -> Void) {
-        #if VOLTI_REMOTE
-        body(TurnProfiler.shared)
-        #endif
     }
 
     // MARK: Annotations
@@ -459,10 +465,14 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         newCanvas.isHidden = direction == .previous
         host.addSubview(newCanvas)
         if direction == .next { old.removeFromSuperview() } else { host.bringSubviewToFront(old) }
-        profileTurn { $0.lap("texture") }
+        #if VOLTI_REMOTE
+        TurnProfiler.shared.lap("texture")
+        #endif
         host.addSubview(curlView)
         curlView.render()
-        profileTurn { $0.lap("first render") }
+        #if VOLTI_REMOTE
+        TurnProfiler.shared.lap("first render")
+        #endif
         curlTurn = (curlView, { [weak self] in
             curlView.stopAnimating()
             newCanvas.isHidden = false
@@ -479,11 +489,15 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private func flapTexture(_ flap: UIView) -> MTLTexture? {
         if let canvas = flap as? PageCanvas, let prepared = canvas.preparedFlap,
            prepared.inputs == FlapInputs(canvas: canvas, scale: screenScale, backdrop: Theme.reader.backdropUIColor) {
-            profileTurn { $0.lap("prepared flap") }
+            #if VOLTI_REMOTE
+            TurnProfiler.shared.lap("prepared flap")
+            #endif
             return prepared.texture
         }
         let image = snapshot(flap)
-        profileTurn { $0.lap("snapshot") }
+        #if VOLTI_REMOTE
+        TurnProfiler.shared.lap("snapshot")
+        #endif
         return image.flatMap(PageCurlView.texture(for:))
     }
 
