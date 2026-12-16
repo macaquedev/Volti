@@ -52,6 +52,9 @@ struct PanelHost: View {
         case .tool(.piano):
             PianoTool()
                 .panelSurface()
+        case .tool(.record):
+            RecordTool()
+                .panelSurface()
         case .tool(let tool):
             CenteredCard(width: 580, height: 700) { ToolPanelView(tool: tool) }
         case .services:

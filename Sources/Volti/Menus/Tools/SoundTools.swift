@@ -255,27 +255,67 @@ struct RecordTool: View {
     @State private var playing: URL?
     @State private var linked: URL?
 
+    @Environment(ShellModel.self) private var shell
+    @State private var showingList = false
+
     var body: some View {
-        VStack(spacing: 18) {
+        VStack {
+            Spacer()
+            HStack {
+                pill
+                Spacer()
+            }
+            .padding(.leading, 20)
+            .padding(.bottom, 24)
+        }
+        .onDisappear {
+            recorder.stop()
+            player.stop()
+        }
+    }
+
+    private var pill: some View {
+        HStack(spacing: 12) {
+            roundButton("xmark", label: "Close", size: 34) { shell.dismissPanel() }
+            roundButton("line.3.horizontal", label: "Recordings", size: 34) { showingList = true }
+                .popover(isPresented: $showingList) { list.frame(width: 420, height: 380).panelSurface() }
             Button { Task { await recorder.toggle() } } label: {
                 ZStack {
-                    Circle().strokeBorder(Theme.panel.primaryText, lineWidth: 4).frame(width: 84, height: 84)
+                    Circle().fill(Color.white).frame(width: 64, height: 64)
                     if recorder.isRecording {
-                        RoundedRectangle(cornerRadius: 6).fill(Theme.status.recording).frame(width: 32, height: 32)
+                        RoundedRectangle(cornerRadius: 5).fill(Theme.status.recording).frame(width: 24, height: 24)
                     } else {
-                        Circle().fill(Theme.status.recording).frame(width: 66, height: 66)
+                        Image(systemName: "mic").font(.system(size: 30, weight: .light)).foregroundStyle(Color(white: 0.55))
                     }
                 }
             }
             .buttonStyle(.plain)
             .accessibilityLabel(recorder.isRecording ? "Stop Recording" : "Record")
             .accessibilityIdentifier("menu.tool.record.toggle")
-            .padding(.top, 20)
-            Text(Duration.seconds(recorder.elapsed).formatted(.time(pattern: .minuteSecond)))
-                .font(.system(size: 28, weight: .light)).monospacedDigit().foregroundStyle(Theme.panel.primaryText)
+            if recorder.isRecording {
+                Text(Duration.seconds(recorder.elapsed).formatted(.time(pattern: .minuteSecond)))
+                    .font(.system(size: 17)).monospacedDigit().foregroundStyle(Theme.status.recording)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 12)
+        .background(.ultraThinMaterial, in: Capsule())
+        .shadow(color: .black.opacity(0.15), radius: 8, y: 2)
+    }
+
+    private func roundButton(_ symbol: String, label: String, size: CGFloat, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 14, weight: .semibold)).foregroundStyle(Color(white: 0.45))
+                .frame(width: size, height: size).background(Color.white, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private var list: some View {
+        VStack(spacing: 0) {
             if recorder.permissionDenied {
                 Text("Allow microphone access in Settings ▸ Privacy ▸ Microphone.")
-                    .font(.system(size: 15)).foregroundStyle(Theme.status.destructive)
+                    .font(.system(size: 15)).foregroundStyle(Theme.status.destructive).padding()
             }
             List {
                 Section {
@@ -288,11 +328,6 @@ struct RecordTool: View {
                 }
             }
             .darkPanelList()
-            .contentMargins(.horizontal, 24, for: .scrollContent)
-        }
-        .onDisappear {
-            recorder.stop()
-            player.stop()
         }
     }
 
