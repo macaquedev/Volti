@@ -57,6 +57,10 @@ final class TabsModel {
 
     func activate(_ id: ReaderModel.ID) { activeID = id }
 
+    func flushPositions() {
+        for tab in tabs { tab.pageSaver?.flush() }
+    }
+
     func close(_ id: ReaderModel.ID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
         tabs[index].pageSaver?.flush()

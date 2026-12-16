@@ -37,6 +37,7 @@ struct RootView: View {
         .persistentSystemOverlays(.hidden)
         .task { await app.observeLibrary() }
         .task { await app.rescan() }
+        .onAppear { app.restoreLastScoreIfNeeded() }
         .onChange(of: library.hasLoaded) { app.restoreLastScoreIfNeeded() }
         .onChange(of: tabs.active?.annotations?.isEditing ?? false) { wasEditing, isEditing in
             if wasEditing && !isEditing { withAnimation(Motion.chrome) { shell.controlsVisible = false } }
@@ -46,6 +47,7 @@ struct RootView: View {
                 Task { await app.rescan() }
                 app.dropbox.appDidBecomeActive()
             } else {
+                tabs.flushPositions()
                 app.dropbox.appDidResignActive()
             }
             refreshReaderState()

@@ -20,7 +20,7 @@ final class PageSaver {
         pending = position
         task?.cancel()
         task = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(1.5))
+            try? await Task.sleep(for: .seconds(0.4))
             guard !Task.isCancelled else { return }
             self?.flush()
         }
