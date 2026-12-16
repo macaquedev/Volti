@@ -103,8 +103,10 @@ final class AppModel {
 
     func open(_ score: Score, queue: [Score]? = nil, inNewTab: Bool = false) {
         DebugLog.write("open score \(score.title)")
+        let hasReader = tabs.active != nil
+        if !hasReader { shell.controlsVisible = false }
         tabs.open(score, queue: queue ?? FlipScope.browsingQueue(library.scoresByTitle), inNewTab: inNewTab)
         shell.dismissMenu()
-        withAnimation(Motion.chrome) { shell.controlsVisible = false }
+        if hasReader { withAnimation(Motion.chrome) { shell.controlsVisible = false } }
     }
 }
