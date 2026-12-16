@@ -42,7 +42,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     private var arcStart: CGPoint?
     private var isLoading = false
     private var undoObservers: [NSObjectProtocol] = []
-    var presentTextFormat: (_ mark: AnnotationMark, _ sourceRect: CGRect) -> Void = { _, _ in }
+    var presentTextFormat: (_ mark: AnnotationMark?, _ sourceRect: CGRect) -> Void = { _, _ in }
 
     var isEditingText: Bool { inlineEdit != nil }
     private let textField = UITextField()
@@ -667,6 +667,10 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
             item("square.3.layers.3d", "Layers") { [weak self] in self?.model.showsLayers = true },
             item("textformat", "Format") { [weak self] in
                 guard let self else { return }
+                if textField.text?.isEmpty ?? true, inlineEdit?.mark == nil {
+                    presentTextFormat(nil, textField.frame)
+                    return
+                }
                 finishInlineEdit()
                 if let mark = selectedText { presentTextFormat(mark, AnnotationRenderer.markBounds(mark).applying(toView)) }
             },
@@ -674,6 +678,14 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
             item("checkmark", "Done") { [weak self] in self?.finishInlineEdit() },
         ]
         return bar
+    }
+
+    /// Re-reads the saved default style into the text box being typed after the Format popover changed it.
+    func refreshInlineStyle() {
+        guard inlineEdit?.mark == nil else { return }
+        textField.font = TextFont.font(
+            family: TextStyleDefaults.family, style: TextStyleDefaults.style, size: TextStyleDefaults.size * toView.a)
+        textField.textColor = TextStyleDefaults.colour.uiColor
     }
 
     private func discardInlineEdit() {

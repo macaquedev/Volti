@@ -386,7 +386,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         editor.transform = CGAffineTransform(rotationAngle: frame.angle * .pi / 180)
         editor.presentTextFormat = { [weak self, weak editor] mark, rect in
             guard let self, let editor, let annotations = self.annotations else { return }
-            let format = UIHostingController(rootView: TextFormatView(mark: mark, annotations: annotations))
+            let format = UIHostingController(rootView: TextFormatView(mark: mark, annotations: annotations, onDefaultsChange: { editor.refreshInlineStyle() }))
             format.modalPresentationStyle = .popover
             format.preferredContentSize = CGSize(width: 400, height: 280)
             format.popoverPresentationController?.sourceView = editor

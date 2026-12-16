@@ -2,7 +2,8 @@ import SwiftUI
 
 /// forScore's text Format popover: font, style, size and colour applied live to one text box.
 struct TextFormatView: View {
-    let mark: AnnotationMark
+    let mark: AnnotationMark?
+    var onDefaultsChange: () -> Void = {}
     let annotations: AnnotationModel
     @State private var family: String
     @State private var style: String
@@ -20,13 +21,14 @@ struct TextFormatView: View {
         return sizes.min { abs($0 - points) < abs($1 - points) } ?? 16
     }
 
-    init(mark: AnnotationMark, annotations: AnnotationModel) {
+    init(mark: AnnotationMark?, annotations: AnnotationModel, onDefaultsChange: @escaping () -> Void = {}) {
         self.mark = mark
         self.annotations = annotations
-        _family = State(initialValue: mark.fontFamily)
-        _style = State(initialValue: mark.fontStyle)
-        _size = State(initialValue: Self.nearestSize(toUnits: mark.size))
-        _colour = State(initialValue: mark.colour)
+        self.onDefaultsChange = onDefaultsChange
+        _family = State(initialValue: mark?.fontFamily ?? TextStyleDefaults.family)
+        _style = State(initialValue: mark?.fontStyle ?? TextStyleDefaults.style)
+        _size = State(initialValue: Self.nearestSize(toUnits: mark?.size ?? TextStyleDefaults.size))
+        _colour = State(initialValue: mark?.colour ?? TextStyleDefaults.colour.hex)
     }
 
     var body: some View {
@@ -78,11 +80,17 @@ struct TextFormatView: View {
     }
 
     private func apply() {
+        guard let current else {
+            TextStyleDefaults.save(size: size, colour: colour, family: family, style: style)
+            onDefaultsChange()
+            return
+        }
         annotations.restyleMark(current, size: size * TextStyleDefaults.unitsPerPoint, colour: RGBA(hex: colour), family: family, style: style)
     }
 
-    private var current: AnnotationMark {
-        annotations.marks.first { $0.id == mark.id } ?? mark
+    private var current: AnnotationMark? {
+        guard let mark else { return nil }
+        return annotations.marks.first { $0.id == mark.id } ?? mark
     }
 }
 
