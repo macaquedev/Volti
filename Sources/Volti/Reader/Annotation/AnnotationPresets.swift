@@ -88,6 +88,7 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
     var width: Double
     var stamp = StampLibrary.defaultID
     var overlay = false
+    var shape = AnnotationShape.arc
 
     static let defaults: [AnnotationPreset] = [
         AnnotationPreset(kind: .stamp, colour: .black, width: 40, stamp: StampLibrary.defaultID),
@@ -102,7 +103,7 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
 }
 
 extension AnnotationPreset {
-    private enum CodingKeys: String, CodingKey { case id, kind, colour, width, stamp, overlay }
+    private enum CodingKeys: String, CodingKey { case id, kind, colour, width, stamp, overlay, shape }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -112,6 +113,7 @@ extension AnnotationPreset {
         width = try values.decode(Double.self, forKey: .width)
         stamp = try values.decodeIfPresent(String.self, forKey: .stamp) ?? StampLibrary.defaultID
         overlay = try values.decodeIfPresent(Bool.self, forKey: .overlay) ?? (kind == .highlighter)
+        shape = try values.decodeIfPresent(AnnotationShape.self, forKey: .shape) ?? .arc
     }
 }
 

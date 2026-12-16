@@ -290,7 +290,11 @@ private struct PresetButton: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier("annotation.preset.\(annotations.presets.firstIndex(of: preset) ?? 0)")
         .popover(isPresented: $editing) {
-            PresetEditor(preset: preset, annotations: annotations)
+            if preset.kind == .arc {
+                ShapesPopover(preset: preset, annotations: annotations)
+            } else {
+                PresetEditor(preset: preset, annotations: annotations)
+            }
         }
     }
 }
@@ -317,15 +321,95 @@ struct PresetGlyph: View {
         case .arc:
             Canvas { context, size in
                 var path = Path()
-                path.move(to: CGPoint(x: 0, y: size.height * 0.85))
-                path.addQuadCurve(to: CGPoint(x: size.width, y: size.height * 0.85), control: CGPoint(x: size.width / 2, y: -size.height * 0.3))
-                context.stroke(path, with: .color(preset.colour.color), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+                let points = preset.shape.glyphOutline(in: size)
+                if let first = points.first {
+                    path.move(to: first)
+                    points.dropFirst().forEach { path.addLine(to: $0) }
+                }
+                context.stroke(path, with: .color(preset.colour.color), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
             }
-            .frame(width: 30, height: 16)
+            .frame(width: 30, height: 20)
         case .stamp:
             StampGlyph(stamp: StampLibrary.stamp(id: preset.stamp), colour: preset.colour.color)
                 .frame(width: 26, height: 26)
         }
+    }
+}
+
+private struct ShapesPopover: View {
+    let preset: AnnotationPreset
+    let annotations: AnnotationModel
+    @State private var draft: AnnotationPreset
+    @Environment(\.dismiss) private var dismiss
+
+    init(preset: AnnotationPreset, annotations: AnnotationModel) {
+        self.preset = preset
+        self.annotations = annotations
+        _draft = State(initialValue: preset)
+    }
+
+    private var colour: Binding<Color> {
+        Binding(
+            get: { draft.colour.color },
+            set: { draft.colour = RGBA(UIColor($0)) })
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                Text("Shapes").font(.headline)
+                HStack {
+                    Spacer()
+                    Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 36, height: 36) }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.circle)
+                        .accessibilityLabel("Close")
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.top, 10)
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(AnnotationShape.allCases) { shape in
+                        HStack(spacing: 12) {
+                            Canvas { context, size in
+                                var path = Path()
+                                let points = shape.glyphOutline(in: size)
+                                if let first = points.first {
+                                    path.move(to: first)
+                                    points.dropFirst().forEach { path.addLine(to: $0) }
+                                }
+                                context.stroke(path, with: .color(.primary), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+                            }
+                            .frame(width: 30, height: 24)
+                            Image(systemName: "checkmark").opacity(draft.shape == shape ? 1 : 0)
+                            Spacer()
+                            ColorPicker("Colour", selection: colour, supportsOpacity: false).labelsHidden()
+                        }
+                        .padding(.horizontal, 16)
+                        .frame(height: 48)
+                        .contentShape(Rectangle())
+                        .onTapGesture { draft.shape = shape }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(shape.title)
+                        .accessibilityAddTraits(draft.shape == shape ? .isSelected : [])
+                        .accessibilityIdentifier("annotation.shape.\(shape.rawValue)")
+                    }
+                }
+            }
+            HStack {
+                Slider(value: $draft.width, in: 0.5...30)
+                Text("\(Int(draft.width.rounded()))")
+                    .font(.caption2.weight(.bold))
+                    .frame(width: 30, height: 30)
+                    .overlay(Circle().stroke(.tint, lineWidth: 2))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+        }
+        .frame(width: 300, height: 480)
+        .presentationCompactAdaptation(.popover)
+        .onChange(of: draft) { _, updated in annotations.update(updated) }
     }
 }
 

@@ -724,12 +724,12 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
             guard let start = arcStart else { return }
             arcPreview.strokeColor = preset.colour.uiColor.cgColor
             arcPreview.lineWidth = preset.width * 1.4
-            arcPreview.path = arcPath(from: start, to: location).cgPath
+            arcPreview.path = shapePath(from: start, to: location, shape: preset.shape).cgPath
         case .ended:
             arcPreview.path = nil
             guard let start = arcStart, hypot(location.x - start.x, location.y - start.y) > 8 else { return }
             var drawing = canvas.drawing
-            drawing.strokes.append(arcStroke(from: start, to: location, preset: preset))
+            drawing.strokes.append(shapeStroke(from: start, to: location, preset: preset))
             replaceDrawing(drawing)
             arcStart = nil
         default:
@@ -738,34 +738,24 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         }
     }
 
-    private func arcControlPoint(from start: CGPoint, to end: CGPoint) -> CGPoint {
-        let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
-        let dx = end.x - start.x, dy = end.y - start.y
-        let length = max(1, hypot(dx, dy))
-        var normal = CGPoint(x: dy / length, y: -dx / length)
-        if normal.y > 0 { normal = CGPoint(x: -normal.x, y: -normal.y) }
-        let bulge = length * 0.3
-        return CGPoint(x: mid.x + normal.x * bulge, y: mid.y + normal.y * bulge)
-    }
-
-    private func arcPath(from start: CGPoint, to end: CGPoint) -> UIBezierPath {
+    private func shapePath(from start: CGPoint, to end: CGPoint, shape: AnnotationShape) -> UIBezierPath {
         let path = UIBezierPath()
-        path.move(to: start)
-        path.addQuadCurve(to: end, controlPoint: arcControlPoint(from: start, to: end))
+        let points = shape.outline(from: start, to: end)
+        guard let first = points.first else { return path }
+        path.move(to: first)
+        points.dropFirst().forEach { path.addLine(to: $0) }
         return path
     }
 
-    private func arcStroke(from start: CGPoint, to end: CGPoint, preset: AnnotationPreset) -> PKStroke {
-        let control = arcControlPoint(from: start, to: end)
-        let samples = 32
-        let points = (0...samples).map { index -> PKStrokePoint in
-            let t = CGFloat(index) / CGFloat(samples)
-            let x = (1 - t) * (1 - t) * start.x + 2 * (1 - t) * t * control.x + t * t * end.x
-            let y = (1 - t) * (1 - t) * start.y + 2 * (1 - t) * t * control.y + t * t * end.y
-            let taper = 0.55 + 0.45 * sin(.pi * t)
+    private func shapeStroke(from start: CGPoint, to end: CGPoint, preset: AnnotationPreset) -> PKStroke {
+        let outline = preset.shape.outline(from: start, to: end)
+        let last = max(1, outline.count - 1)
+        let points = outline.enumerated().map { index, location -> PKStrokePoint in
+            let t = CGFloat(index) / CGFloat(last)
+            let taper = preset.shape.isTapered ? 0.55 + 0.45 * sin(.pi * t) : 1
             let width = max(0.8, preset.width * 1.6 * taper)
             return PKStrokePoint(
-                location: CGPoint(x: x, y: y), timeOffset: TimeInterval(index) * 0.01,
+                location: location, timeOffset: TimeInterval(index) * 0.01,
                 size: CGSize(width: width, height: width), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
         }
         let path = PKStrokePath(controlPoints: points, creationDate: Date())
