@@ -105,7 +105,8 @@ struct CropScreen: View {
     @ViewBuilder
     private func pageArea(_ reader: ReaderModel, in size: CGSize) -> some View {
         let aspect = reader.renderer?.pageAspect(of: page) ?? 0.77
-        let fit = fitted(aspect: aspect, in: size)
+        let available = CGSize(width: max(1, size.width - 80), height: max(1, size.height - 16))
+        let fit = available.fittingPage(aspect: aspect)
         ZStack {
             Rectangle().fill(Theme.page.paper)
             if let image { Image(uiImage: image).resizable().rotationEffect(.degrees(angle(page))) }
@@ -117,12 +118,6 @@ struct CropScreen: View {
         .contentShape(Rectangle())
         .gesture(DragGesture(minimumDistance: 0).onChanged { value in drag(value, in: fit) }.onEnded { _ in dragStart = nil; draggingSplit = false })
         .position(x: size.width / 2, y: size.height / 2)
-    }
-
-    private func fitted(aspect: CGFloat, in size: CGSize) -> CGSize {
-        let available = CGSize(width: max(1, size.width - 80), height: max(1, size.height - 16))
-        let width = min(available.width, available.height * aspect)
-        return CGSize(width: width, height: width / aspect)
     }
 
     private func drag(_ value: DragGesture.Value, in size: CGSize) {

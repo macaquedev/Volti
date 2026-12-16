@@ -38,12 +38,6 @@ struct PlacementHeader: View {
     }
 }
 
-struct PlacedDot: Identifiable {
-    let id = UUID()
-    let point: CGPoint
-    let colour: Color
-}
-
 private enum PlacementMetrics {
     static let cardAspect: CGFloat = 0.77
     static let loupe: CGFloat = 130
@@ -80,22 +74,17 @@ struct PlacementPage<Trailing: View>: View {
             let aspect = reader.renderer?.pageAspect(of: page) ?? 0.77
             let hasTrailing = Trailing.self != EmptyView.self
             let columnWidth = hasTrailing ? (proxy.size.width - 27) / 2 : proxy.size.width
-            let cardSize = fitted(aspect: PlacementMetrics.cardAspect, in: CGSize(width: columnWidth, height: proxy.size.height - 70))
+            let available = CGSize(width: columnWidth, height: proxy.size.height - 70)
+            let cardSize = available.fittingPage(aspect: PlacementMetrics.cardAspect)
             HStack(spacing: 27) {
                 VStack(spacing: 14) {
-                    card(cardSize, pageSize: fitted(aspect: aspect, in: cardSize))
+                    card(cardSize, pageSize: cardSize.fittingPage(aspect: aspect))
                     if showsSeek { seekStrip }
                 }
                 if hasTrailing { trailing(cardSize) }
             }
             .position(x: proxy.size.width / 2, y: proxy.size.height / 2 + (showsSeek ? -35 : 11))
         }
-    }
-
-    private func fitted(aspect: CGFloat, in size: CGSize) -> CGSize {
-        size.width / size.height > aspect
-            ? CGSize(width: size.height * aspect, height: size.height)
-            : CGSize(width: size.width, height: size.width / aspect)
     }
 
     private func card(_ cardSize: CGSize, pageSize fit: CGSize) -> some View {

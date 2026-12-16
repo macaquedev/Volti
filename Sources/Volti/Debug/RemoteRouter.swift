@@ -36,6 +36,7 @@ final class RemoteRouter {
     private func run(_ command: String, _ request: [String: Any]) async throws -> Reply {
         switch command {
         case "screenshot": return try screenshot(scale: request.double("scale") ?? 1)
+        case "zoom", "pan": return try await moveViewport(command, request)
         case "tree": return try tree()
         case "tap": return try await tap(request)
         case "doubletap": return try await doubleTap(request)
@@ -106,6 +107,15 @@ final class RemoteRouter {
             reply["page"] = model.currentPage + 1
             reply["pageCount"] = model.pageCount
             reply["halfStep"] = model.isHalfStep
+            if let canvas = model.remoteCanvas() {
+                reply["viewport"] = [
+                    "scale": canvas.zoomScale, "maxScale": canvas.maximumZoomScale,
+                    "x": canvas.contentOffset.x, "y": canvas.contentOffset.y,
+                    "maxX": canvas.maxOffsetX, "maxY": canvas.maxOffsetY,
+                    "pinchEnabled": canvas.pinchGestureRecognizer?.isEnabled == true,
+                    "panEnabled": canvas.panGestureRecognizer.isEnabled
+                ] as Reply
+            }
         } else {
             reply["score"] = NSNull()
         }
@@ -113,6 +123,27 @@ final class RemoteRouter {
     }
 
     // MARK: Interaction
+
+    private func moveViewport(_ command: String, _ request: Reply) async throws -> Reply {
+        guard let canvas = try reader().remoteCanvas(), !canvas.isEditingAnnotations else {
+            throw CommandError(message: "reader canvas unavailable or editing")
+        }
+        if command == "zoom" {
+            guard let scale = request.double("scale"),
+                  (canvas.minimumZoomScale...canvas.maximumZoomScale).contains(scale) else {
+                throw CommandError(message: "scale must be within the reader zoom range")
+            }
+            canvas.setZoomScale(scale, animated: false)
+        } else {
+            guard let x = request.double("x"), let y = request.double("y") else {
+                throw CommandError(message: "pan needs x and y offsets")
+            }
+            canvas.panTo(CGPoint(x: x, y: y))
+            canvas.onScrollSettled?(canvas)
+        }
+        await settle()
+        return try state()
+    }
 
     private func tap(_ request: [String: Any]) async throws -> Reply {
         let window = try keyWindow()
@@ -124,7 +155,7 @@ final class RemoteRouter {
             guard let node = matches.first(where: \.isInteractive) ?? matches.first else {
                 throw CommandError(message: "no element with label=\(label ?? "-") identifier=\(identifier ?? "-")")
             }
-            let how = activate(node, in: window)
+            let how = try activate(node, in: window)
             await settle()
             return ["ok": true, "via": how, "matches": matches.count, "element": node.json]
         }
@@ -133,7 +164,7 @@ final class RemoteRouter {
         }
         let point = CGPoint(x: x, y: y)
         if let node = RemoteAccessibility.node(at: point, in: window) {
-            let how = activate(node, in: window)
+            let how = try activate(node, in: window)
             await settle()
             return ["ok": true, "via": how, "element": node.json]
         }
@@ -144,7 +175,7 @@ final class RemoteRouter {
     }
 
     /// Returns the mechanism that handled the tap.
-    private func activate(_ node: AccessibilityNode, in window: UIWindow) -> String {
+    private func activate(_ node: AccessibilityNode, in window: UIWindow) throws -> String {
         if node.object.accessibilityActivate() { return "accessibilityActivate" }
         if let control = node.object as? UIControl {
             control.sendActions(for: .touchUpInside)
@@ -155,7 +186,7 @@ final class RemoteRouter {
             target.sendActions(for: .touchUpInside)
             return "hitTest-touchUpInside"
         }
-        return "none (element did not respond to activation)"
+        throw CommandError(message: "element did not respond to activation")
     }
 
     private func doubleTap(_ request: [String: Any]) async throws -> Reply {

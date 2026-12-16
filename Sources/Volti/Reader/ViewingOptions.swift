@@ -1,5 +1,3 @@
-import CoreGraphics
-
 struct ViewingOptions: Equatable, Sendable {
     var displayMode: DisplayMode = .bestFit
     var landscapeScroll = true
@@ -20,30 +18,28 @@ struct PagingRules: Sendable {
     let isTwoUp: Bool
     let isHalfPage: Bool
 
+    private var step: Int { isTwoUp ? 2 : 1 }
+
+    func normalized(_ position: ReadingPosition) -> ReadingPosition {
+        let page = max(0, min(pageCount - 1, position.page))
+        return ReadingPosition(page: page, half: isHalfPage && position.half && page + 1 < pageCount)
+    }
+
     func spreadPages(at position: ReadingPosition) -> [Int] {
-        if isTwoUp { return [position.page, position.page + 1].filter { $0 < pageCount } }
-        if isHalfPage && position.half { return [position.page, position.page + 1].filter { $0 < pageCount } }
-        return [position.page]
+        let pair = isTwoUp || (isHalfPage && position.half)
+        return pair && position.page + 1 < pageCount ? [position.page, position.page + 1] : [position.page]
     }
 
     func next(after position: ReadingPosition) -> ReadingPosition? {
-        if isTwoUp { return position.page + 2 < pageCount ? ReadingPosition(page: position.page + 2) : nil }
-        if isHalfPage {
-            if position.half { return ReadingPosition(page: position.page + 1) }
-            return position.page + 1 < pageCount ? ReadingPosition(page: position.page, half: true) : nil
-        }
-        return position.page + 1 < pageCount ? ReadingPosition(page: position.page + 1) : nil
+        let next = position.page + step
+        guard next < pageCount else { return nil }
+        if isHalfPage && !position.half { return ReadingPosition(page: position.page, half: true) }
+        return ReadingPosition(page: next)
     }
 
     func previous(before position: ReadingPosition) -> ReadingPosition? {
-        if isTwoUp {
-            if position.page <= 0 { return nil }
-            return ReadingPosition(page: max(0, position.page - 2))
-        }
-        if isHalfPage {
-            if position.half { return ReadingPosition(page: position.page) }
-            return position.page > 0 ? ReadingPosition(page: position.page - 1, half: true) : nil
-        }
-        return position.page > 0 ? ReadingPosition(page: position.page - 1) : nil
+        if isHalfPage && position.half { return ReadingPosition(page: position.page) }
+        guard position.page > 0 else { return nil }
+        return ReadingPosition(page: max(0, position.page - step), half: isHalfPage)
     }
 }

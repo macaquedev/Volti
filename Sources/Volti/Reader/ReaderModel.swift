@@ -29,6 +29,9 @@ final class ReaderModel: Identifiable {
     @ObservationIgnored var pageSaver: PageSaver?
     @ObservationIgnored var jump: (Int) -> Void = { _ in }
     @ObservationIgnored var turn: (TurnDirection) -> Void = { _ in }
+    #if VOLTI_REMOTE
+    @ObservationIgnored var remoteCanvas: () -> PageCanvas? = { nil }
+    #endif
     @ObservationIgnored var tap: (CGFloat) -> Void = { _ in }
     @ObservationIgnored var doubleTap: (CGFloat) -> Void = { _ in }
     @ObservationIgnored var swipe: (TurnDirection) -> Void = { _ in }

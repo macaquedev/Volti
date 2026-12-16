@@ -1,4 +1,4 @@
-import CoreGraphics
+import Foundation
 
 struct SpreadGeometry: Equatable {
     var content: CGSize
@@ -36,20 +36,11 @@ struct SpreadLayout {
         return singleGeometry(aspects[0], anchor: anchor)
     }
 
-    private func fitted(_ aspect: CGFloat, in box: CGSize) -> CGSize {
-        let width = min(box.width, box.height * aspect)
-        return CGSize(width: width, height: width / aspect)
-    }
-
-    private func pageSize(aspect: CGFloat, in box: CGSize) -> CGSize {
-        fitted(aspect, in: box)
-    }
-
     private func twoUpGeometry(_ aspects: [CGFloat]) -> SpreadGeometry {
         let slot = CGSize(width: container.width / 2, height: container.height)
         var frames: [CGRect] = []
         for (index, aspect) in aspects.enumerated() {
-            let size = pageSize(aspect: aspect, in: slot)
+            let size = slot.fittingPage(aspect: aspect)
             let x = index == 0 ? slot.width - size.width : slot.width
             frames.append(CGRect(x: x, y: Self.landscapeScrollTopPad, width: size.width, height: size.height))
         }
@@ -57,9 +48,10 @@ struct SpreadLayout {
     }
 
     private func halfPageGeometry(_ aspects: [CGFloat]) -> SpreadGeometry {
+        let box = CGSize(width: container.width - 2 * Self.portraitSideMargin, height: container.height)
         let frames = aspects.map { aspect -> CGRect in
-            let width = min(container.width - 2 * Self.portraitSideMargin, container.height * aspect)
-            return CGRect(x: (container.width - width) / 2, y: 0, width: width, height: width / aspect)
+            let size = box.fittingPage(aspect: aspect)
+            return CGRect(origin: CGPoint(x: (container.width - size.width) / 2, y: 0), size: size)
         }
         let divider = isHalfStep && frames.count > 1 ? frames[0].midY : nil
         return SpreadGeometry(content: container, frames: frames, offset: .zero, scrollsVertically: false, divider: divider)
@@ -82,7 +74,7 @@ struct SpreadLayout {
             let offset = CGPoint(x: 0, y: anchor == .bottom ? max(0, content.height - container.height) : 0)
             return SpreadGeometry(content: content, frames: [frame], offset: offset, scrollsVertically: true)
         }
-        return centeredSingle(pageSize(aspect: aspect, in: container))
+        return centeredSingle(container.fittingPage(aspect: aspect))
     }
 
     private func centeredSingle(_ size: CGSize) -> SpreadGeometry {

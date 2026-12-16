@@ -72,6 +72,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             self.show(self.position, direction: nil)
         }
         model.turn = { [weak self] in self?.turn($0) }
+        #if VOLTI_REMOTE
+        model.remoteCanvas = { [weak self] in self?.canvas }
+        #endif
         model.tap = { [weak self] in self?.handleTap(atFraction: $0) }
         model.doubleTap = { [weak self] in self?.handleDoubleTap(atFraction: $0) }
         model.swipe = { [weak self] in self?.handleSwipe($0) }
@@ -158,11 +161,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         if old.isZoomed { new.setZoomScale(old.zoomScale, animated: false) }
         let scale = new.geometry.content.width / max(1, old.geometry.content.width)
         let shift = CGPoint(x: oldFrame.minX - host.frame.minX, y: oldFrame.minY - host.frame.minY)
-        let maxX = max(0, new.contentSize.width - new.bounds.width)
-        let maxY = max(0, new.contentSize.height - new.bounds.height)
-        new.contentOffset = CGPoint(
-            x: min(maxX, max(0, old.contentOffset.x * scale - shift.x)),
-            y: min(maxY, max(0, old.contentOffset.y * scale - shift.y)))
+        new.panTo(CGPoint(x: old.contentOffset.x * scale - shift.x, y: old.contentOffset.y * scale - shift.y))
         if old.isZoomed { populate(new, zoom: new.zoomScale) }
     }
 
@@ -255,10 +254,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         draggedFrom origin: PageCurlView.Origin? = nil
     ) {
         profileTurn { $0.begin("\(options.pageTransition) \(position.page + 1)→\(requested.page + 1)") }
-        var target = requested
-        let current = layout(half: false)
-        target.page = max(0, min(renderer.pageCount - 1, target.page))
-        if !current.usesHalfPage || target.page + 1 >= renderer.pageCount { target.half = false }
+        let target = rules.normalized(requested)
         position = target
 
         let spread = geometry(for: target, anchor: anchor)
@@ -592,9 +588,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     }
 
     func go(to index: Int) {
-        let clamped = max(0, min(renderer.pageCount - 1, index))
-        guard clamped != position.page || position.half else { return }
-        show(ReadingPosition(page: clamped), direction: nil)
+        let target = ReadingPosition(page: index)
+        guard rules.normalized(target) != position else { return }
+        show(target, direction: nil)
     }
 
     func turn(_ direction: TurnDirection) {

@@ -26,6 +26,7 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
         showsHorizontalScrollIndicator = false
         alwaysBounceVertical = false
         alwaysBounceHorizontal = false
+        panGestureRecognizer.allowedScrollTypesMask = .all
         bouncesZoom = true
         minimumZoomScale = 1
         maximumZoomScale = Self.maximumZoom
@@ -58,7 +59,6 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
         } else if geometry.frames.count == 2 {
             host.addSubview(GutterShadow(frame: gutterFrame))
         }
-        updateScrollability()
     }
 
     /// The turned-in next page covers the top of the screen; the current page stays put below the divider.
@@ -86,12 +86,17 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     var isZoomed: Bool { zoomScale > 1.01 }
+    var maxOffsetX: CGFloat { max(0, contentSize.width - bounds.width) }
     var maxOffsetY: CGFloat { max(0, contentSize.height - bounds.height) }
     var isAtTop: Bool { contentOffset.y <= 1 }
     var isAtBottom: Bool { contentOffset.y >= maxOffsetY - 1 }
 
-    func scrollToTop(animated: Bool) { setContentOffset(.zero, animated: animated) }
-    func scrollToBottom(animated: Bool) { setContentOffset(CGPoint(x: 0, y: maxOffsetY), animated: animated) }
+    func panTo(_ point: CGPoint) {
+        contentOffset = CGPoint(x: min(maxOffsetX, max(0, point.x)), y: min(maxOffsetY, max(0, point.y)))
+    }
+
+    func scrollToTop(animated: Bool) { setContentOffset(CGPoint(x: contentOffset.x, y: 0), animated: animated) }
+    func scrollToBottom(animated: Bool) { setContentOffset(CGPoint(x: contentOffset.x, y: maxOffsetY), animated: animated) }
 
     func resetZoom() { setZoomScale(1, animated: true) }
 
@@ -146,7 +151,7 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
         let diameter = PageMarker.diameter(forPageWidth: slots[index].frame.width)
         if maxOffsetY > 0 {
             let scaled = centre.y * zoomScale
-            setContentOffset(CGPoint(x: contentOffset.x, y: min(maxOffsetY, max(0, scaled - bounds.height / 2))), animated: false)
+            panTo(CGPoint(x: contentOffset.x, y: scaled - bounds.height / 2))
         }
         let flash = UIView(frame: CGRect(x: 0, y: 0, width: diameter, height: diameter))
         flash.center = centre
@@ -160,13 +165,6 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { host }
-
-    func scrollViewDidZoom(_ scrollView: UIScrollView) { updateScrollability() }
-
-    private func updateScrollability() {
-        let pansAtRest = geometry.scrollsVertically || geometry.content.width > bounds.width + 1
-        isScrollEnabled = pansAtRest || isZoomed
-    }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { onScrollSettled?(self) }
 
