@@ -3,8 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 . ~/.local/share/swiftly/env.sh
+log=
 stamp=$(mktemp)
-trap 'rm -f "$stamp"' EXIT
+trap 'rm -f "$stamp" "$log"' EXIT
 log=$(mktemp)
 if ! xtool dev build --ipa >"$log" 2>&1; then
     grep -E 'error:' "$log" || tail -20 "$log"
