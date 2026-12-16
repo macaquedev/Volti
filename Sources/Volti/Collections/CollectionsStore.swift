@@ -5,9 +5,13 @@ struct CollectionsStore: Sendable {
     let dbQueue: DatabaseQueue
 
     @discardableResult
-    func createSetlist(title: String, isFolder: Bool = false, parentID: Int64? = nil, atTop: Bool = false) async throws -> Setlist {
+    func createSetlist(title: String, isFolder: Bool = false, parentID: Int64? = nil, atTop: Bool = false, scoreIDs: [Int64] = []) async throws -> Setlist {
         try await dbQueue.write { db in
-            try Self.insert(title, folder: isFolder, parent: parentID, atTop: atTop, db: db)
+            let list = try Self.insert(title, folder: isFolder, parent: parentID, atTop: atTop, db: db)
+            if let id = list.id, !isFolder, !scoreIDs.isEmpty {
+                try Self.append(scoreIDs: scoreIDs, to: id, db: db)
+            }
+            return list
         }
     }
 
@@ -73,12 +77,16 @@ struct CollectionsStore: Sendable {
 
     func append(scoreIDs: [Int64], to setlistID: Int64) async throws {
         try await dbQueue.write { db in
-            var next = try Self.nextPosition(in: setlistID, db)
-            for scoreID in scoreIDs {
-                var item = SetlistItem(id: nil, setlistID: setlistID, scoreID: scoreID, placeholderTitle: nil, position: next)
-                try item.insert(db)
-                next += 1
-            }
+            try Self.append(scoreIDs: scoreIDs, to: setlistID, db: db)
+        }
+    }
+
+    private static func append(scoreIDs: [Int64], to setlistID: Int64, db: Database) throws {
+        var next = try Self.nextPosition(in: setlistID, db)
+        for scoreID in scoreIDs {
+            var item = SetlistItem(id: nil, setlistID: setlistID, scoreID: scoreID, placeholderTitle: nil, position: next)
+            try item.insert(db)
+            next += 1
         }
     }
 

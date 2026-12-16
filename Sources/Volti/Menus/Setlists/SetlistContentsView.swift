@@ -127,7 +127,7 @@ struct SetlistContentsView: View {
             }
             .rowAction { activate(item, score: score) }
             .accessibilityIdentifier("menu.setlist.cell.\(score.title)")
-            .contextMenu { itemMenu(item, score: score) }
+            .scoreContextMenu(for: score, url: app.store.fileURL(for: score)) { itemMenu(item, score: score) }
         } else {
             VStack(spacing: 8) {
                 Rectangle().fill(Theme.page.paper)

@@ -3,14 +3,21 @@ import Foundation
 import Observation
 @preconcurrency import PDFKit
 
-enum PDFDocumentInfo {
-    static func load(_ url: URL) async -> (title: String?, author: String?) {
+struct PDFDocumentInfo: Sendable {
+    let title: String?
+    let author: String?
+    let subject: String?
+    let keywords: String?
+
+    static func load(_ url: URL) async -> Self {
         await Task.detached(priority: .userInitiated) {
             let attributes = PDFDocument(url: url)?.documentAttributes
             func text(_ key: PDFDocumentAttribute) -> String? {
                 (attributes?[key] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
             }
-            return (text(.titleAttribute), text(.authorAttribute))
+            let keywords = (attributes?[PDFDocumentAttribute.keywordsAttribute] as? [String])?.joined(separator: ", ").nilIfEmpty
+            return Self(title: text(.titleAttribute), author: text(.authorAttribute), subject: text(.subjectAttribute),
+                        keywords: keywords ?? text(.keywordsAttribute))
         }.value
     }
 }

@@ -16,7 +16,7 @@ extension AppModel {
 
     /// Fills each score's title and composer from the PDF's embedded document properties.
     func fetchEmbeddedMetadata(_ scores: [Score]) async {
-        var embedded: [(title: String?, author: String?)] = []
+        var embedded: [PDFDocumentInfo] = []
         for score in scores { embedded.append(await PDFDocumentInfo.load(store.fileURL(for: score))) }
         let updated = zip(scores, embedded).map { score, values in
             var copy = score
@@ -29,20 +29,27 @@ extension AppModel {
 
     /// Concatenates the PDFs in order into a new score and returns it.
     @discardableResult
-    func merge(_ scores: [Score]) async -> Score? {
+    func merge(_ scores: [Score], title: String) async -> Score? {
         guard scores.count > 1 else { return nil }
         let urls = scores.map { store.fileURL(for: $0) }
-        let name = "\(scores[0].title) (merged).pdf"
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let name = trimmed.lowercased().hasSuffix(".pdf") ? trimmed : trimmed + ".pdf"
         let destination = store.uniqueDestination(for: name.replacingOccurrences(of: "/", with: "-"))
         let written = await Task.detached(priority: .userInitiated) { () -> Bool in
             let merged = PDFDocument()
             for url in urls {
-                guard let document = PDFDocument(url: url) else { continue }
+                guard let document = PDFDocument(url: url), document.pageCount > 0 else { return false }
                 for index in 0..<document.pageCount {
-                    if let page = document.page(at: index) { merged.insert(page, at: merged.pageCount) }
+                    guard let page = document.page(at: index)?.copy() as? PDFPage else { return false }
+                    merged.insert(page, at: merged.pageCount)
                 }
             }
-            return merged.pageCount > 0 && merged.write(to: destination)
+            guard let data = merged.dataRepresentation() else { return false }
+            do {
+                try data.write(to: destination, options: .withoutOverwriting)
+                return true
+            } catch { return false }
         }.value
         guard written else {
             errorMessage = "The selected PDFs could not be merged."

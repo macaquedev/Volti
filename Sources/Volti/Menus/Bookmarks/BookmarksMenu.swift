@@ -6,6 +6,9 @@ struct BookmarksMenu: View {
     @Environment(TabsModel.self) private var tabs
     @Environment(LibraryModel.self) private var library
     @State private var query = ""
+    @State private var findRevealed = false
+    @AppStorage("bookmarks.allFlags") private var allFlags = false
+    @State private var pendingFlagDeletion: [PageFlag] = []
     @State private var isEditing = false
     @State private var selection = Set<Int64>()
     @State private var tocEntries: [TocEntry] = []
@@ -23,9 +26,23 @@ struct BookmarksMenu: View {
     }
 
     private var flags: [PageFlag] {
-        let all = library.flags(for: model?.score.id)
-        return query.isEmpty ? all : all.filter { "Page \($0.page + 1)".localizedCaseInsensitiveContains(query) }
+        let source = allFlags ? library.flags : library.flags(for: model?.score.id)
+        return source.filter { flag in
+            guard let score = library.score(id: flag.scoreID) else { return false }
+            return query.isEmpty || "Page \(flag.page + 1)".localizedCaseInsensitiveContains(query)
+                || (allFlags && score.title.localizedCaseInsensitiveContains(query))
+        }.sorted { lhs, rhs in
+            let left = library.score(id: lhs.scoreID)?.title ?? ""
+            let right = library.score(id: rhs.scoreID)?.title ?? ""
+            let order = left.localizedStandardCompare(right)
+            if order != .orderedSame { return order == .orderedAscending }
+            return lhs.scoreID == rhs.scoreID ? lhs.page < rhs.page : lhs.scoreID < rhs.scoreID
+        }
     }
+
+    private var flagged: Bool { model?.isCurrentPageFlagged == true }
+    private var flagTitle: String { flagged ? "Unflag This Page" : "Flag This Page" }
+    private var flagSymbol: String { flagged ? "flag.fill" : "flag" }
 
     private var indexes: [TocEntry] {
         query.isEmpty ? tocEntries : tocEntries.filter { $0.label.localizedCaseInsensitiveContains(query) }
@@ -40,7 +57,7 @@ struct BookmarksMenu: View {
             List {
                 VStack(alignment: .leading, spacing: 16) {
                     SidebarTitle(title: state.segment.title)
-                    if !isEditing { FindField(text: $query, identifier: "menu.bookmarks.find") }
+                    if !isEditing && (findRevealed || !query.isEmpty) { FindField(text: $query, identifier: "menu.bookmarks.find") }
                     IconSegmentBar(items: BookmarksSegment.items, selection: $state.segment)
                 }
                 .padding(.top, 4)
@@ -57,9 +74,16 @@ struct BookmarksMenu: View {
                 Color.clear.frame(height: 72).listRowSeparator(.hidden).panelListRow()
             }
             .darkPanelList()
+            .revealsFindOnPull($findRevealed)
         }
         .overlay(alignment: .bottom) { bottomBar }
-        .onChange(of: state.segment) { isEditing = false }
+        .onChange(of: state.segment) { isEditing = false; query = "" }
+        .confirmationDialog("Clear Flags", isPresented: Binding(
+            get: { !pendingFlagDeletion.isEmpty }, set: { if !$0 { pendingFlagDeletion = [] } }
+        ), titleVisibility: .visible, presenting: pendingFlagDeletion) { doomed in
+            Button("Remove \(doomed.count) Flags", role: .destructive) { deleteFlags(doomed) }
+            Button("Cancel", role: .cancel) {}
+        }
         .onChange(of: isEditing) { if !isEditing { selection = [] } }
         .task(id: model?.score.id) {
             guard let score = model?.score else { tocEntries = []; return }
@@ -102,23 +126,31 @@ struct BookmarksMenu: View {
     private func bookmarkRow(_ bookmark: PageBookmark) -> some View {
         let isSelected = bookmark.id.map(selection.contains) ?? false
         return HStack(spacing: 14) {
-            if isEditing { SelectionCircle(isSelected: isSelected) }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(bookmark.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
-                Text(bookmark.pageDescription).font(.system(size: 13)).foregroundStyle(Theme.panel.secondaryText)
+            Button {
+                if isEditing { toggle(bookmark.id) }
+                else {
+                    RecentBookmarks.record(bookmark)
+                    jump(to: bookmark.startPage)
+                }
+            } label: {
+                HStack(spacing: 14) {
+                    if isEditing { SelectionCircle(isSelected: isSelected) }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(bookmark.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
+                        Text(bookmark.pageDescription).font(.system(size: 13)).foregroundStyle(Theme.panel.secondaryText)
+                    }
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    Spacer(minLength: 4)
+                }
+                .padding(.vertical, 8)
+                .contentShape(Rectangle())
             }
-            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-            Spacer(minLength: 4)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("menu.bookmarks.row.\(bookmark.title)")
             if !isEditing {
-                InfoButton(symbol: "location.circle", identifier: "menu.bookmarks.edit") { edit(bookmark) }
+                InfoButton(symbol: bookmark.isItem ? "bookmark.circle" : "location.circle", identifier: "menu.bookmarks.edit") { edit(bookmark) }
             }
         }
-        .padding(.vertical, 8)
-        .contentShape(Rectangle())
-        .rowAction {
-            if isEditing { toggle(bookmark.id) } else { jump(to: bookmark.startPage) }
-        }
-        .accessibilityIdentifier("menu.bookmarks.row.\(bookmark.title)")
         .panelListRow(insetLeading: 20)
         .padding(.trailing, 20)
         .swipeActions(edge: .trailing) {
@@ -131,15 +163,23 @@ struct BookmarksMenu: View {
         return HStack(spacing: 14) {
             if isEditing { SelectionCircle(isSelected: isSelected) }
             Image(systemName: "flag.fill").foregroundStyle(Theme.panel.accent).frame(width: 24)
-            Text("Page \(flag.page + 1)")
-                .font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
-                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+            VStack(alignment: .leading, spacing: 2) {
+                if allFlags, let score = library.score(id: flag.scoreID) {
+                    Text(score.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
+                }
+                Text("Page \(flag.page + 1)")
+                    .font(.system(size: allFlags ? 13 : 17))
+                    .foregroundStyle(allFlags ? Theme.panel.secondaryText : Theme.panel.primaryText)
+            }
+            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer()
         }
         .frame(minHeight: 52)
         .contentShape(Rectangle())
         .rowAction {
-            if isEditing { toggle(flag.id) } else { jump(to: flag.page) }
+            if isEditing { toggle(flag.id) }
+            else if flag.scoreID == model?.score.id { jump(to: flag.page) }
+            else if let score = library.score(id: flag.scoreID) { app.open(score, startPage: flag.page) }
         }
         .accessibilityIdentifier("menu.bookmarks.flag.\(flag.page + 1)")
         .panelListRow(insetLeading: 20)
@@ -171,14 +211,22 @@ struct BookmarksMenu: View {
     @ViewBuilder
     private var moreActions: some View {
         @Bindable var state = state
-        Section("Sorting") {
-            Picker("Sorting", selection: $state.sort) {
-                ForEach(BookmarkSort.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+        if state.segment == .flags {
+            Picker("Show Flags", selection: $allFlags) {
+                Text("Current Score").tag(false)
+                Text("All Scores").tag(true)
             }
             .pickerStyle(.inline)
+        } else if state.segment == .bookmarks {
+            Section("Sorting") {
+                Picker("Sorting", selection: $state.sort) {
+                    ForEach(BookmarkSort.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                }
+                .pickerStyle(.inline)
+            }
         }
         Section {
-            Button("Flag This Page", systemImage: "flag") { flagCurrentPage() }
+            Button(flagTitle, systemImage: flagSymbol) { flagCurrentPage() }
                 .disabled(model == nil)
         }
     }
@@ -215,6 +263,7 @@ struct BookmarksMenu: View {
         Section {
             Button("New Tab", systemImage: "plus.square.on.square") {
                 guard let first = chosen.first, let model else { return }
+                RecentBookmarks.record(first)
                 tabs.open(model.score, inNewTab: true, startPage: first.startPage)
                 shell.dismissMenu()
             }
@@ -272,22 +321,29 @@ struct BookmarksMenu: View {
     private var bottomBar: some View {
         SidebarBottomBar {
             GlassButtonGroup {
-                GlassIcon(symbol: "plus", label: state.segment == .flags ? "Flag This Page" : "New Bookmark", identifier: "menu.bookmarks.new") {
+                GlassIcon(symbol: state.segment == .flags ? flagSymbol : "plus", label: state.segment == .flags ? flagTitle : "New Bookmark", identifier: "menu.bookmarks.new") {
                     if state.segment == .flags { flagCurrentPage() } else { newBookmark() }
                 }
                 .disabled(model == nil)
-                Menu {
-                    Button("Import as Bookmarks", systemImage: "square.and.arrow.down") { importIndexes() }
-                        .disabled(tocEntries.isEmpty)
-                    Button("Show Indexes", systemImage: "list.bullet.rectangle") { shell.bookmarksMenu.segment = .indexes }
-                } label: {
-                    Image(systemName: "tablecells.badge.ellipsis")
-                        .font(.system(size: 21))
-                        .foregroundStyle(Theme.panel.primaryText)
-                        .frame(width: 46, height: 46)
+                if state.segment == .flags {
+                    GlassIcon(symbol: "trash", label: "Clear Flags", identifier: "menu.bookmarks.clearFlags") {
+                        pendingFlagDeletion = flags
+                    }
+                    .disabled(flags.isEmpty)
+                } else {
+                    Menu {
+                        Button("Import as Bookmarks", systemImage: "square.and.arrow.down") { importIndexes() }
+                            .disabled(tocEntries.isEmpty)
+                        Button("Show Indexes", systemImage: "list.bullet.rectangle") { shell.bookmarksMenu.segment = .indexes }
+                    } label: {
+                        Image(systemName: "tablecells.badge.ellipsis")
+                            .font(.system(size: 21))
+                            .foregroundStyle(Theme.panel.primaryText)
+                            .frame(width: 46, height: 46)
+                    }
+                    .accessibilityLabel("Indexes")
+                    .accessibilityIdentifier("menu.bookmarks.indexes")
                 }
-                .accessibilityLabel("Indexes")
-                .accessibilityIdentifier("menu.bookmarks.indexes")
             }
         }
     }
@@ -331,7 +387,10 @@ struct BookmarksMenu: View {
         let ids = doomed.compactMap(\.id)
         selection.subtract(ids)
         let store = app.store
-        Task { try? await store.deleteFlags(ids: ids) }
+        Task {
+            do { try await store.deleteFlags(ids: ids) }
+            catch { app.errorMessage = error.localizedDescription }
+        }
     }
 
     private func importIndexes() {

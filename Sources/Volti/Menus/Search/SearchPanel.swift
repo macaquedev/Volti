@@ -85,18 +85,37 @@ private struct SearchResultsList: View {
 
     private var allScores: [Score] { library.scoresByTitle.filter(filter.matches) }
 
-    private var recent: [Score] {
-        Array(library.scores.filter { $0.lastOpenedAt != nil && $0.id != tabs.active?.score.id && filter.matches($0) }
-            .sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) }
-            .prefix(max(0, settings.showRecentItems)))
+    private var recent: [SearchHit] {
+        let limit = max(0, settings.showRecentItems)
+        guard limit > 0 else { return [] }
+        var hits: [(Date, SearchHit)] = []
+        if SearchCategory.scores.isIncluded {
+            let scores = library.scores.filter { $0.lastOpenedAt != nil && $0.id != tabs.active?.score.id && filter.matches($0) }
+                .sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) }
+                .prefix(limit)
+            let queue = FlipScope.browsingQueue(Array(scores))
+            for score in scores {
+                let hit = SearchHit(id: "recent-score-\(score.id ?? 0)", symbol: "doc", title: score.title, subtitle: nil) {
+                    app.open(score, queue: queue)
+                }
+                hits.append((score.lastOpenedAt ?? .distantPast, hit))
+            }
+        }
+        if SearchCategory.bookmarks.isIncluded {
+            for (bookmark, date) in RecentBookmarks.dates(for: library.bookmarks) {
+                if let hit = bookmarkHit(bookmark) { hits.append((date, hit)) }
+            }
+        }
+        return hits.sorted { $0.0 > $1.0 }.prefix(limit).map { $0.1 }
     }
 
     var body: some View {
         List {
             if trimmed.isEmpty {
-                if SearchCategory.scores.isIncluded && !recent.isEmpty {
+                let recentHits = recent
+                if !recentHits.isEmpty {
                     section("Recently Played") {
-                        ForEach(recent) { plainRow($0, queue: recent) }
+                        ForEach(recentHits) { hitRow($0) }
                     }
                 }
                 if SearchCategory.scores.isIncluded {
@@ -202,13 +221,16 @@ private struct SearchResultsList: View {
     }
 
     private var bookmarkHits: [SearchHit] {
-        library.bookmarks.compactMap { bookmark in
-            guard trimmed.isEmpty || matches(bookmark.title),
-                  let score = library.score(id: bookmark.scoreID), filter.matches(score) else { return nil }
-            return SearchHit(id: "bookmark-\(bookmark.id ?? 0)", symbol: "book", title: bookmark.title,
-                             subtitle: "Bookmarks · \(score.title)") {
-                app.open(score, startPage: bookmark.startPage)
-            }
+        library.bookmarks.compactMap(bookmarkHit)
+    }
+
+    private func bookmarkHit(_ bookmark: PageBookmark) -> SearchHit? {
+        guard trimmed.isEmpty || matches(bookmark.title),
+              let score = library.score(id: bookmark.scoreID), filter.matches(score) else { return nil }
+        return SearchHit(id: "bookmark-\(bookmark.id ?? 0)", symbol: "book", title: bookmark.title,
+                         subtitle: "Bookmarks · \(score.title)") {
+            RecentBookmarks.record(bookmark)
+            app.open(score, startPage: bookmark.startPage)
         }
     }
 

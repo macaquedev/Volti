@@ -32,6 +32,7 @@ private struct SetlistsListView: View {
     @State private var selection = Set<Int64>()
     @State private var creating: Creation?
     @State private var newName = ""
+    @State private var droppedScoreIDs: [Int64] = []
     @State private var atTop = false
     @State private var query = ""
     @State private var findRevealed = false
@@ -75,6 +76,7 @@ private struct SetlistsListView: View {
             }
             List {
                 SidebarTitle(title: title)
+                    .dropDestination(for: ScoreTransfer.self) { items, _ in receive(items) }
                     .padding(.top, 4)
                     .padding(.bottom, 6)
                     .listRowSeparator(.hidden)
@@ -91,6 +93,7 @@ private struct SetlistsListView: View {
                 }
                 .onMove(perform: reorderable ? { move(from: $0, to: $1) } : nil)
                 Color.clear.frame(height: 72).listRowSeparator(.hidden).panelListRow()
+                    .dropDestination(for: ScoreTransfer.self) { items, _ in receive(items) }
             }
             .darkPanelList()
             .revealsFindOnPull($findRevealed)
@@ -110,11 +113,12 @@ private struct SetlistsListView: View {
                 }
                 .accessibilityLabel("New Setlist")
                 .accessibilityIdentifier("menu.setlists.new")
+                .dropDestination(for: ScoreTransfer.self) { items, _ in receive(items) }
             }
         }
         .toolbar(.hidden, for: .navigationBar)
         .onChange(of: isEditing) { if !isEditing { selection = [] } }
-        .sheet(item: $creating) { kind in
+        .sheet(item: $creating, onDismiss: { droppedScoreIDs = [] }) { kind in
             NavigationStack {
                 Form {
                     HStack {
@@ -218,6 +222,10 @@ private struct SetlistsListView: View {
                     .foregroundStyle(Theme.panel.tertiaryText)
             }
         }
+        .dropDestination(for: ScoreTransfer.self) { items, _ in
+            guard !setlist.isFolder, let id = setlist.id else { return false }
+            return receive(items, in: id)
+        }
         .swipeActions(edge: .trailing) {
             Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [setlist] }
         }
@@ -248,16 +256,33 @@ private struct SetlistsListView: View {
         shell.setlistsMenu.path.append(SetlistRoute(id: id))
     }
 
+    private func receive(_ transfers: [ScoreTransfer], in target: Int64? = nil) -> Bool {
+        let ids = transfers.compactMap { $0.resolve(in: app)?.id }
+        guard !ids.isEmpty, ids.count == transfers.count else { return false }
+        if let target {
+            Task {
+                do { try await app.collections.append(scoreIDs: ids, to: target) }
+                catch { app.errorMessage = error.localizedDescription }
+            }
+        } else {
+            droppedScoreIDs = ids
+            newName = ""
+            creating = .setlist
+        }
+        return true
+    }
+
     private func create() {
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let creating else { return }
         let collections = app.collections
         let parent = parentID
         let isFolder = creating == .folder
+        let scores = droppedScoreIDs
         self.creating = nil
         Task {
             do {
-                let made = try await collections.createSetlist(title: name, isFolder: isFolder, parentID: parent, atTop: atTop)
+                let made = try await collections.createSetlist(title: name, isFolder: isFolder, parentID: parent, atTop: atTop, scoreIDs: scores)
                 if !isFolder, let id = made.id { shell.setlistsMenu.path.append(SetlistRoute(id: id)) }
             } catch { app.errorMessage = error.localizedDescription }
         }

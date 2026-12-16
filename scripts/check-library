@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cat Sources/Volti/Menus/{Scores/ScoreSelection,Metadata/MetadataLists}.swift Tests/LibraryChecks.swift | swift -

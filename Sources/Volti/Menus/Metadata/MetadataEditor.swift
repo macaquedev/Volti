@@ -88,15 +88,18 @@ struct MetadataValues: Codable, Equatable {
         return merged
     }
 
-    func apply(_ fields: Set<MetadataField>, to score: inout Score) {
+    func apply(_ fields: Set<MetadataField>, adding: Set<MetadataField>, to score: inout Score) {
         func optional(_ text: String) -> String? { text.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
         for field in fields {
+            func list(_ text: String, current: [String]) -> String? {
+                adding.contains(field) ? MetadataLists.adding(Score.values(in: text), to: current) : optional(text)
+            }
             switch field {
             case .title: if let value = optional(title) { score.title = value }
-            case .composers: score.composer = optional(composers)
-            case .genres: score.genres = optional(genres)
-            case .tags: score.tags = optional(tags)
-            case .labels: score.labels = optional(labels)
+            case .composers: score.composer = list(composers, current: score.composerList)
+            case .genres: score.genres = list(genres, current: score.genreList)
+            case .tags: score.tags = list(tags, current: score.tagList)
+            case .labels: score.labels = list(labels, current: score.labelList)
             case .reference: score.reference = optional(reference)
             case .rating: score.rating = rating
             case .difficulty: score.difficulty = difficulty
@@ -127,6 +130,7 @@ final class MetadataEditor {
         didSet { markChangedFields(from: oldValue) }
     }
     var applied: Set<MetadataField> = []
+    var adding: Set<MetadataField> = []
     var previewPage: Int
     var coverPage: Int
     var setlistMembership: [Int64: Bool] = [:]
@@ -157,7 +161,14 @@ final class MetadataEditor {
     var isSingle: Bool { scores.count == 1 }
 
     func toggle(_ field: MetadataField) {
-        if applied.contains(field) { applied.remove(field) } else { applied.insert(field) }
+        if !applied.contains(field) {
+            applied.insert(field)
+        } else if !isSingle, [.composers, .genres, .tags, .labels].contains(field), !adding.contains(field) {
+            adding.insert(field)
+        } else {
+            applied.remove(field)
+            adding.remove(field)
+        }
     }
 
     private func markChangedFields(from old: MetadataValues) {
@@ -175,7 +186,7 @@ final class MetadataEditor {
     func updatedScores() -> [Score] {
         scores.map { score in
             var copy = score
-            values.apply(applied, to: &copy)
+            values.apply(applied, adding: adding, to: &copy)
             if isSingle {
                 copy.coverPage = coverPage
                 copy.audioFilename = audioFilename

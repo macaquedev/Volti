@@ -8,6 +8,7 @@ struct MetadataPanel: View {
     @Environment(TabsModel.self) private var tabs
     @State private var editor: MetadataEditor
     @State private var tab: MetadataTab
+    @State private var fetched: PDFDocumentInfo?
 
     init(scores: [Score], library: LibraryModel, initialTab: MetadataTab) {
         self.library = library
@@ -21,13 +22,27 @@ struct MetadataPanel: View {
             VStack(spacing: 0) {
                 paneHeader
                 switch tab {
-                case .properties: PropertiesPane(editor: editor)
+                case .properties:
+                    PropertiesPane(editor: editor) {
+                        guard editor.isSingle, let score = editor.scores.first else { return }
+                        if Restrictions.preventsMetadataEditing { shell.dismissPanel() } else { save(editor) }
+                        app.open(score, startPage: editor.previewPage)
+                    }
                 case .setlists: SetlistMembershipPane(editor: editor)
                 case .audio: AudioPane(editor: editor)
                 case .midi: MIDIPane(editor: editor)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        }
+        .confirmationDialog("Fetch PDF Info", isPresented: Binding(
+            get: { fetched != nil }, set: { if !$0 { fetched = nil } }
+        ), titleVisibility: .visible, presenting: fetched) { info in
+            if let title = info.title { Button("Title — \(title)") { editor.values.title = title } }
+            if let author = info.author { Button("Composers — \(author)") { editor.values.composers = author } }
+            if let subject = info.subject { Button("Genres — \(subject)") { editor.values.genres = subject } }
+            if let keywords = info.keywords { Button("Tags — \(keywords)") { editor.values.tags = keywords } }
+            Button("Cancel", role: .cancel) {}
         }
         .onChange(of: tab) {
             if editor.isSingle { shell.panels.lastMetadataTab = tab }
@@ -95,7 +110,9 @@ struct MetadataPanel: View {
                     ShareLink(items: editor.scores.map { app.store.fileURL(for: $0) }) {
                         Label("Share", systemImage: "square.and.arrow.up")
                     }
-                    Button("Fetch…", systemImage: "doc.viewfinder") { useEmbedded(editor) }
+                    if editor.isSingle {
+                        Button("Fetch…", systemImage: "doc.viewfinder") { useEmbedded(editor) }
+                    }
                     Divider()
                     Button("New Tab", systemImage: "plus.square.on.square") { openInNewTab(editor) }
                 } label: {
@@ -146,8 +163,9 @@ struct MetadataPanel: View {
         guard let url = urls.first else { return }
         Task {
             let info = await PDFDocumentInfo.load(url)
-            if let title = info.title, editor.isSingle { editor.values.title = title }
-            if let author = info.author { editor.values.composers = author }
+            if [info.title, info.author, info.subject, info.keywords].allSatisfy({ $0 == nil }) {
+                app.errorMessage = "No title, author, subject or keywords were found in this PDF."
+            } else { fetched = info }
         }
     }
 }
@@ -175,6 +193,7 @@ private struct SetlistSortToggle: View {
 
 private struct PropertiesPane: View {
     @Bindable var editor: MetadataEditor
+    let onOpen: () -> Void
 
     var body: some View {
         ScrollView {
@@ -194,6 +213,16 @@ private struct PropertiesPane: View {
         return HStack(alignment: .top, spacing: 22) {
             PageThumbnail(score: score, page: editor.previewPage, size: CGSize(width: 190, height: 248), revealOnPaper: true)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
+                .contentShape(Rectangle())
+                .rowAction(onOpen)
+                .disabled(!editor.isSingle)
+                .accessibilityLabel("Open Page \(editor.previewPage + 1)")
+                .simultaneousGesture(DragGesture(minimumDistance: 32).onEnded { gesture in
+                    let offset = gesture.translation
+                    guard editor.isSingle, abs(offset.width) > abs(offset.height) else { return }
+                    let delta = offset.width < 0 ? 1 : -1
+                    editor.previewPage = min(pageCount - 1, max(0, editor.previewPage + delta))
+                })
             VStack(alignment: .leading, spacing: 4) {
                 if editor.isSingle {
                     Text(score.filename).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.panel.primaryText).lineLimit(2)
@@ -246,6 +275,7 @@ private struct PropertiesPane: View {
 }
 
 private struct FieldRow: View {
+    @Environment(LibraryModel.self) private var library
     @Bindable var editor: MetadataEditor
     let field: MetadataField
 
@@ -268,7 +298,7 @@ private struct FieldRow: View {
                                 .fill(editor.applied.contains(field) ? Theme.panel.accent : Color.clear))
                         .overlay {
                             if editor.applied.contains(field) {
-                                Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.panel.primaryText)
+                                Image(systemName: editor.adding.contains(field) ? "plus" : "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.panel.primaryText)
                             }
                         }
                         .frame(width: 20, height: 20)
@@ -277,6 +307,7 @@ private struct FieldRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Apply \(field.label)")
+                .accessibilityValue(editor.adding.contains(field) ? "Add" : editor.applied.contains(field) ? "Replace" : "Off")
                 .accessibilityIdentifier("menu.metadata.apply.\(field.rawValue)")
                 .accessibilityAddTraits(editor.applied.contains(field) ? .isSelected : [])
                 valueEditor
@@ -318,6 +349,7 @@ private struct FieldRow: View {
         }
     }
 
+    @ViewBuilder
     private func textField(_ keyPath: WritableKeyPath<MetadataValues, String>, prompt: String, keyboard: UIKeyboardType = .default) -> some View {
         TextField("", text: Binding(get: { editor.values[keyPath: keyPath] }, set: { editor.values[keyPath: keyPath] = $0 }),
                   prompt: Text(prompt).foregroundStyle(Theme.panel.placeholderText))
@@ -327,6 +359,20 @@ private struct FieldRow: View {
             .autocorrectionDisabled()
             .frame(minHeight: 44)
             .accessibilityIdentifier("menu.metadata.field.\(field.rawValue)")
+        if let segment = ScoresSegment(rawValue: field.rawValue), segment.isCategory {
+            Menu {
+                let names = Set(library.scores.flatMap(segment.values(of:)))
+                ForEach(names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }, id: \.self) { name in
+                    Button(name) {
+                        let existing = Score.values(in: editor.values[keyPath: keyPath])
+                        editor.values[keyPath: keyPath] = MetadataLists.adding([name], to: existing) ?? ""
+                    }
+                }
+            } label: {
+                Image(systemName: "line.3.horizontal").frame(width: 44, height: 44)
+            }
+            .accessibilityLabel("Choose \(field.label)")
+        }
     }
 }
 

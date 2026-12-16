@@ -37,9 +37,11 @@ private struct ScoresRoot: View {
 
 private struct CategoryListView: View {
     let segment: ScoresSegment
+    @Environment(AppModel.self) private var app
     @Environment(ShellModel.self) private var shell
     @Environment(LibraryModel.self) private var library
     @State private var query = ""
+    @State private var findRevealed = false
     @State private var isEditing = false
     @State private var selection: Set<String> = []
 
@@ -67,7 +69,7 @@ private struct CategoryListView: View {
             List {
                 VStack(alignment: .leading, spacing: 16) {
                     SidebarTitle(title: segment.title)
-                    FindField(text: $query, identifier: "menu.scores.find")
+                    if findRevealed || !query.isEmpty { FindField(text: $query, identifier: "menu.scores.find") }
                     IconSegmentBar(items: ScoresSegment.items, selection: $state.segment)
                 }
                 .padding(.top, 4)
@@ -118,11 +120,13 @@ private struct CategoryListView: View {
                 Color.clear.frame(height: 72).listRowSeparator(.hidden).panelListRow()
             }
             .darkPanelList()
+            .revealsFindOnPull($findRevealed)
+            .refreshable { await app.rescan() }
         }
         .overlay(alignment: .bottom) { ScoresBottomBar() }
         .toolbar(.hidden, for: .navigationBar)
         .onChange(of: isEditing) { if !isEditing { selection = [] } }
-        .onChange(of: segment) { isEditing = false }
+        .onChange(of: segment) { isEditing = false; query = ""; findRevealed = false }
     }
 
     private var emptyText: String {

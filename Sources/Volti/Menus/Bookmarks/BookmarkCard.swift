@@ -36,6 +36,8 @@ struct BookmarkDraft: Identifiable {
 }
 
 struct BookmarkCard: View {
+    @AppStorage("setting.bookmarkTextSearch") private var textSearch = true
+    @State private var matchingPages: [Int] = []
     @State private var draft: BookmarkDraft
     @Environment(AppModel.self) private var app
     @Environment(ShellModel.self) private var shell
@@ -70,6 +72,16 @@ struct BookmarkCard: View {
             Spacer(minLength: 12)
             preview
             Spacer(minLength: 24)
+        }
+        .task(id: trimmedTitle) {
+            matchingPages = []
+            let query = trimmedTitle
+            guard textSearch, !query.isEmpty, draft.existing == nil else { return }
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            let results = await DocumentSearch.find(query, in: app.store.fileURL(for: draft.score))
+            guard !Task.isCancelled else { return }
+            matchingPages = Set(results.map(\.page)).sorted()
         }
         .task {
             try? await Task.sleep(for: .milliseconds(450))
@@ -134,6 +146,18 @@ struct BookmarkCard: View {
                     }
                     .frame(width: 66)
                 }
+            }
+            if !matchingPages.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack {
+                        ForEach(matchingPages, id: \.self) { page in
+                            Button("Page \(page + 1)") { setStart(page) }
+                                .buttonStyle(.bordered)
+                                .accessibilityIdentifier("menu.bookmark.match.\(page + 1)")
+                        }
+                    }
+                }
+                .frame(height: 40)
             }
             if trimmedTitle.isEmpty {
                 Text("A title is required.").font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)

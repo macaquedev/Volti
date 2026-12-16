@@ -12,7 +12,9 @@ struct ScoreListView: View {
     @Environment(LibraryModel.self) private var library
     @Environment(ViewingSettings.self) private var settings
     @State private var isEditing = false
-    @State private var selection = Set<Int64>()
+    @State private var selection = ScoreSelection()
+    @State private var mergeTitle = ""
+    @State private var pendingMerge: [Score] = []
     @State private var query = ""
     @State private var findRevealed = false
     @State private var derived = ScoreListDerived()
@@ -23,7 +25,7 @@ struct ScoreListView: View {
     private var filter: ScoreFilter { shell.panels.scoreFilter }
     private var showsGrid: Bool { state.layout == .grid }
     private var flipQueue: [Score] { FlipScope.browsingQueue(derived.visible) }
-    private var selectedScores: [Score] { derived.visible.filter { $0.id.map(selection.contains) ?? false } }
+    private var selectedScores: [Score] { selection.selected(in: derived.visible) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -41,7 +43,19 @@ struct ScoreListView: View {
         .onChange(of: recentOnly) { recompute() }
         .onChange(of: filter) { recompute() }
         .onChange(of: settings.showSectionHeaders) { recompute() }
-        .onChange(of: isEditing) { if !isEditing { selection = [] } }
+        .onChange(of: isEditing) { if !isEditing { selection = ScoreSelection() } }
+        .alert("Merge Scores", isPresented: Binding(
+            get: { !pendingMerge.isEmpty }, set: { if !$0 { pendingMerge = [] } }
+        ), presenting: pendingMerge) { selected in
+            TextField("Title", text: $mergeTitle).alertTextField()
+            Button("Cancel", role: .cancel) {}
+            Button("Merge") {
+                let title = mergeTitle
+                Task {
+                    if await app.merge(selected, title: title) != nil { isEditing = false }
+                }
+            }.disabled(mergeTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
         .confirmationDialog(
             pendingDelete.count == 1 ? "Delete \(pendingDelete[0].title)?" : "Delete \(pendingDelete.count) items?",
             isPresented: Binding(get: { !pendingDelete.isEmpty }, set: { if !$0 { pendingDelete = [] } }),
@@ -50,7 +64,7 @@ struct ScoreListView: View {
             Button("Delete", role: .destructive) {
                 let doomed = pendingDelete
                 pendingDelete = []
-                selection = []
+                selection = ScoreSelection()
                 Task { await app.moveToTrash(doomed) }
             }
         } message: {
@@ -115,6 +129,7 @@ struct ScoreListView: View {
             }
             .darkPanelList()
             .revealsFindOnPull($findRevealed)
+            .refreshable { await app.rescan() }
             .overlay(alignment: .trailing) {
                 if settings.showIndexStrip, !recentOnly, !derived.sections.isEmpty, query.isEmpty {
                     let letters = derived.sections.map(\.letter)
@@ -180,7 +195,7 @@ struct ScoreListView: View {
             ScoreShareButton(score: score)
                 .tint(Theme.panel.swipeAction)
         }
-        .contextMenu { contextMenu(for: score) }
+        .scoreContextMenu(for: score, url: app.store.fileURL(for: score)) { contextMenu(for: score) }
     }
 
     private func activate(_ score: Score) {
@@ -189,7 +204,7 @@ struct ScoreListView: View {
             return
         }
         guard let id = score.id else { return }
-        if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
+        selection.toggle(id)
     }
 
     // MARK: Grid
@@ -206,13 +221,14 @@ struct ScoreListView: View {
                     ) { shell.showMetadata(for: [score]) }
                     .rowAction { activate(score) }
                     .accessibilityIdentifier("menu.scores.cell.\(score.title)")
-                    .contextMenu { contextMenu(for: score) }
+                    .scoreContextMenu(for: score, url: app.store.fileURL(for: score)) { contextMenu(for: score) }
                 }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 90)
         }
         .revealsFindOnPull($findRevealed)
+        .refreshable { await app.rescan() }
     }
 
     // MARK: Menus
@@ -261,8 +277,8 @@ struct ScoreListView: View {
     private var editActions: some View {
         let chosen = selectedScores
         Section {
-            Button("Select All", systemImage: "checkmark.circle") { selection = Set(derived.visible.compactMap(\.id)) }
-            Button("Select None", systemImage: "circle") { selection = [] }
+            Button("Select All", systemImage: "checkmark.circle") { selection.selectAll(derived.visible.compactMap(\.id)) }
+            Button("Select None", systemImage: "circle") { selection = ScoreSelection() }
         }
         Section {
             Button("New Tab", systemImage: "plus.square.on.square") {
@@ -286,10 +302,9 @@ struct ScoreListView: View {
             Button("Clone", systemImage: "plus.square.on.square") { Task { await app.duplicate(chosen) } }
                 .disabled(chosen.isEmpty)
             Button("Merge", systemImage: "arrow.triangle.merge") {
-                Task {
-                    await app.merge(chosen)
-                    isEditing = false
-                }
+                guard let first = chosen.first else { return }
+                mergeTitle = "\(first.title) (merged)"
+                pendingMerge = chosen
             }
             .disabled(chosen.count < 2)
         }
@@ -364,7 +379,11 @@ extension View {
     func revealsFindOnPull(_ revealed: Binding<Bool>) -> some View {
         if #available(iOS 18, *) {
             onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
-                if offset < -12, !revealed.wrappedValue { withAnimation(.easeOut(duration: 0.2)) { revealed.wrappedValue = true } }
+                if offset < -12, !revealed.wrappedValue {
+                    withAnimation(.easeOut(duration: 0.2)) { revealed.wrappedValue = true }
+                } else if offset > 130, revealed.wrappedValue {
+                    revealed.wrappedValue = false
+                }
             }
         } else {
             onAppear { revealed.wrappedValue = true }
