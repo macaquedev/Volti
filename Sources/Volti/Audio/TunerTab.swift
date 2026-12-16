@@ -85,7 +85,7 @@ struct TunerTab: View {
                 .position(x: 242, y: 166)
             Text(reading.map { "\($0.octave)" } ?? "4")
                 .font(.system(size: 30, weight: .regular))
-                .foregroundStyle(ink)
+                .foregroundStyle(Theme.utility.mutedText)
                 .position(x: 241, y: 250)
         }
     }

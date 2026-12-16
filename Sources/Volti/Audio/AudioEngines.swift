@@ -72,8 +72,8 @@ final class ClickSynth: @unchecked Sendable {
                     state.beatIndex += 1
                     state.samplesUntilBeat += samplesPerBeat
                     if state.settings.audible {
-                        state.clickFrequency = inMeasure == 0 ? 1265 : 960
-                        state.clickLength = Int(sampleRate * (inMeasure == 0 ? 0.02 : 0.035))
+                        state.clickFrequency = inMeasure == 0 ? 1287 : 995
+                        state.clickLength = Int(sampleRate * (inMeasure == 0 ? 0.035 : 0.022))
                         state.clickSamplesLeft = state.clickLength
                         state.clickPhase = 0
                     }
