@@ -32,6 +32,47 @@ struct PDFPageAssembly {
         private let on: Set<PDFReference>
         private let off: Set<PDFReference>
 
+        // The output catalog has no destination tables. Expand local names to
+        // explicit destinations so copies and merged files need no global names.
+        private let legacy: PDFDictionary
+        private let named: [Data: PDFValue]
+
+        private static func destinations(in file: PDFFile, root: PDFValue?) throws -> [Data: PDFValue] {
+            var result: [Data: PDFValue] = [:]
+            guard let root else { return [:] }
+            var pending = [root]
+            var seen = Set<PDFReference>()
+            while let node = pending.popLast() {
+                try Task.checkCancellation()
+                if let ref = node.reference, !seen.insert(ref).inserted { continue }
+                guard let tree = file.resolve(node).dictionary else { continue }
+                if let kids = file.resolve(tree["Kids"]).array {
+                    // Name-tree children must be indirect. Avoid cycles via indirect Kids arrays.
+                    pending += kids.filter { $0.reference != nil }
+                }
+                guard let pairs = file.resolve(tree["Names"]).array else { continue }
+                for i in stride(from: 1, to: pairs.count, by: 2) {
+                    if let name = file.resolve(pairs[i - 1]).stringData { result[name] = pairs[i] }
+                }
+            }
+            return result
+        }
+
+        fileprivate func destination(_ value: PDFValue) -> PDFValue {
+            let entry: PDFValue?
+            switch file.resolve(value) {
+            case .name(let key): entry = legacy[key]
+            case .string(let key): entry = named[key]
+            default: return value
+            }
+            guard let entry else { return value }
+            let target = file.resolve(entry).dictionary?["D"] ?? entry
+            // Do not recursively expand malformed names or nested dictionaries.
+            guard let array = file.resolve(target).array, array.first?.reference != nil,
+                  array.allSatisfy({ $0.dictionary == nil && $0.array == nil }) else { return value }
+            return target
+        }
+
         init(_ file: PDFFile) throws {
             if let error = file.encryptionProblem { throw PDFError(error) }
             if let security = file.security, security.permissions & 16 == 0 {
@@ -39,6 +80,9 @@ struct PDFPageAssembly {
             }
             self.file = file
             pages = try file.pages()
+            let catalog = file.catalog
+            legacy = file.resolve(catalog["Dests"]).dictionary ?? PDFDictionary()
+            named = try Self.destinations(in: file, root: file.resolve(catalog["Names"]).dictionary?["Dests"])
             let layers = file.optionalContent
             baseOff = file.resolve(layers.defaults["BaseState"]).name == "OFF"
             on = Set(layers.on.compactMap(\.reference))
@@ -99,7 +143,7 @@ struct PDFPageAssembly {
     private mutating func appendGroup(_ group: [(PDFPageEntry, PDFReference, Int)], source: Source,
                                       first: [PDFReference: PDFReference], excluded: Set<PDFReference>) throws {
         let file = source.file
-        var references = first
+        var references: [PDFReference: PDFReference] = [:]
         for (page, target, _) in group { references[page.reference] = target }
 
         // Indirect references form a graph. Queue each object once, including
@@ -108,7 +152,7 @@ struct PDFPageAssembly {
         func copy(_ value: PDFValue) -> PDFValue {
             switch value {
             case .reference(let old):
-                if let new = references[old] { return .reference(new) }
+                if let new = references[old] ?? first[old] { return .reference(new) }
                 guard !excluded.contains(old), old != file.catalogReference else { return .null }
                 let new = output.reserve()
                 references[old] = new
@@ -119,9 +163,13 @@ struct PDFPageAssembly {
             case .dictionary(let dictionary):
                 var result = PDFDictionary()
                 for (key, entry) in dictionary.entries {
-                    if key == "Dest" || key == "D",
-                       let target = file.resolve(entry).array?.first?.reference, excluded.contains(target) { continue }
-                    result[key] = copy(entry)
+                    if key == "Dest" || (key == "D" && file.resolve(dictionary["S"]).name == "GoTo") {
+                        let destination = source.destination(entry)
+                        if let target = file.resolve(destination).array?.first?.reference, excluded.contains(target) { continue }
+                        result[key] = copy(destination)
+                    } else {
+                        result[key] = copy(entry)
+                    }
                 }
                 return .dictionary(result)
             default:
