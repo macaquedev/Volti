@@ -41,8 +41,8 @@ final class ViewingSettings {
         keepSeekBarVisible = flag("keepSeekBarVisible", false)
         showIndexStrip = flag("showIndexStrip", true)
         showSectionHeaders = flag("showSectionHeaders", true)
-        interfaceStyle = defaults.string(forKey: "interfaceStyle").flatMap(InterfaceStyle.init) ?? .light
-        pageDimming = flag("pageDimming", true)
+        interfaceStyle = defaults.string(forKey: "interfaceStyle").flatMap(InterfaceStyle.init) ?? .system
+        pageDimming = flag("pageDimming", false)
         showRecentItems = defaults.object(forKey: "showRecentItems") as? Int ?? 5
     }
 

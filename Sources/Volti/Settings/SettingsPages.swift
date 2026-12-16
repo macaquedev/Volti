@@ -204,10 +204,12 @@ struct ThemePage: View {
     var body: some View {
         @Bindable var settings = settings
         SettingsScroll {
-            SettingsGroup {
+            SettingsGroup(header: "Interface") {
                 SettingsPickerRow(
-                    title: "Interface", options: InterfaceStyle.allCases.map { ($0, $0.title) }, selection: $settings.interfaceStyle)
-                SettingsToggleRow(title: "Dim pages in dark mode", isOn: $settings.pageDimming)
+                    title: "Interface style", options: InterfaceStyle.allCases.map { ($0, $0.title) }, selection: $settings.interfaceStyle)
+            }
+            SettingsGroup(header: "Dark Mode") {
+                SettingsToggleRow(title: "Page dimming", isOn: $settings.pageDimming)
             }
         }
     }
