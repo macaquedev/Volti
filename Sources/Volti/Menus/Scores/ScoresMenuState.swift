@@ -74,8 +74,16 @@ enum ScoreLayout: String {
 @MainActor
 @Observable
 final class ScoresMenuState {
-    var segment: ScoresSegment = .allScores
+    private static let segmentKey = "scoresMenuSegment"
+
+    var segment: ScoresSegment {
+        didSet { UserDefaults.standard.set(segment.rawValue, forKey: Self.segmentKey) }
+    }
     var path = NavigationPath()
     var sort: ScoreSort = .title
     var layout: ScoreLayout = .list
+
+    init() {
+        segment = UserDefaults.standard.string(forKey: Self.segmentKey).flatMap(ScoresSegment.init) ?? .allScores
+    }
 }

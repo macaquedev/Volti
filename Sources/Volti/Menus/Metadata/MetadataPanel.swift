@@ -14,7 +14,7 @@ struct MetadataPanel: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar
-                .frame(width: 262)
+                .frame(width: 320)
             if let editor {
                 VStack(spacing: 0) {
                     paneHeader(editor)
@@ -219,7 +219,7 @@ private struct PropertiesPane: View {
                         stepButton("chevron.left", enabled: editor.previewPage > 0) { editor.previewPage -= 1 }
                         stepButton("chevron.right", enabled: editor.previewPage < pageCount - 1) { editor.previewPage += 1 }
                         Button { editor.coverPage = editor.previewPage } label: {
-                            Image(systemName: editor.coverPage == editor.previewPage ? "doc.fill" : "doc")
+                            Image(systemName: editor.coverPage == editor.previewPage ? "book.pages.fill" : "book.pages")
                                 .font(.system(size: 26))
                                 .foregroundStyle(Theme.panel.accent)
                         }
@@ -261,9 +261,9 @@ private struct FieldRow: View {
                     .font(.system(size: 17))
                     .foregroundStyle(Theme.panel.secondaryText)
                     .frame(width: 24)
-                Text(field.label).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
+                Text(field.label).font(.system(size: 16)).foregroundStyle(Theme.panel.primaryText)
             }
-            .frame(width: 186, alignment: .leading)
+            .frame(width: 122, alignment: .leading)
             HStack(spacing: 18) {
                 Button { editor.toggle(field) } label: {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
