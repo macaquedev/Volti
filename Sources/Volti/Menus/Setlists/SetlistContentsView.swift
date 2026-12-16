@@ -31,7 +31,13 @@ struct SetlistContentsView: View {
             library.score(id: item.scoreID).map { filter.matches($0, setlistTitles: membership[$0.id ?? 0] ?? []) } ?? false
         }
     }
-    private var queue: [Score] { items.compactMap { library.score(id: $0.scoreID) } }
+    private func open(_ item: SetlistItem, score: Score, inNewTab: Bool = false) {
+        let playable = items.compactMap { entry in
+            library.score(id: entry.scoreID).map { (entry.id, $0) }
+        }
+        app.open(score, queue: playable.map { $0.1 }, position: playable.firstIndex { $0.0 == item.id },
+                 inNewTab: inNewTab)
+    }
     private var showsGrid: Bool { layout.wrappedValue == .grid }
     private var reorderable: Bool { sort == .manual && !showsGrid }
 
@@ -210,30 +216,24 @@ struct SetlistContentsView: View {
             Button("Remove", systemImage: "minus.circle") { remove([item]) }
                 .tint(Theme.panel.removeAction)
             if let score {
-                shareButton(for: score)
+                ScoreShareButton(score: score)
                     .tint(Theme.panel.swipeAction)
             }
         }
         .contextMenu { itemMenu(item, score: score) }
     }
 
-    private func shareButton(for score: Score) -> some View {
-        Button("Share", systemImage: "square.and.arrow.up") {
-            shell.present(.share(score), keepingMenu: true)
-        }
-    }
-
     @ViewBuilder
     private func itemMenu(_ item: SetlistItem, score: Score?) -> some View {
         if let score {
             Button("New Tab", systemImage: "plus.square.on.square") {
-                app.open(score, queue: queue, inNewTab: true)
+                open(item, score: score, inNewTab: true)
             }
             Button("New Window", systemImage: "macwindow.badge.plus") {
-                app.open(score, queue: queue, inNewTab: true)
+                open(item, score: score, inNewTab: true)
             }
             Divider()
-            shareButton(for: score)
+            ScoreShareButton(score: score)
             Button("Edit", systemImage: "info.circle") { shell.showMetadata(for: [score]) }
         }
         Button("Copy", systemImage: "doc.on.doc") { shell.setlistsMenu.clipboard = [item] }
@@ -286,7 +286,7 @@ struct SetlistContentsView: View {
             guard let id = item.id else { return }
             if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
         } else if let score {
-            app.open(score, queue: queue)
+            open(item, score: score)
         } else if let title = item.placeholderTitle {
             app.tabs.showPlaceholder(title)
             shell.dismissMenu()

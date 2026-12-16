@@ -60,12 +60,9 @@ struct TitleMenu: View {
                 paletteButton(model.isCurrentPageFlagged ? "Unflag" : "Flag",
                               symbol: model.isCurrentPageFlagged ? "flag.fill" : "flag",
                               id: "menu.scoreOptions.flag") { model.toggleFlag() }
-                ShareLink(item: app.store.fileURL(for: model.score)) {
-                    paletteIcon("square.and.arrow.up")
+                paletteButton("Share", symbol: "square.and.arrow.up", id: "menu.scoreOptions.share") {
+                    shell.present(.share(model.score))
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Share")
-                .accessibilityIdentifier("menu.scoreOptions.share")
             }
             .frame(height: 44)
             TitleMenuDivider()
@@ -163,7 +160,7 @@ struct TitleMenu: View {
     }
 
     private func openInNewTab() {
-        tabs.open(model.score, queue: model.queue, inNewTab: true, startPage: model.currentPage)
+        tabs.open(model.score, queue: model.queue.items, position: model.queue.index, inNewTab: true, startPage: model.currentPage)
     }
 }
 

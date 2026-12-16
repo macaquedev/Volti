@@ -8,15 +8,15 @@ struct NowPlayingSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     private var queue: [Score] {
-        let current = tabs.active?.queue ?? []
+        let current = tabs.active?.queue.items ?? []
         return current.isEmpty ? library.scoresByTitle : current
     }
 
     var body: some View {
         NavigationStack {
-            List(queue) { score in
+            List(Array(queue.enumerated()), id: \.offset) { position, score in
                 Button {
-                    app.open(score, queue: queue)
+                    app.open(score, queue: queue, position: position)
                     dismiss()
                 } label: {
                     Text(score.title).foregroundStyle(Theme.chrome.text)

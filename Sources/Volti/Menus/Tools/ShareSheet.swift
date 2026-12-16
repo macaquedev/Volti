@@ -70,3 +70,14 @@ struct ShareSheet: View {
         }.value
     }
 }
+
+struct ScoreShareButton: View {
+    let score: Score
+    @Environment(ShellModel.self) private var shell
+
+    var body: some View {
+        Button("Share", systemImage: "square.and.arrow.up") {
+            shell.present(.share(score), keepingMenu: true)
+        }
+    }
+}

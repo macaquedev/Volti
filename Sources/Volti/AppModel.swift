@@ -80,7 +80,7 @@ final class AppModel {
             }
         case .record: shell.present(.tool(.record))
         case .newTab:
-            if let active { tabs.open(active.score, queue: active.queue, inNewTab: true, startPage: active.currentPage) }
+            if let active { tabs.open(active.score, queue: active.queue.items, position: active.queue.index, inNewTab: true, startPage: active.currentPage) }
         case .previousTab: activateTab(offset: -1)
         case .nextTab: activateTab(offset: 1)
         case .toggleMetronome: audio.mode = audio.mode == .off ? .both : .off
@@ -156,11 +156,11 @@ final class AppModel {
         do { try await store.moveToTrash(score) } catch { report(error) }
     }
 
-    func open(_ score: Score, queue: [Score]? = nil, inNewTab: Bool = false) {
+    func open(_ score: Score, queue: [Score]? = nil, position: Int? = nil, inNewTab: Bool = false, startPage: Int? = nil) {
         DebugLog.write("open score \(score.title)")
         let hasReader = tabs.active != nil
         if !hasReader { shell.controlsVisible = false }
-        tabs.open(score, queue: queue ?? FlipScope.browsingQueue(library.scoresByTitle), inNewTab: inNewTab)
+        tabs.open(score, queue: queue ?? FlipScope.browsingQueue(library.scoresByTitle), position: position, inNewTab: inNewTab, startPage: startPage)
         shell.dismissMenu()
         if hasReader { withAnimation(Motion.chrome) { shell.controlsVisible = false } }
     }

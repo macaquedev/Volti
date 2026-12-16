@@ -177,7 +177,7 @@ struct ScoreListView: View {
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
             Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [score] }
                 .disabled(Restrictions.preventsDeleting)
-            ShareLink(item: app.store.fileURL(for: score)) { Label("Share", systemImage: "square.and.arrow.up") }
+            ScoreShareButton(score: score)
                 .tint(Theme.panel.swipeAction)
         }
         .contextMenu { contextMenu(for: score) }
@@ -229,7 +229,7 @@ struct ScoreListView: View {
                 Button(setlist.title) { add([score], to: setlist) }
             }
         }
-        ShareLink(item: app.store.fileURL(for: score))
+        ScoreShareButton(score: score)
         Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [score] }
                 .disabled(Restrictions.preventsDeleting)
     }

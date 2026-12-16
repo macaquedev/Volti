@@ -7,7 +7,7 @@ import Observation
 final class TabsModel {
     private(set) var tabs: [ReaderModel] = []
     private(set) var activeID: ReaderModel.ID?
-    private(set) var history: [Score] = []
+    private(set) var history: [(score: Score, queue: PlaybackQueue<Score>)] = []
     /// Name of the setlist placeholder being shown as a blank titled page; any other navigation clears it.
     private(set) var placeholderTitle: String?
 
@@ -28,15 +28,16 @@ final class TabsModel {
 
     func showPlaceholder(_ title: String) { placeholderTitle = title }
 
-    func open(_ score: Score, queue: [Score] = [], inNewTab: Bool = false, startPage: Int? = nil) {
+    func open(_ score: Score, queue items: [Score] = [], position: Int? = nil, inNewTab: Bool = false, startPage: Int? = nil) {
         placeholderTitle = nil
-        if let existing = tabs.first(where: { $0.score.id == score.id }), startPage == nil {
+        let queue = PlaybackQueue(items, playing: score, at: position)
+        if !inNewTab, let existing = tabs.first(where: { $0.score.id == score.id }), startPage == nil {
             existing.queue = queue
-            preload(around: score, in: queue)
+            preload(queue)
             activeID = existing.id
             return
         }
-        if let current = active { history.append(current.score) }
+        if let current = active { history.append((current.score, current.queue)) }
         let model = makeModel(score, queue: queue, startPage: startPage)
         if inNewTab || tabs.isEmpty {
             tabs.append(model)
@@ -52,7 +53,7 @@ final class TabsModel {
     func goBack() {
         placeholderTitle = nil
         guard let previous = history.popLast() else { return }
-        let model = makeModel(previous, queue: active?.queue ?? [], startPage: nil)
+        let model = makeModel(previous.score, queue: previous.queue, startPage: nil)
         if let index = tabs.firstIndex(where: { $0.id == activeID }) {
             tabs[index] = model
         } else {
@@ -83,12 +84,13 @@ final class TabsModel {
 
     private func flip(_ direction: TurnDirection, snapshot: CGImage?, from model: ReaderModel) -> Bool {
         guard !flippingFrom.contains(model.id),
-              let target = direction == .next ? model.nextInQueue : model.previousInQueue,
+              let queue = model.queue.moved(by: direction == .next ? 1 : -1),
+              let target = queue.current,
               tabs.contains(where: { $0.id == model.id }) else { return false }
         flippingFrom.insert(model.id)
         model.pageSaver?.flush()
         let startPage = direction == .next ? 0 : max(0, target.pageCount - 1)
-        let flipped = makeModel(target, queue: model.queue, startPage: startPage)
+        let flipped = makeModel(target, queue: queue, startPage: startPage)
         if let snapshot { flipped.incomingTurn = (snapshot, direction) }
         Task {
             await flipped.loaded()
@@ -109,8 +111,9 @@ final class TabsModel {
 
     /// Opens every score of a setlist-sized queue ahead of time, or the neighbours in a longer one,
     /// with first and last pages warmed, so flipping between scores never waits on a load.
-    private func preload(around score: Score, in queue: [Score]) {
-        guard !queue.isEmpty, let index = queue.firstIndex(where: { $0.id == score.id }) else { return }
+    private func preload(_ playback: PlaybackQueue<Score>) {
+        guard let index = playback.index else { return }
+        let queue = playback.items
         let wanted = queue.count <= Self.wholeQueueLimit
             ? queue
             : [index - 1, index + 1].filter(queue.indices.contains).map { queue[$0] }
@@ -135,11 +138,11 @@ final class TabsModel {
     @ObservationIgnored var onPageTurn: () -> Void = {}
     @ObservationIgnored var runExternalButton: (PageButton) -> Void = { _ in }
 
-    private func makeModel(_ score: Score, queue: [Score], startPage: Int?) -> ReaderModel {
+    private func makeModel(_ score: Score, queue: PlaybackQueue<Score>, startPage: Int?) -> ReaderModel {
         let model = ReaderModel(
             score: score, url: store.fileURL(for: score), queue: queue, startPage: startPage,
             renderer: score.id.flatMap { preloaded[$0] })
-        preload(around: score, in: queue)
+        preload(queue)
         if let id = score.id {
             let store = store
             model.pageSaver = PageSaver { position in try? await store.saveLastPosition(position, for: id) }

@@ -14,7 +14,7 @@ final class ReaderModel: Identifiable {
     private(set) var isHalfStep = false
     var visiblePageCount = 1
     private(set) var pageCount = 0
-    var queue: [Score] = []
+    var queue: PlaybackQueue<Score>
     private(set) var flaggedPages: Set<Int> = []
     private(set) var links: [PageLink] = []
     private(set) var buttons: [PageButton] = []
@@ -46,7 +46,7 @@ final class ReaderModel: Identifiable {
     @ObservationIgnored var onPageChange: (LastPosition) -> Void = { _ in }
     @ObservationIgnored private var restoredHalf: Int
 
-    init(score: Score, url: URL, queue: [Score], startPage: Int? = nil, renderer preloaded: PageRenderer? = nil) {
+    init(score: Score, url: URL, queue: PlaybackQueue<Score>, startPage: Int? = nil, renderer preloaded: PageRenderer? = nil) {
         self.score = score
         self.queue = queue
         currentPage = startPage ?? score.lastPage
@@ -201,8 +201,8 @@ final class ReaderModel: Identifiable {
         Task { try? await storage.setFlag(flag, page: page, scoreID: scoreID) }
     }
 
-    var nextInQueue: Score? { neighbour(offset: 1) }
-    var previousInQueue: Score? { neighbour(offset: -1) }
+    var nextInQueue: Score? { queue.moved(by: 1)?.current }
+    var previousInQueue: Score? { queue.moved(by: -1)?.current }
 
     func positionDidChange(_ position: ReadingPosition) {
         isHalfStep = position.half
@@ -212,11 +212,6 @@ final class ReaderModel: Identifiable {
         onPageChange(lastPosition)
     }
 
-    private func neighbour(offset: Int) -> Score? {
-        guard let index = queue.firstIndex(where: { $0.id == score.id }) else { return nil }
-        let target = index + offset
-        return queue.indices.contains(target) ? queue[target] : nil
-    }
 
     private func load(url: URL) async {
         adopt(await PageRenderer.load(url: url))

@@ -3,6 +3,15 @@ import Foundation
 @main
 struct ReaderChecks {
     static func main() {
+        struct Piece: Identifiable { let id: Int }
+        let pieces = [1, 2, 1, 1, 3].map(Piece.init)
+        let repeatEntry = PlaybackQueue(pieces, playing: pieces[2], at: 2)
+        precondition(repeatEntry.moved(by: -1)?.current?.id == 2)
+        precondition(repeatEntry.moved(by: 1)?.moved(by: 1)?.current?.id == 3)
+        precondition(repeatEntry.moved(by: 2)?.moved(by: 1) == nil)
+        precondition(repeatEntry.moved(by: -2)?.moved(by: -1) == nil)
+        precondition(PlaybackQueue(pieces, playing: pieces[4], at: 0).index == 4)
+        precondition(PlaybackQueue([], playing: pieces[0]).index == nil)
         let portrait = CGSize(width: 1024, height: 1366)
         let landscape = CGSize(width: 1366, height: 1024)
         let start = ReadingPosition(page: 0)
