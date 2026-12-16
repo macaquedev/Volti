@@ -16,7 +16,9 @@ struct TitleBar: View {
             HStack(spacing: 0) {
                 ScoresButton()
                 MenuButton(menu: .bookmarks, symbol: "book", label: "Bookmarks", identifier: "toolbar.bookmarks") { BookmarksMenu() }
+                    .contextMenu { BookmarkShortcuts() }
                 MenuButton(menu: .setlists, symbol: SetlistsGlyph.symbol, label: "Setlists", identifier: "toolbar.setlists") { SetlistsMenu() }
+                    .contextMenu { SetlistShortcuts() }
                 ServicesButton()
             }
             .padding(.horizontal, 2)
@@ -114,9 +116,53 @@ private struct ScoresButton: View {
             ScoresMenu().menuPopoverSize()
         }
         .contextMenu {
-            Button("Go Back", systemImage: "arrow.uturn.backward") { tabs.goBack() }
-                .disabled(tabs.history.isEmpty)
-            Button("Import", systemImage: "square.and.arrow.down") { shell.showingImporter = true }
+            Section("Scores") {
+                Button("Go Back", systemImage: "arrow.uturn.backward") { tabs.goBack() }
+                    .disabled(tabs.history.isEmpty)
+                Button("Import", systemImage: "square.and.arrow.down") { shell.showingImporter = true }
+            }
+        }
+    }
+}
+
+/// forScore's touch-and-hold menu on the Bookmarks button.
+private struct BookmarkShortcuts: View {
+    @Environment(AppModel.self) private var app
+    @Environment(ShellModel.self) private var shell
+    @Environment(TabsModel.self) private var tabs
+
+    var body: some View {
+        Section("Bookmarks") {
+            Button("New Bookmark", systemImage: "bookmark") {
+                guard let model = tabs.active else { return }
+                shell.dismissMenu()
+                shell.present(.bookmark(BookmarkDraft(score: model.score, pageCount: model.physicalPageCount, page: model.physicalPage)))
+            }
+            .disabled(tabs.active == nil)
+            Button(flagTitle, systemImage: "flag") {
+                guard let model = tabs.active else { return }
+                Task { await app.toggleFlag(on: model.score, page: model.physicalPage) }
+            }
+            .disabled(tabs.active == nil)
+        }
+    }
+
+    private var flagTitle: String {
+        guard let model = tabs.active else { return "Flag Page" }
+        return "\(model.isCurrentPageFlagged ? "Unflag" : "Flag") Page \(model.physicalPage + 1)"
+    }
+}
+
+/// forScore's touch-and-hold menu on the Setlists button.
+private struct SetlistShortcuts: View {
+    @Environment(TabsModel.self) private var tabs
+
+    var body: some View {
+        Section("Setlists") {
+            Button("Next Score", systemImage: "forward.end") { _ = tabs.active?.onFlip(.next, nil) }
+                .disabled(tabs.active?.nextInQueue == nil)
+            Button("Previous Score", systemImage: "backward.end") { _ = tabs.active?.onFlip(.previous, nil) }
+                .disabled(tabs.active?.previousInQueue == nil)
         }
     }
 }
