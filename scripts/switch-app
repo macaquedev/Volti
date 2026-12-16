@@ -5,7 +5,8 @@ case "$1" in
   volti|Volti) open=Volti; close=forScore ;;
   *) echo "usage: switch-app forscore|volti" >&2; exit 2 ;;
 esac
-"$(dirname "$0")/close-app" "$close"
+"$(dirname "$0")/close-app" "$close" || exit 1
+sleep 1
 ipadctl --wait key esc >/dev/null
 ipadctl --wait key cmd+space >/dev/null; sleep 0.8
 ipadctl --wait type "$open" >/dev/null; sleep 1.8

@@ -6,11 +6,13 @@ struct LastPosition: Sendable {
     var half: Int
 }
 
+/// Writes every position change straight through, in order, so a kill from outside
+/// (no scene-phase warning) can lose at most the write already in flight.
 @MainActor
 final class PageSaver {
     private let save: @Sendable (LastPosition) async -> Void
     private var pending: LastPosition?
-    private var task: Task<Void, Never>?
+    private var last: Task<Void, Never>?
 
     init(save: @escaping @Sendable (LastPosition) async -> Void) {
         self.save = save
@@ -18,19 +20,17 @@ final class PageSaver {
 
     func schedule(_ position: LastPosition) {
         pending = position
-        task?.cancel()
-        task = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(0.4))
-            guard !Task.isCancelled else { return }
-            self?.flush()
-        }
+        flush()
     }
 
     func flush() {
-        task?.cancel()
         guard let position = pending else { return }
         pending = nil
         let save = save
-        Task { await save(position) }
+        let previous = last
+        last = Task {
+            await previous?.value
+            await save(position)
+        }
     }
 }

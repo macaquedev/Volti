@@ -1,8 +1,18 @@
 #!/usr/bin/env bash
 # Terminate an app on the iPad (default Volti); xtool install hangs at 100% while Volti runs.
+# Retries until the process is gone, so callers can rely on it: a survivor would take the next key press.
 app=${1:-Volti}
-pids=$(timeout 30 pymobiledevice3 developer dvt proclist --tunnel '' 2>/dev/null |
-  APP="$app" python3 -c 'import json, os, sys; app = os.environ["APP"]; print(" ".join(str(p["pid"]) for p in json.load(sys.stdin) if p.get("realAppName", "").endswith(f"/{app}.app/{app}")))')
-for pid in $pids; do
-  timeout 30 pymobiledevice3 developer dvt kill "$pid" --tunnel '' >/dev/null 2>&1 || true
+pids() {
+  timeout 30 pymobiledevice3 developer dvt proclist --tunnel '' 2>/dev/null |
+    APP="$app" python3 -c 'import json, os, sys; app = os.environ["APP"]; print(" ".join(str(p["pid"]) for p in json.load(sys.stdin) if p.get("realAppName", "").endswith(f"/{app}.app/{app}")))'
+}
+for _ in 1 2 3 4; do
+  running=$(pids)
+  [ -z "$running" ] && exit 0
+  for pid in $running; do
+    timeout 30 pymobiledevice3 developer dvt kill "$pid" --tunnel '' >/dev/null 2>&1 || true
+  done
+  sleep 0.5
 done
+echo "close-app: $app is still running" >&2
+exit 1
