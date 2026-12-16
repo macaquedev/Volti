@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
-# Usage: shot <name>  → saves iPad screenshot to the scratch shots dir and prints its path
-out="${SHOTS:-/tmp/claude-1000/s/370078103505/scratchpad/shots}/$1.png"
-timeout 30 pymobiledevice3 developer dvt screenshot --tunnel '' "$out" >/dev/null 2>&1 && echo "$out"
+# Capture the foreground app, including system UI, at native resolution.
+set -euo pipefail
+dir=${SHOTS:-${XDG_CACHE_HOME:-$HOME/.cache}/volti/shots}
+mkdir -p "$dir"
+out="$dir/${1:?usage: shot NAME}.png"
+timeout 30 pymobiledevice3 developer dvt screenshot --tunnel '' "$out" >/dev/null
+echo "$out"

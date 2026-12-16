@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Exercise the foreground reader without creating or modifying score content."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+
+def run(*args):
+    data = subprocess.check_output([Path(__file__).with_name("osctl"), *map(str, args)])
+    return json.loads(data)
+
+
+def check(condition, message):
+    if not condition:
+        sys.exit(message)
+
+
+initial = run("state")
+start = initial.get("viewport")
+check(start and start["scale"] == 1 and not any(initial[k] for k in ("menu", "sheet", "panel", "displayOptions")),
+      "Open a score at normal zoom with all menus closed")
+check(start["pinchEnabled"] and start["panEnabled"], "Reader gestures disabled")
+try:
+    zoomed = run("zoom", 2)["viewport"]
+    check(zoomed["scale"] == 2, "Zoom failed")
+    moved = run("pan", 120, 160)["viewport"]
+    check((moved["x"], moved["y"]) == (120, 160), "Pan failed")
+    edge = run("pan", -10, zoomed["maxY"] + 100)["viewport"]
+    check(edge["x"] == 0 and abs(edge["y"] - edge["maxY"]) < 1, "Bounds failed")
+    run("doubletap")
+    reset = run("state")
+    check(reset["viewport"]["scale"] == 1 and not reset["displayOptions"], "Double tap did not reset zoom")
+finally:
+    current = run("state")
+    check(all(current[k] == initial[k] for k in ("score", "page", "halfStep", "orientation")),
+          "Reader position changed during test, skipping viewport restoration")
+    if current["viewport"]["scale"] != 1:
+        run("zoom", 1)
+    restored = run("pan", start["x"], start["y"])
+    check(restored["viewport"] == start, "Viewport restoration failed")
+print("Zoom, pan, bounds and double-tap reset passed. Original viewport restored.")

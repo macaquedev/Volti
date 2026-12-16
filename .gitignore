@@ -9,3 +9,6 @@ DerivedData/
 
 /xtool
 /docs/forscore-ref/
+
+/scripts/__pycache__/
+/.claude/worktrees/

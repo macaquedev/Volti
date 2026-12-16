@@ -1,50 +1,69 @@
-#!/home/user/.local/share/uv/tools/pymobiledevice3/bin/python
-"""Drive any foreground iPad app through the accessibility inspector.
-
-Usage:
-  ipad.py items                     list focusable elements (caption + index)
-  ipad.py press <text> [--nth N]    press the Nth element whose caption contains text
-  ipad.py pressidx <index>          press element by index from `items`
-"""
+#!/usr/bin/env python3
+"""Inspect the foreground app. Press requires app support, so verify the result separately."""
+import argparse
 import asyncio
 import json
 import sys
+
+from device import use_mobiledevice
+
+use_mobiledevice()
 
 from pymobiledevice3.tunneld.api import get_tunneld_devices
 from pymobiledevice3.services.accessibilityaudit import AccessibilityAudit
 
 
-async def elements(service):
-    found = []
+def index(value):
+    n = int(value)
+    if n < 0:
+        raise argparse.ArgumentTypeError("expected a non-negative index")
+    return n
+
+
+async def inspect_elements(service, args):
+    items = []
+    matches = 0
     async for focus in service.iter_elements():
-        if focus.element is not None:
-            found.append((focus.caption or "", focus.element.identifier))
-        if len(found) > 400:
-            break
-    return found
-
-
-async def main(argv):
-    devices = await get_tunneld_devices()
-    if not devices:
-        sys.exit("no tunneld device; start: sudo pymobiledevice3 remote tunneld -d")
-    async with AccessibilityAudit(devices[0]) as service:
-        found = await elements(service)
-        command = argv[0] if argv else "items"
-        if command == "items":
-            print(json.dumps([{"i": i, "caption": c} for i, (c, _) in enumerate(found)], indent=0, ensure_ascii=False))
+        if focus.element is None:
+            continue
+        caption = focus.caption or ""
+        i = len(items)
+        items.append({"i": i, "caption": caption})
+        selected = args.command == "pressidx" and i == args.index
+        if args.command == "press" and args.text.casefold() in caption.casefold():
+            selected = matches == args.nth
+            matches += 1
+        if selected:
+            # Send the action while the matching element still has inspector focus.
+            await service.perform_press(focus.element.identifier)
+            print(f"Press requested for {caption!r}. Verify the result with a screenshot or osctl state.")
             return
-        if command == "pressidx":
-            caption, ident = found[int(argv[1])]
-        else:
-            needle = argv[1].lower()
-            nth = int(argv[argv.index("--nth") + 1]) if "--nth" in argv else 0
-            matches = [(c, e) for c, e in found if needle in c.lower()]
-            if len(matches) <= nth:
-                sys.exit(f"no element matching {argv[1]!r}; captions: {[c for c, _ in found]}")
-            caption, ident = matches[nth]
-        await service.perform_press(ident)
-        print(f"pressed: {caption}")
+        if len(items) >= 400:
+            break
+    if args.command != "items":
+        sys.exit(f"No match among {len(items)} elements")
+    print(json.dumps(items, ensure_ascii=False, indent=2))
 
 
-asyncio.run(main(sys.argv[1:]))
+async def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command")
+    sub.add_parser("items", help="list captions and indices")
+    press = sub.add_parser("press", help="request activation by caption substring")
+    press.add_argument("text")
+    press.add_argument("--nth", type=index, default=0)
+    sub.add_parser("pressidx", help="request activation by index").add_argument("index", type=index)
+    args = parser.parse_args()
+    args.command = args.command or "items"
+    devices = await get_tunneld_devices()
+    if len(devices) != 1:
+        sys.exit("expected exactly one device in pymobiledevice3 tunneld")
+    async with AccessibilityAudit(devices[0]) as service:
+        await inspect_elements(service, args)
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except TimeoutError:
+        sys.exit("No accessibility focus events. Reveal the app controls or use ipadshot and ipadtap.")
