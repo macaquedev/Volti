@@ -397,14 +397,25 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         let editor = AnnotationEditorView(
             frame: canvas.wholePageFrame(onSlot: slot, crop: frame.region), model: annotations, page: frame.physical, layerID: layerID)
         editor.transform = CGAffineTransform(rotationAngle: frame.angle * .pi / 180)
-        editor.presentTextFormat = { [weak self, weak editor] mark, rect in
+        editor.presentTextPopover = { [weak self, weak editor] action, mark, rect in
             guard let self, let editor, let annotations = self.annotations else { return }
-            let format = UIHostingController(rootView: TextFormatView(mark: mark, annotations: annotations, onDefaultsChange: { editor.refreshInlineStyle() }))
-            format.modalPresentationStyle = .popover
-            format.preferredContentSize = CGSize(width: 400, height: 280)
-            format.popoverPresentationController?.sourceView = editor
-            format.popoverPresentationController?.sourceRect = rect
-            self.present(format, animated: true)
+            let controller: UIViewController
+            switch action {
+            case .format:
+                controller = TextFormatView(mark: mark, annotations: annotations)
+            case .layers:
+                controller = UIHostingController(rootView: TextLayerPicker(mark: mark, annotations: annotations))
+                controller.preferredContentSize = CGSize(width: 376, height: 666)
+                controller.overrideUserInterfaceStyle = Theme.panelScheme == .dark ? .dark : .light
+            default: return
+            }
+            controller.modalPresentationStyle = .popover
+            if let popover = controller.popoverPresentationController {
+                popover.sourceView = editor
+                popover.sourceRect = rect
+                if action == .layers { popover.permittedArrowDirections = .right }
+            }
+            self.present(controller, animated: true)
         }
         canvas.addEditingOverlay(editor, onSlot: slot)
         self.editor = editor

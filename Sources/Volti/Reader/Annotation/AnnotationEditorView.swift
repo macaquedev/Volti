@@ -4,7 +4,7 @@ import UIKit
 /// Live editing surface laid over one page slot: a PencilKit canvas for ink plus a touch layer for
 /// stamps, text and arcs. Geometry is converted to page space before it reaches the model.
 @MainActor
-final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDelegate {
+final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     private let model: AnnotationModel
     let page: Int
     let layerID: Int64
@@ -36,21 +36,11 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     private var arcStart: CGPoint?
     private var isLoading = false
     private var undoObservers: [NSObjectProtocol] = []
-    var presentTextFormat: (_ mark: AnnotationMark?, _ sourceRect: CGRect) -> Void = { _, _ in }
+    var presentTextPopover: (AnnotationTextBox.Action, AnnotationMark, CGRect) -> Void = { _, _, _ in }
 
-    var isEditingText: Bool { inlineEdit != nil }
-    private let textField = UITextField()
-    private let textHandle = UIView()
-    private let typingMoveHandle = UIView()
-    private let typingResizeHandle = UIView()
-    private var typingDragOrigin: CGRect = .zero
-    private var inlineEdit: (mark: AnnotationMark?, point: CGPoint)?
-    private var handleDrag: (mark: AnnotationMark, origin: CGPoint)?
-
-    private var selectedTextID: Int64? {
-        didSet { updateTextHandle() }
-    }
-    private let textMenuButton = UIButton(type: .system)
+    private var textBoxes: [Int64: AnnotationTextBox] = [:]
+    private weak var activeTextBox: AnnotationTextBox?
+    var isEditingText: Bool { activeTextBox != nil }
 
     private var toView: CGAffineTransform { AnnotationRenderer.pageToView(bounds.size) }
     private var toPage: CGAffineTransform { toView.inverted() }
@@ -193,7 +183,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     }
 
     func reloadImage() {
-        updateTextHandle()
+        updateTextBoxes()
         guard erasePath == nil, selection == nil else { return }
         show(model.image(layerID: layerID, page: page))
         if model.tool == .lasso, usesImageLasso != usesCustomLasso { applyTool() }
@@ -263,7 +253,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         canvas.isUserInteractionEnabled = !usesTouchLayer
         eraseTracker.isEnabled = model.tool == .eraser
         pointerInk.isEnabled = canvas.tool is PKInkingTool && !usesTouchLayer && !model.pencilOnly
-        updateTextHandle()
+        updateTextBoxes()
     }
 
     /// PencilKit ignores indirect pointers, so a mouse or trackpad drag is turned into a stroke here.
@@ -857,245 +847,68 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         hideSelection()
     }
 
-    // MARK: Stamps, text, arcs
+    // MARK: Text boxes
 
-    private var selectedText: AnnotationMark? {
-        guard model.tool == .text, let id = selectedTextID else { return nil }
-        return model.marks.first { $0.id == id && $0.kind == .text }
-    }
-
-    /// forScore's blue ⋯ button beside a selected text box: Format…, Layers…, Delete….
-    private func updateTextHandle() {
-        guard let mark = selectedText else {
-            textMenuButton.removeFromSuperview()
-            textHandle.removeFromSuperview()
-            if model.tool != .text, selectedTextID != nil { selectedTextID = nil }
-            return
+    private func updateTextBoxes() {
+        guard bounds.width > 0 else { return }
+        let current = model.marks(layerID: layerID, page: page).filter { $0.kind == .text }
+        let ids = Set(current.compactMap(\.id))
+        if let activeID = activeTextBox?.mark.id, model.tool != .text || !ids.contains(activeID) {
+            finishInlineEdit()
         }
-        if textMenuButton.superview == nil {
-            textMenuButton.setImage(UIImage(systemName: "ellipsis.circle.fill"), for: .normal)
-            textMenuButton.tintColor = .systemBlue
-            textMenuButton.backgroundColor = .white
-            textMenuButton.layer.cornerRadius = 20
-            textMenuButton.accessibilityLabel = "Text options"
-            textMenuButton.accessibilityIdentifier = "annotation.text.more"
-            textMenuButton.showsMenuAsPrimaryAction = true
-            addSubview(textMenuButton)
+        for id in textBoxes.keys where !ids.contains(id) {
+            textBoxes.removeValue(forKey: id)?.removeFromSuperview()
         }
-        textMenuButton.menu = UIMenu(children: [
-            UIAction(title: "Format…", image: UIImage(systemName: "textformat")) { [weak self] _ in
-                guard let self, let mark = selectedText else { return }
-                presentTextFormat(mark, AnnotationRenderer.markBounds(mark).applying(toView))
-            },
-            textLayerMenu(),
-            UIMenu(title: "Delete…", image: UIImage(systemName: "trash"), children: [
-                UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
-                    guard let self, let mark = selectedText else { return }
-                    selectedTextID = nil
-                    model.deleteMark(mark)
-                },
-                UIAction(title: "Cancel", image: UIImage(systemName: "trash.slash")) { _ in },
-            ]),
-        ])
-        let box = AnnotationRenderer.markBounds(mark).applying(toView)
-        textMenuButton.frame = CGRect(x: box.maxX + 8, y: box.midY - 20, width: 40, height: 40)
-        if textHandle.superview == nil {
-            textHandle.backgroundColor = .white
-            textHandle.layer.cornerRadius = 14
-            textHandle.layer.borderColor = UIColor.systemBlue.cgColor
-            textHandle.layer.borderWidth = 3
-            textHandle.accessibilityLabel = "Move text"
-            textHandle.accessibilityIdentifier = "annotation.text.handle"
-            textHandle.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(handleTextDrag(_:))))
-            addSubview(textHandle)
-        }
-        textHandle.frame = CGRect(x: box.minX - 36, y: box.midY - 14, width: 28, height: 28)
-    }
-
-    @objc private func handleTextDrag(_ recognizer: UIPanGestureRecognizer) {
-        switch recognizer.state {
-        case .began:
-            guard let mark = selectedText else { return }
-            handleDrag = (mark, CGPoint(x: mark.x, y: mark.y))
-        case .changed:
-            guard let drag = handleDrag else { return }
-            let delta = recognizer.translation(in: self).applying(CGAffineTransform(scaleX: toPage.a, y: toPage.d))
-            model.previewMove(drag.mark, to: CGPoint(x: drag.origin.x + delta.x, y: drag.origin.y + delta.y))
-            updateTextHandle()
-        case .ended:
-            guard let drag = handleDrag, let moved = model.marks.first(where: { $0.id == drag.mark.id }) else { return }
-            model.moveMark(drag.mark, from: drag.origin, to: CGPoint(x: moved.x, y: moved.y))
-            handleDrag = nil
-        default:
-            handleDrag = nil
-        }
-    }
-
-    private func beginInlineEdit(_ mark: AnnotationMark?, at point: CGPoint) {
-        finishInlineEdit()
-        inlineEdit = (mark, point)
-        let size = (mark?.size ?? TextStyleDefaults.size) * toView.a
-        let family = mark?.fontFamily ?? TextStyleDefaults.family, style = mark?.fontStyle ?? TextStyleDefaults.style
-        textField.font = TextFont.font(family: family, style: style, size: size)
-        textField.textColor = (mark.map { RGBA(hex: $0.colour) } ?? TextStyleDefaults.colour).uiColor
-        textField.text = mark?.content ?? ""
-        textField.textAlignment = .center
-        textField.backgroundColor = UIColor(white: 0.88, alpha: 0.92)
-        textField.layer.borderWidth = 0
-        textField.autocapitalizationType = .sentences
-        textField.returnKeyType = .done
-        textField.accessibilityIdentifier = "annotation.text.field"
-        textField.delegate = self
-        textField.inputAccessoryView = textAccessoryBar()
-        let centre = point.applying(toView)
-        let width = max(220, ((mark?.content ?? "") as NSString).size(withAttributes: [.font: textField.font as Any]).width + 60)
-        textField.frame = CGRect(x: centre.x - width / 2, y: centre.y - size * 0.8, width: width, height: size * 1.6)
-        addSubview(textField)
-        installTypingHandles()
-        textField.becomeFirstResponder()
-    }
-
-    /// forScore shows its white move (left) and width (right) circles while the text is still being typed.
-    private func installTypingHandles() {
-        for (handle, label, id, selector) in [
-            (typingMoveHandle, "Move text box", "annotation.text.typingMove", #selector(typingMoveDrag(_:))),
-            (typingResizeHandle, "Resize text box", "annotation.text.typingResize", #selector(typingResizeDrag(_:))),
-        ] {
-            if handle.superview == nil {
-                handle.backgroundColor = .white
-                handle.layer.cornerRadius = 14
-                handle.layer.borderColor = UIColor.systemBlue.cgColor
-                handle.layer.borderWidth = 3
-                handle.accessibilityLabel = label
-                handle.accessibilityIdentifier = id
-                handle.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: selector))
-                addSubview(handle)
-            }
-        }
-        placeTypingHandles()
-    }
-
-    private func placeTypingHandles() {
-        let box = textField.frame
-        typingMoveHandle.frame = CGRect(x: box.minX - 14, y: box.midY - 14, width: 28, height: 28)
-        typingResizeHandle.frame = CGRect(x: box.maxX - 14, y: box.midY - 14, width: 28, height: 28)
-    }
-
-    @objc private func typingMoveDrag(_ recognizer: UIPanGestureRecognizer) {
-        if recognizer.state == .began { typingDragOrigin = textField.frame }
-        let delta = recognizer.translation(in: self)
-        textField.frame = typingDragOrigin.offsetBy(dx: delta.x, dy: delta.y)
-        if let edit = inlineEdit {
-            inlineEdit = (edit.mark, CGPoint(x: textField.frame.midX, y: textField.frame.midY).applying(toPage))
-        }
-        placeTypingHandles()
-    }
-
-    @objc private func typingResizeDrag(_ recognizer: UIPanGestureRecognizer) {
-        if recognizer.state == .began { typingDragOrigin = textField.frame }
-        let width = max(80, typingDragOrigin.width + recognizer.translation(in: self).x)
-        textField.frame = CGRect(x: typingDragOrigin.minX, y: typingDragOrigin.minY, width: width, height: typingDragOrigin.height)
-        placeTypingHandles()
-    }
-
-    /// forScore keeps layers, format, delete and done above the keyboard while a text box is being edited.
-    private func textLayerMenu() -> UIMenu {
-        let options = (model.scoreLayers + model.pageLayers(page)).compactMap { layer -> UIAction? in
-            guard let id = layer.id else { return nil }
-            return UIAction(title: layer.name, state: id == layerID ? .on : .off) { [weak self] _ in
-                guard let self else { return }
-                finishInlineEdit()
-                if let mark = selectedText { model.assign(mark, to: id) }
-                model.select(layer)
-            }
-        }
-        return UIMenu(title: "Layers", image: UIImage(systemName: "square.3.layers.3d"), children: options)
-    }
-
-    private func textAccessoryBar() -> UIToolbar {
-        let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
-        func item(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> UIBarButtonItem {
-            let button = UIBarButtonItem(image: UIImage(systemName: symbol), primaryAction: UIAction { _ in action() })
-            button.accessibilityLabel = label
-            button.accessibilityIdentifier = "annotation.text.bar.\(label.lowercased())"
-            return button
-        }
-        let layers = UIBarButtonItem(image: UIImage(systemName: "square.3.layers.3d"), menu: textLayerMenu())
-        layers.accessibilityLabel = "Layers"
-        layers.accessibilityIdentifier = "annotation.text.bar.layers"
-        bar.items = [
-            UIBarButtonItem(systemItem: .flexibleSpace),
-            layers,
-            item("textformat", "Format") { [weak self] in
-                guard let self else { return }
-                if textField.text?.isEmpty ?? true, inlineEdit?.mark == nil {
-                    presentTextFormat(nil, textField.frame)
-                    return
+        for mark in current {
+            guard let id = mark.id else { continue }
+            let box: AnnotationTextBox
+            if let existing = textBoxes[id] {
+                box = existing
+            } else {
+                box = AnnotationTextBox(mark: mark, model: model)
+                box.onAction = { [weak self, weak box] action in
+                    guard let self, let box else { return }
+                    handleTextAction(action, in: box)
                 }
-                finishInlineEdit()
-                if let mark = selectedText { presentTextFormat(mark, AnnotationRenderer.markBounds(mark).applying(toView)) }
-            },
-            item("trash", "Delete") { [weak self] in self?.discardInlineEdit() },
-            item("checkmark", "Done") { [weak self] in self?.finishInlineEdit() },
-        ]
-        return bar
+                textBoxes[id] = box
+                addSubview(box)
+            }
+            box.update(mark, scale: toView.a, handles: model.tool == .text)
+            if model.tool == .text { bringSubviewToFront(box) }
+            else { insertSubview(box, belowSubview: touchLayer) }
+        }
+        if let activeTextBox { bringSubviewToFront(activeTextBox) }
     }
 
-    /// Re-reads the saved default style into the text box being typed after the Format popover changed it.
-    func refreshInlineStyle() {
-        guard inlineEdit?.mark == nil else { return }
-        textField.font = TextFont.font(
-            family: TextStyleDefaults.family, style: TextStyleDefaults.style, size: TextStyleDefaults.size * toView.a)
-        textField.textColor = TextStyleDefaults.colour.uiColor
-    }
-
-    private func discardInlineEdit() {
-        guard let edit = inlineEdit else { return }
-        textField.text = edit.mark?.content ?? ""
-        finishInlineEdit()
-        if let mark = edit.mark {
-            selectedTextID = nil
+    private func handleTextAction(_ action: AnnotationTextBox.Action, in box: AnnotationTextBox) {
+        let mark = box.mark
+        guard model.tool == .text, mark.layerID == model.activeLayerID,
+              mark.page == model.editingPage, model.marks.contains(mark) else { return }
+        switch action {
+        case .edit:
+            finishInlineEdit()
+            activeTextBox = box
+            bringSubviewToFront(box)
+            box.setActive(true)
+        case .delete:
+            finishInlineEdit()
             model.deleteMark(mark)
+        case .format, .layers:
+            presentTextPopover(action, mark, box.frame)
+        case .done:
+            finishInlineEdit()
         }
     }
 
     private func finishInlineEdit() {
-        guard let edit = inlineEdit else { return }
-        inlineEdit = nil
-        let text = textField.text ?? ""
-        textField.delegate = nil
-        textField.removeFromSuperview()
-        typingMoveHandle.removeFromSuperview()
-        typingResizeHandle.removeFromSuperview()
-        if let mark = edit.mark {
-            if text != mark.content { model.updateMark(mark, content: text) }
-            if abs(edit.point.x - mark.x) > 0.5 || abs(edit.point.y - mark.y) > 0.5 {
-                model.moveMark(mark, from: CGPoint(x: mark.x, y: mark.y), to: edit.point)
-            }
-        } else if !text.isEmpty {
-            model.addMark(kind: .text, content: text, at: edit.point, size: TextStyleDefaults.size, colour: TextStyleDefaults.colour)
-            selectedTextID = model.marks.last?.id
-        }
+        let box = activeTextBox
+        activeTextBox = nil
+        box?.setActive(false)
     }
 
-    func textField(_ field: UITextField, shouldChangeCharactersIn range: NSRange, replacementString replacement: String) -> Bool {
-        guard UserDefaults.standard.object(forKey: "setting.annotationDoubleSpacePeriod") as? Bool == false,
-              replacement == ". ", range.length == 1, let current = field.text,
-              let previous = Range(range, in: current), current[previous] == " " else { return true }
-        field.text = current.replacingCharacters(in: previous, with: "  ")
-        if let cursor = field.position(from: field.beginningOfDocument, offset: range.location + 2) {
-            field.selectedTextRange = field.textRange(from: cursor, to: cursor)
-        }
-        return false
-    }
-
-    func textFieldShouldReturn(_ field: UITextField) -> Bool {
-        finishInlineEdit()
-        return true
-    }
+    // MARK: Stamps, text, arcs
 
     @objc private func handleTap(_ recognizer: UITapGestureRecognizer) {
-        if inlineEdit != nil, model.tool != .text { finishInlineEdit() }
         if model.tool == .lasso {
             let location = recognizer.location(in: self)
             if selectionContains(location) {
@@ -1109,27 +922,15 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         let point = recognizer.location(in: self).applying(toPage)
         switch model.tool {
         case .text:
-            if let existing = model.mark(at: point) {
-                guard existing.kind == .text else {
-                    model.deleteMark(existing)
-                    return
-                }
-                guard selectedTextID == existing.id else {
-                    selectedTextID = existing.id
-                    return
-                }
-                beginInlineEdit(existing, at: CGPoint(x: existing.x, y: existing.y))
-                return
-            }
-            if inlineEdit != nil {
+            if isEditingText {
                 finishInlineEdit()
                 return
             }
-            if selectedTextID != nil {
-                selectedTextID = nil
-                return
-            }
-            beginInlineEdit(nil, at: point)
+            // Only the text boxes intercept taps. A stamp underneath remains intact.
+            guard let mark = model.addMark(kind: .text, content: "", at: point, size: TextStyleDefaults.size,
+                                           colour: TextStyleDefaults.colour), let id = mark.id,
+                  let box = textBoxes[id] else { return }
+            handleTextAction(.edit, in: box)
         case .preset:
             guard let preset = model.selectedPreset, preset.kind == .stamp else { return }
             model.addMark(kind: .stamp, content: preset.stamp, at: point, size: preset.width, colour: preset.colour, tinted: preset.tintsStamps)

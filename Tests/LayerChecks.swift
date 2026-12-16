@@ -152,6 +152,7 @@ func checkLayers() throws {
     try assertSaved(foreign, scoreID: 2)
     print("PASS: annotation sessions, copies, moves, IDs, stale tabs, score isolation, rollback and deletion")
     try checkPDFLayers()
+    try checkTextBoxes()
 }
 
 private func checkPDFLayers() throws {
@@ -232,4 +233,55 @@ private func checkPDFLayers() throws {
     let imported = try queue.read { try Int64.fetchAll($0, sql: "SELECT layerID FROM forScoreImportedLayer") }
     precondition(restored == edited && imported == [1])
     print("PASS: PDF layer upgrade, scope, ordering, visibility, IDs, import preservation and rollback")
+}
+
+private func checkTextBoxes() throws {
+    let queue = try DatabaseQueue()
+    var migrator = DatabaseMigrator()
+    ReaderMigrations.register(in: &migrator)
+    try queue.write { db in
+        try db.execute(sql: "CREATE TABLE score(id INTEGER PRIMARY KEY); INSERT INTO score VALUES (1)")
+    }
+    try migrator.migrate(queue, upTo: "reader-pdf-layer")
+    try queue.write { db in
+        try db.execute(sql: """
+            INSERT INTO annotationLayer(id, scoreID, page, name, createdAt) VALUES (1, 1, 0, 'Layer', CURRENT_TIMESTAMP);
+            INSERT INTO annotationMark(layerID, page, kind, content, x, y, size, colour) VALUES
+                (1, 0, 'text', 'Legacy', 100, 75, 16, '#000000'),
+                (1, 0, 'stamp', 'note', 100, 75, 32, '#000000');
+            """)
+    }
+    try migrator.migrate(queue)
+    let store = AnnotationStore(dbQueue: queue)
+    let before = try store.loadCurrent(scoreID: 1)
+    precondition(before.marks.count == 2 && before.marks.allSatisfy { $0.textWidth == nil })
+    var draft = before
+    draft.marks.append(AnnotationMark(id: -1, layerID: 1, page: 0, kind: .text, content: "",
+                                      x: 100, y: 75, size: 21, colour: "#000000", textWidth: 209))
+    let blank = try store.commit(scoreID: 1, replacing: before, with: draft).snapshot
+    precondition(blank.marks.count == 3 && blank.marks[2].content.isEmpty && blank.marks[2].textWidth == 209)
+    var resized = blank
+    resized.marks[2].content = "Repeat softly\n\n𝄞  C♯\n"
+    resized.marks[2].textWidth = 88.75
+    resized.marks[2].x += 40
+    _ = try store.commit(scoreID: 1, replacing: blank, with: resized)
+    let reopened = try store.loadCurrent(scoreID: 1)
+    precondition(reopened == resized && Array(reopened.marks.prefix(2)) == before.marks)
+    do {
+        _ = try store.commit(scoreID: 1, replacing: blank, with: before)
+        preconditionFailure("Stale editor replaced a resized text box")
+    } catch AnnotationStore.CommitError.stale {}
+    for index in [1, 2] {
+        var invalid = reopened
+        invalid.marks[index].textWidth = index == 1 ? 100 : 0
+        do {
+            _ = try store.commit(scoreID: 1, replacing: reopened, with: invalid)
+            preconditionFailure("Invalid box width accepted")
+        } catch let error as DatabaseError {
+            precondition(error.resultCode == .SQLITE_CONSTRAINT)
+        }
+    }
+    let restored = try store.commit(scoreID: 1, replacing: reopened, with: blank)
+    precondition(restored.snapshot == blank)
+    print("PASS: text migration, blank and multiline boxes, resize, stale writes and stamp preservation")
 }

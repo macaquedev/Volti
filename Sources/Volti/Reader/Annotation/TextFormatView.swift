@@ -1,103 +1,186 @@
 import SwiftUI
 
-/// forScore's text Format popover: font, style, size and colour applied live to one text box.
-struct TextFormatView: View {
-    let mark: AnnotationMark?
-    var onDefaultsChange: () -> Void = {}
-    let annotations: AnnotationModel
-    @State private var family: String
-    @State private var style: String
-    @State private var size: Double
-    @State private var colour: String
-
-    static let sizes: [Double] = [11, 12, 14, 16, 18, 20, 24, 32]
-    static let colours: [RGBA] = [
-        .black, RGBA(red: 0.5, green: 0.5, blue: 0.5), .red,
-        RGBA(red: 0.95, green: 0.55, blue: 0.1), RGBA(red: 0.1, green: 0.6, blue: 0.2), .blue,
-    ]
-
-    private static func nearestSize(toUnits units: Double) -> Double {
-        let points = units / TextStyleDefaults.unitsPerPoint
-        return sizes.min { abs($0 - points) < abs($1 - points) } ?? 16
+/// All four columns share one selection band. Changing the family or style
+/// also changes the sample face used to draw the other columns.
+final class TextFormatView: UIViewController, UIPickerViewDelegate, UIPickerViewDataSource {
+    private enum Column: Int, CaseIterable {
+        case family, style, size, colour
+        var fraction: CGFloat { [0.41, 0.21, 0.23, 0.15][rawValue] }
     }
 
-    init(mark: AnnotationMark?, annotations: AnnotationModel, onDefaultsChange: @escaping () -> Void = {}) {
+    private static let sizes: [Double] = [9, 10, 11, 12, 14, 16, 18, 20, 24, 32, 48]
+    private static let palette = [
+        "000000", "666666", "B2B2B2", "CC3333", "803380", "3333CC",
+        "338080", "33CC33", "CCCC33", "FF9919", "CC3380",
+    ].map { RGBA(hex: $0) }
+
+    private let mark: AnnotationMark
+    private let annotations: AnnotationModel
+    private let picker = UIPickerView()
+    private var family: String
+    private var styles: [String]
+    private var style: String
+    private var size: Double
+    private var colours = palette
+    private var colour: RGBA
+
+    init(mark: AnnotationMark, annotations: AnnotationModel) {
         self.mark = mark
         self.annotations = annotations
-        self.onDefaultsChange = onDefaultsChange
-        _family = State(initialValue: mark?.fontFamily ?? TextStyleDefaults.family)
-        _style = State(initialValue: mark?.fontStyle ?? TextStyleDefaults.style)
-        _size = State(initialValue: Self.nearestSize(toUnits: mark?.size ?? TextStyleDefaults.size))
-        _colour = State(initialValue: mark?.colour ?? TextStyleDefaults.colour.hex)
+        family = mark.fontFamily
+        styles = TextFont.styles(of: mark.fontFamily)
+        style = mark.fontStyle
+        let points = mark.size / TextStyleDefaults.unitsPerPoint(for: mark)
+        size = Self.sizes.min { abs($0 - points) < abs($1 - points) } ?? TextStyleDefaults.defaultPoints
+        colour = RGBA(hex: mark.colour)
+        super.init(nibName: nil, bundle: nil)
+        if !colours.contains(colour) { colours.append(colour) }
+        preferredContentSize = CGSize(width: 500, height: 268)
+        overrideUserInterfaceStyle = Theme.annotationBarScheme == .light ? .light : .dark
     }
 
-    var body: some View {
-        VStack(spacing: 14) {
-            HStack(spacing: 0) {
-                Picker("Font", selection: $family) {
-                    ForEach(TextFont.families, id: \.self) { name in
-                        Text(name).font(Font(TextFont.font(family: name, style: TextFont.defaultStyle, size: 17))).tag(name)
-                    }
-                }
-                .pickerStyle(.wheel)
-                .frame(width: 180)
-                .accessibilityIdentifier("text.family")
-                Picker("Style", selection: $style) {
-                    ForEach(TextFont.styles(of: family), id: \.self) { name in Text(name).tag(name) }
-                }
-                .pickerStyle(.wheel)
-                .frame(width: 130)
-                .accessibilityIdentifier("text.style")
-                Picker("Size", selection: $size) {
-                    ForEach(Self.sizes, id: \.self) { value in Text("\(Int(value))").tag(value) }
-                }
-                .pickerStyle(.wheel)
-                .frame(width: 50)
-                .accessibilityIdentifier("text.size")
-            }
-            .frame(height: 140)
-            .onChange(of: family) { _, newFamily in
-                if !TextFont.styles(of: newFamily).contains(style) { style = TextFont.styles(of: newFamily).first ?? TextFont.defaultStyle }
-                apply()
-            }
-            .onChange(of: style) { _, _ in apply() }
-            .onChange(of: size) { _, _ in apply() }
-            HStack(spacing: 14) {
-                ForEach(Self.colours, id: \.hex) { option in
-                    Button { colour = option.hex; apply() } label: {
-                        Circle().fill(option.color).frame(width: 30, height: 30)
-                            .overlay(Circle().stroke(Color.accentColor, lineWidth: option.hex == colour ? 3 : 0).padding(-4))
-                    }
-                    .accessibilityIdentifier("text.colour.\(option.hex)")
-                }
-            }
-            Button("Make Default Style") { TextStyleDefaults.save(size: size, colour: colour, family: family, style: style) }
-                .buttonStyle(.borderedProminent)
-                .accessibilityIdentifier("text.makeDefault")
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        var config = UIButton.Configuration.filled()
+        config.title = "Make Default Style"
+        config.baseForegroundColor = .white
+        config.baseBackgroundColor = .black.withAlphaComponent(0.28)
+        config.cornerStyle = .capsule
+        let save = UIButton(configuration: config, primaryAction: UIAction { [weak self] _ in
+            guard let self else { return }
+            TextStyleDefaults.save(size: size, colour: colour.hex, family: family, style: style)
+        })
+        save.accessibilityIdentifier = "text.makeDefault"
+        picker.dataSource = self
+        picker.delegate = self
+        picker.accessibilityIdentifier = "text.format"
+        for child in [save, picker] as [UIView] {
+            child.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(child)
         }
-        .padding(20)
-        .frame(width: 400)
+        NSLayoutConstraint.activate([
+            save.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -10),
+            save.topAnchor.constraint(equalTo: view.topAnchor, constant: 10),
+            save.heightAnchor.constraint(equalToConstant: 44),
+            save.widthAnchor.constraint(equalToConstant: 180),
+            picker.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            picker.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            picker.topAnchor.constraint(equalTo: save.bottomAnchor, constant: 8),
+            picker.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        select(.family, TextFont.families.firstIndex(of: family))
+        select(.style, styles.firstIndex(of: style))
+        select(.size, Self.sizes.firstIndex(of: size))
+        select(.colour, colours.firstIndex(of: colour))
     }
 
-    private func apply() {
-        guard let current else {
-            TextStyleDefaults.save(size: size, colour: colour, family: family, style: style)
-            onDefaultsChange()
-            return
+    private func select(_ column: Column, _ index: Int?) {
+        picker.selectRow(index ?? 0, inComponent: column.rawValue, animated: false)
+    }
+
+    func numberOfComponents(in pickerView: UIPickerView) -> Int { Column.allCases.count }
+
+    func pickerView(_ pickerView: UIPickerView, numberOfRowsInComponent component: Int) -> Int {
+        switch Column.allCases[component] {
+        case .family: TextFont.families.count
+        case .style: styles.count
+        case .size: Self.sizes.count
+        case .colour: colours.count
         }
-        annotations.restyleMark(current, size: size * TextStyleDefaults.unitsPerPoint, colour: RGBA(hex: colour), family: family, style: style)
     }
 
-    private var current: AnnotationMark? {
-        guard let mark else { return nil }
-        return annotations.marks.first { $0.id == mark.id } ?? mark
+    func pickerView(_ pickerView: UIPickerView, widthForComponent component: Int) -> CGFloat {
+        (pickerView.bounds.width - 20) * Column.allCases[component].fraction
+    }
+
+    func pickerView(_ pickerView: UIPickerView, rowHeightForComponent component: Int) -> CGFloat { 22 }
+
+    func pickerView(_ pickerView: UIPickerView, viewForRow row: Int, forComponent component: Int,
+                    reusing view: UIView?) -> UIView {
+        let column = Column.allCases[component]
+        let sample = view as? Sample ?? Sample()
+        let label = sample.label
+        label.accessibilityIdentifier = "text.\(column)"
+        label.textAlignment = .left
+        label.textColor = colour.uiColor
+        label.adjustsFontSizeToFitWidth = column == .family || column == .style
+        switch column {
+        case .family:
+            let name = TextFont.families[row]
+            label.font = TextFont.font(family: name, style: style, size: 16)
+            label.text = name
+        case .style:
+            label.font = TextFont.font(family: family, style: styles[row], size: 16)
+            label.text = styles[row]
+        case .size:
+            let points = Self.sizes[row]
+            label.font = TextFont.font(family: family, style: style, size: points)
+            label.text = String(Int(points))
+        case .colour:
+            label.font = .systemFont(ofSize: 25)
+            label.textAlignment = .center
+            label.textColor = colours[row].uiColor
+            label.text = "●"
+        }
+        label.accessibilityLabel = column == .colour ? colours[row].hex : label.text
+        sample.setNeedsLayout()
+        return sample
+    }
+
+    /// A 48-point sample deliberately extends past the picker's 22-point row.
+    private final class Sample: UIView {
+        let label = UILabel()
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            addSubview(label)
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            let height = max(bounds.height, ceil(label.font.lineHeight))
+            label.frame = bounds.insetBy(dx: 0, dy: (bounds.height - height) / 2)
+        }
+    }
+
+    func pickerView(_ pickerView: UIPickerView, didSelectRow row: Int, inComponent component: Int) {
+        let column = Column.allCases[component]
+        switch column {
+        case .family:
+            family = TextFont.families[row]
+            styles = TextFont.styles(of: family)
+            if !styles.contains(style) {
+                style = styles.contains(TextFont.defaultStyle) ? TextFont.defaultStyle : styles.first ?? TextFont.defaultStyle
+            }
+        case .style: style = styles[row]
+        case .size: size = Self.sizes[row]
+        case .colour: colour = colours[row]
+        }
+        if column != .size {
+            for other in [Column.family, .style, .size] where other != column {
+                pickerView.reloadComponent(other.rawValue)
+            }
+            if column == .family { select(.style, styles.firstIndex(of: style)) }
+        }
+        guard let current = annotations.marks.first(where: { $0.id == mark.id && $0.layerID == mark.layerID }) else { return }
+        annotations.restyleMark(current, size: size * TextStyleDefaults.unitsPerPoint(for: current),
+                                colour: colour, family: family, style: style)
     }
 }
 
 @MainActor
 enum TextStyleDefaults {
-    /// forScore sizes text in PDF points; a letter page is 612 points wide.
-    static let unitsPerPoint = Double(AnnotationSpace.width / AnnotationSpace.sheet.width)
+    /// A 16-point box has a 21⅓-point font on a 1024-point-wide page.
+    private static let boxUnitsPerPoint = Double(AnnotationSpace.width / 768)
+
+    static func unitsPerPoint(for mark: AnnotationMark) -> Double {
+        mark.textWidth == nil ? Double(AnnotationSpace.width / AnnotationSpace.sheet.width) : boxUnitsPerPoint
+    }
+
     static let defaultPoints = 16.0
     private static let sizeKey = "annotation.text.points"
     private static let colourKey = "annotation.text.colour"
@@ -106,7 +189,7 @@ enum TextStyleDefaults {
 
     static var size: Double {
         let stored = UserDefaults.standard.double(forKey: sizeKey)
-        return (stored > 0 ? stored : defaultPoints) * unitsPerPoint
+        return (stored > 0 ? stored : defaultPoints) * boxUnitsPerPoint
     }
 
     static var colour: RGBA {

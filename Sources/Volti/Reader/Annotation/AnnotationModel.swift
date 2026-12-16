@@ -177,7 +177,8 @@ final class AnnotationModel {
         return LayerContent(
             image: includingLive ? image(layerID: id, page: page) : nil,
             drawing: includingLive ? drawings[DrawingKey(layerID: id, page: page)] : nil,
-            marks: marks(layerID: id, page: page))
+            // The editor owns active text, including its live box and handles.
+            marks: marks(layerID: id, page: page).filter { includingLive || $0.kind != .text })
     }
 
     func overlayImage(frame: PageFrame, size: CGSize, scale: CGFloat, ink: InkLayer = .everything, editorShown: Bool = true) -> UIImage? {
@@ -478,23 +479,33 @@ final class AnnotationModel {
 
     // MARK: Marks
 
-    func addMark(kind: AnnotationMark.Kind, content: String, at point: CGPoint, size: Double, colour: RGBA, tinted: Bool? = nil) {
-        guard let layerID = activeLayerID else { return }
+    @discardableResult
+    func addMark(kind: AnnotationMark.Kind, content: String, at point: CGPoint, size: Double,
+                 colour: RGBA, tinted: Bool? = nil) -> AnnotationMark? {
+        guard let layerID = activeLayerID, activeLayer?.isVisible == true else { return nil }
+        let text = kind == .text
         let mark = AnnotationMark(
             id: draftID(), layerID: layerID, page: editingPage, kind: kind, content: content,
-            x: point.x, y: point.y, size: size, colour: colour.hex,
-            fontFamily: kind == .text ? TextStyleDefaults.family : TextFont.defaultFamily,
-            fontStyle: kind == .text ? TextStyleDefaults.style : TextFont.defaultStyle,
-            tinted: tinted)
+            x: point.x, y: text ? point.y - AnnotationTextLayout.handleY : point.y, size: size, colour: colour.hex,
+            fontFamily: text ? TextStyleDefaults.family : TextFont.defaultFamily,
+            fontStyle: text ? TextStyleDefaults.style : TextFont.defaultStyle,
+            tinted: tinted, textWidth: text ? AnnotationTextLayout.defaultWidth : nil)
         restoreMark(mark)
+        return mark
     }
 
-    func updateMark(_ mark: AnnotationMark, content: String) {
-        guard let index = marks.firstIndex(where: { $0.id == mark.id }) else { return }
-        let previous = marks[index]
-        marks[index].content = content
-        registerUndo { $0.updateMark(previous, content: previous.content) }
+    /// A drag, keystroke or format change may arrive after an undo or a layer
+    /// switch. Only replace the exact version that produced the edit.
+    @discardableResult
+    func editText(_ mark: AnnotationMark, replacingWith updated: AnnotationMark) -> Bool {
+        guard mark.kind == .text, updated.kind == .text, updated.id == mark.id,
+              updated.layerID == mark.layerID, updated.page == mark.page,
+              let index = marks.firstIndex(of: mark) else { return false }
+        guard mark != updated else { return true }
+        marks[index] = updated
+        registerUndo { $0.editText(updated, replacingWith: mark) }
         marksChanged()
+        return true
     }
 
     /// Moves a mark without persisting, for a drag in progress.
@@ -514,19 +525,21 @@ final class AnnotationModel {
     }
 
     func restyleMark(_ mark: AnnotationMark, size: Double, colour: RGBA, family: String, style: String) {
-        guard let index = marks.firstIndex(where: { $0.id == mark.id }) else { return }
-        let previous = marks[index]
-        marks[index].size = size
-        marks[index].colour = colour.hex
-        marks[index].fontFamily = family
-        marks[index].fontStyle = style
-        registerUndo {
-            $0.restyleMark(previous, size: previous.size, colour: RGBA(hex: previous.colour), family: previous.fontFamily, style: previous.fontStyle)
-        }
-        marksChanged()
+        var updated = mark
+        updated.size = size
+        updated.colour = colour.hex
+        updated.fontFamily = family
+        updated.fontStyle = style
+        editText(mark, replacingWith: updated)
     }
 
-    func assign(_ mark: AnnotationMark, to layerID: Int64) {
+    func assignText(_ mark: AnnotationMark, to layer: AnnotationLayer?) {
+        guard mark.kind == .text, mark.page == editingPage, mark.layerID == activeLayerID,
+              marks.contains(mark), let id = (layer ?? ensurePDFLayer()).id else { return }
+        assign(mark, to: id)
+    }
+
+    private func assign(_ mark: AnnotationMark, to layerID: Int64) {
         guard let index = marks.firstIndex(where: { $0.id == mark.id }),
               layers.contains(where: { $0.id == layerID && ($0.isScoreLayer || $0.page == mark.page) }) else { return }
         let previous = marks[index].layerID
@@ -548,11 +561,6 @@ final class AnnotationModel {
         marks.insert(mark, at: min(index ?? marks.count, marks.count))
         registerUndo { $0.deleteMark(mark) }
         marksChanged()
-    }
-
-    func mark(at point: CGPoint) -> AnnotationMark? {
-        guard let layerID = activeLayerID else { return nil }
-        return marks(layerID: layerID, page: editingPage).last { AnnotationRenderer.markBounds($0).contains(point) }
     }
 
     private func registerUndo(_ action: @escaping @MainActor (AnnotationModel) -> Void) {

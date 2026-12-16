@@ -19,6 +19,7 @@ struct PDFAnnotationDraft: Sendable {
     var inkList: [[CGPoint]] = []
     var lineWidth: Double?
     var fontSize: Double?
+    var fontFamily: String?
     var stampName: String?
 }
 
@@ -196,8 +197,15 @@ enum PDFAnnotationWriter {
         case .freeText:
             let colour = (draft.colour ?? [0, 0, 0]).map { PDFSerializer.format($0) }.joined(separator: " ")
             let size = PDFSerializer.format(((draft.fontSize ?? 12) * scale * 100).rounded() / 100)
-            annotation["DA"] = .text("\(colour) rg /Helv \(size) Tf")
-            annotation["Q"] = .integer(1)
+            // AP preserves the exact face. Editors regenerate text using a
+            // standard PDF font, so retain Courier and Times when available.
+            let font = switch draft.fontFamily {
+            case "Courier", "Courier New": "Cour"
+            case "Times", "Times New Roman": "TiRo"
+            default: "Helv"
+            }
+            annotation["DA"] = .text("\(colour) rg /\(font) \(size) Tf")
+            annotation["Q"] = .integer(0)
             annotation["BS"] = .dictionary(PDFDictionary(["W": .integer(0)]))
         case .stamp:
             if let name = draft.stampName { annotation["Name"] = .name(name) }

@@ -109,6 +109,8 @@ def check_geometry(doc):
     page = doc[0]
     text = page.load_annot("volti:8:0:text")
     assert text.type[1] == "FreeText" and text.info["content"] == "Après le refrain ♯"
+    assert "/TiRo 14 Tf" in doc.xref_get_key(text.xref, "DA")[1]
+    assert doc.xref_get_key(text.xref, "Q") == ("int", "0"), "Edited text should stay left aligned"
     assert layers[text.get_oc()]["name"] == "Directions"
     stamp = page.load_annot("volti:7:0:stamp")
     assert stamp.type[1] == "Stamp" and stamp.info["content"] == "Cue" and stamp.info["name"] == "Approved"
@@ -135,6 +137,7 @@ def check_visibility(path):
         page = doc[0]
         text = page.load_annot("volti:8:0:text")
         assert text.info["content"] == "Again"
+        assert "/TiRo" in doc.xref_get_key(text.xref, "DA")[1], "Times family lost on edit"
         pixels = page.get_pixmap(clip=text.rect).samples
         assert min(pixels) < 100 and pixels.count(255) > len(pixels) // 2, "Unreadable edited FreeText"
 

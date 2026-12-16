@@ -35,7 +35,7 @@ struct PDFExportChecks {
             subtype: .freeText, name: "volti:8:0:text", layerID: 8, page: 0,
             bounds: CGRect(x: 110, y: 360, width: 300, height: 60),
             appearance: PDFAppearanceDraft(content: Data("110 360 300 60 re S".utf8)),
-            contents: "Après le refrain ♯", colour: [0, 0, 0], fontSize: 28))
+            contents: "Après le refrain ♯", colour: [0, 0, 0], fontSize: 28, fontFamily: "Times New Roman"))
         export.annotations.append(PDFAnnotationDraft(
             subtype: .stamp, name: "volti:7:0:stamp", layerID: 7, page: 0,
             bounds: CGRect(x: 140, y: 500, width: 50, height: 50),

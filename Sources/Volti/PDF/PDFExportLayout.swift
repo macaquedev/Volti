@@ -96,6 +96,10 @@ struct PDFExportLayout {
             })
         }
         if scale != 1 {
+            if source["Subtype"]?.name == "FreeText", let appearance = file.resolve(source["DA"]).stringData,
+               let adjusted = scaledTextAppearance(appearance) {
+                result["DA"] = .string(adjusted)
+            }
             for key in ["Border", "RD"] {
                 if let widths = file.resolve(source[key]).array { result[key] = convert(widths, translate: false) }
             }
@@ -105,6 +109,37 @@ struct PDFExportLayout {
                 result["BS"] = .dictionary(border)
             }
         }
+        return result
+    }
+
+    /// Rect scales the visible AP, but a PDF editor rebuilds the text using
+    /// the font size operand of Tf in DA. Leave all other operands untouched.
+    private func scaledTextAppearance(_ data: Data) -> Data? {
+        var lexer = PDFLexer(bytes: Array(data))
+        var result = Data()
+        var copied = 0
+        while !lexer.atEnd {
+            lexer.skipWhitespace()
+            guard !lexer.atEnd else { break }
+            if !lexer.peekKeyword().isEmpty {
+                _ = lexer.keyword()
+                continue
+            }
+            // Skip complete objects, including strings which can contain "Tf".
+            guard let value = try? lexer.parseValue() else { return nil }
+            guard value.name != nil else { continue }
+            lexer.skipWhitespace()
+            let start = lexer.position
+            guard let size = (try? lexer.parseValue())?.double, size > 0, (size * scale).isFinite else { continue }
+            let end = lexer.position
+            lexer.skipWhitespace()
+            guard lexer.peekKeyword() == "Tf" else { continue }
+            result.append(contentsOf: lexer.bytes[copied..<start])
+            result.append(contentsOf: PDFSerializer.format(size * scale).utf8)
+            copied = end
+        }
+        guard copied > 0 else { return nil }
+        result.append(contentsOf: lexer.bytes[copied...])
         return result
     }
 }

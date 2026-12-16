@@ -101,5 +101,11 @@ enum ReaderMigrations {
                     WHERE isPDFLayer = 1;
                 """)
         }
+        migrator.registerMigration("reader-text-width") { db in
+            try db.execute(sql: """
+                ALTER TABLE annotationMark ADD COLUMN textWidth REAL
+                    CHECK (textWidth IS NULL OR (kind = 'text' AND textWidth > 0))
+                """)
+        }
     }
 }

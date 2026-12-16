@@ -85,18 +85,13 @@ enum AnnotationRenderer {
     }
 
     static func draw(_ mark: AnnotationMark, transform: CGAffineTransform) {
-        let centre = CGPoint(x: mark.x, y: mark.y).applying(transform)
-        let size = mark.size * transform.a
-        let colour = RGBA(hex: mark.colour).uiColor
         switch mark.kind {
         case .text:
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: TextFont.font(family: mark.fontFamily, style: mark.fontStyle, size: size), .foregroundColor: colour,
-            ]
-            let text = NSAttributedString(string: mark.content, attributes: attributes)
-            let bounds = text.boundingRect(with: CGSize(width: 10_000, height: 10_000), options: [.usesLineFragmentOrigin], context: nil)
-            text.draw(at: CGPoint(x: centre.x - bounds.width / 2, y: centre.y - bounds.height / 2))
+            AnnotationTextLayout(mark).draw(transform: transform)
         case .stamp:
+            let centre = CGPoint(x: mark.x, y: mark.y).applying(transform)
+            let size = mark.size * transform.a
+            let colour = RGBA(hex: mark.colour).uiColor
             drawStamp(StampLibrary.stamp(id: mark.content), centre: centre, box: size, colour: colour, tinted: mark.tinted)
         }
     }
@@ -122,14 +117,8 @@ enum AnnotationRenderer {
     }
 
     static func markBounds(_ mark: AnnotationMark) -> CGRect {
-        let width: CGFloat
-        switch mark.kind {
-        case .text:
-            let font = mark.font
-            width = (mark.content as NSString).size(withAttributes: [.font: font]).width
-        case .stamp:
-            width = mark.size
-        }
-        return CGRect(x: mark.x - width / 2 - 8, y: mark.y - mark.size / 2 - 8, width: width + 16, height: mark.size + 16)
+        if mark.kind == .text { return AnnotationTextLayout(mark).box }
+        return CGRect(x: mark.x - mark.size / 2, y: mark.y - mark.size / 2, width: mark.size, height: mark.size)
+            .insetBy(dx: -8, dy: -8)
     }
 }

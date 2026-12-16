@@ -47,6 +47,8 @@ def fixture(path):
             ink.set_border(width=9)
             ink.update()
             doc.xref_set_key(ink.xref, "NM", f"(source-{index})")
+            text = page.add_freetext_annot((80, 510, 250, 545), "A tempo", fontname="Cour", fontsize=16)
+            doc.xref_set_key(text.xref, "NM", f"(volti:33:{index}:text)")
             highlight = page.add_highlight_annot(pdf.Rect(80, 430, 270, 454))
             doc.xref_set_key(highlight.xref, "NM", f"(highlight-{index})")
         doc.save(path, garbage=4, deflate=True)
@@ -101,6 +103,14 @@ def check_annotations(before, after, transform, mode):
         near(result.rect * after.rotation_matrix,
              source.rect * before.rotation_matrix * transform, context + " " + key + " rect")
         assert result.type == source.type
+        if source.type[1] == "FreeText":
+            # The appearance scales with Rect. The editor separately uses DA.
+            assert result.info["content"] == "A tempo"
+            appearance = after.parent.xref_get_key(result.xref, "DA")[1].split()
+            assert "/Cour" in appearance
+            size = float(appearance[appearance.index("Tf") - 1])
+            assert abs(size - 16 * transform.a) < .01, (context, size, transform.a)
+            continue
         ink = source.type[1] == "Ink"
         if ink:
             expected_width = source.border["width"] * transform.a

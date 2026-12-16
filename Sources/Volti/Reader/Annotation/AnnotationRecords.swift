@@ -69,6 +69,9 @@ struct AnnotationMark: Codable, Identifiable, Hashable, FetchableRecord, Mutable
     var fontStyle: String = TextFont.defaultStyle
     /// Stamps only. nil is a stamp made before tint could be switched off: glyphs tinted, images plain.
     var tinted: Bool?
+    /// New text boxes use a top-left origin and width in page units.
+    /// Imported and legacy text with no width stays centered at (x, y).
+    var textWidth: Double? = nil
 
     mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }

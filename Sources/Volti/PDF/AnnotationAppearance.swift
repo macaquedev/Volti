@@ -143,15 +143,17 @@ enum AnnotationAppearance {
         let centre = CGPoint(x: mark.x, y: mark.y)
         switch mark.kind {
         case .text:
-            let font = mark.font
-            guard var draft = glyphDraft(mark.content, font: font, centre: centre, colour: colour, multiline: true)
+            let layout = AnnotationTextLayout(mark)
+            guard var draft = glyphDraft(layout, font: mark.font, colour: colour)
                     ?? rasterDraft(mark, colour: colour) else { return nil }
+            draft.bounds = draft.bounds.union(layout.box)
             draft.subtype = .freeText
             draft.name = name
             draft.layerID = layerID
             draft.page = page
             draft.contents = mark.content
             draft.fontSize = mark.size
+            draft.fontFamily = mark.fontFamily
             draft.colour = [colour.red, colour.green, colour.blue]
             return draft
         case .stamp:
@@ -177,20 +179,12 @@ enum AnnotationAppearance {
         return draft(content: content, bounds: path.boundingBoxOfPath.insetBy(dx: -2, dy: -2), opacity: colour.alpha)
     }
 
-    /// Text as filled glyph outlines, laid out as `NSAttributedString.draw(at:)` lays it out.
-    private static func glyphDraft(_ text: String, font: UIFont, centre: CGPoint, colour: RGBA, multiline: Bool) -> PDFAnnotationDraft? {
-        let attributed = NSAttributedString(string: text, attributes: [.font: font])
-        let size: CGSize
-        if multiline {
-            size = attributed.boundingRect(with: CGSize(width: 10_000, height: 10_000), options: [.usesLineFragmentOrigin], context: nil).size
-        } else {
-            size = attributed.size()
-        }
-        let origin = CGPoint(x: centre.x - size.width / 2, y: centre.y - size.height / 2)
+    /// Outline the same visual lines as the editor while keeping the unwrapped
+    /// content in the editable FreeText dictionary.
+    private static func glyphDraft(_ layout: AnnotationTextLayout, font: UIFont, colour: RGBA) -> PDFAnnotationDraft? {
         let path = CGMutablePath()
-        var baseline = origin.y + font.ascender
-        for line in text.components(separatedBy: "\n") {
-            let ctLine = CTLineCreateWithAttributedString(NSAttributedString(string: line, attributes: [.font: font]))
+        for line in layout.lines where !line.text.isEmpty {
+            let ctLine = CTLineCreateWithAttributedString(NSAttributedString(string: line.text, attributes: [.font: font]))
             for run in CTLineGetGlyphRuns(ctLine) as? [CTRun] ?? [] {
                 let count = CTRunGetGlyphCount(run)
                 guard count > 0 else { continue }
@@ -201,7 +195,7 @@ enum AnnotationAppearance {
                 CTRunGetGlyphs(run, CFRange(location: 0, length: count), &glyphs)
                 CTRunGetPositions(run, CFRange(location: 0, length: count), &positions)
                 for (glyph, position) in zip(glyphs, positions) {
-                    var placement = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: origin.x + position.x, ty: baseline - position.y)
+                    var placement = CGAffineTransform(a: 1, b: 0, c: 0, d: -1, tx: line.baseline.x + position.x, ty: line.baseline.y - position.y)
                     if let outline = CTFontCreatePathForGlyph(runFont, glyph, &placement) {
                         path.addPath(outline)
                     } else if !isBlank(runFont, glyph) {
@@ -209,12 +203,9 @@ enum AnnotationAppearance {
                     }
                 }
             }
-            baseline += font.lineHeight
         }
         guard !path.isEmpty else { return nil }
-        let content = "\(rgb(colour)) rg\n\(operators(path)) f"
-        let bounds = path.boundingBoxOfPath.union(CGRect(origin: origin, size: size)).insetBy(dx: -2, dy: -2)
-        return draft(content: content, bounds: bounds, opacity: colour.alpha)
+        return glyphPathDraft(path, colour: colour)
     }
 
     private static func isBlank(_ font: CTFont, _ glyph: CGGlyph) -> Bool {
