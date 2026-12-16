@@ -47,10 +47,7 @@ struct Score: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistab
 extension Score {
     var isDeleted: Bool { deletedAt != nil }
 
-    var composerList: [String] {
-        guard let name = composer?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { return [] }
-        return [name]
-    }
+    var composerList: [String] { Self.values(in: composer) }
     var genreList: [String] { Self.values(in: genres) }
     var tagList: [String] { Self.values(in: tags) }
     var labelList: [String] { Self.values(in: labels) }
