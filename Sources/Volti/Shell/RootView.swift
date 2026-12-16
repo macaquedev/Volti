@@ -16,6 +16,7 @@ struct RootView: View {
         ZStack {
             Theme.reader.backdrop.ignoresSafeArea()
             ReaderStage().modifier(DockedSidebarInset())
+                .ignoresSafeArea(.keyboard)
             Rectangle()
                 .fill(Theme.reader.chromeDim)
                 .blendMode(.multiply)
@@ -23,6 +24,7 @@ struct RootView: View {
                 .opacity(shell.controlsVisible && !settings.performanceMode && !(tabs.active?.annotations?.isEditing ?? false) ? 1 : 0)
                 .allowsHitTesting(false)
             ChromeLayer().chromeSurface()
+                .ignoresSafeArea(.keyboard)
             MenuOverlay()
             if shell.showsScoreOptions, let model = tabs.active {
                 TitleMenu(model: model, mode: .overlay).chromeSurface()

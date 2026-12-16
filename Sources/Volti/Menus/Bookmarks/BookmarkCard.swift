@@ -71,7 +71,10 @@ struct BookmarkCard: View {
             preview
             Spacer(minLength: 24)
         }
-        .onAppear { titleFocused = true }
+        .task {
+            try? await Task.sleep(for: .milliseconds(450))
+            titleFocused = true
+        }
     }
 
     private var kindPicker: some View {

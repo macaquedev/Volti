@@ -38,13 +38,11 @@ struct PageThumbnail: View {
     @State private var image: UIImage?
 
     var body: some View {
-        ZStack {
-            Rectangle().fill(image == nil ? Theme.panel.thumbnailPlaceholder : Theme.page.paper)
-            if let image {
-                Image(uiImage: image).resizable().scaledToFit()
-            }
-        }
-        .frame(width: size.width, height: size.height)
+        Image(uiImage: image ?? UIImage())
+            .resizable()
+            .scaledToFit()
+            .frame(width: size.width, height: size.height)
+            .background(image == nil ? Theme.panel.thumbnailPlaceholder : Theme.page.paper)
         .task(id: "\(score.sha256)-\(page)") { await load() }
     }
 

@@ -20,6 +20,7 @@ struct MenuOverlay: View {
             }
             if isLeftSidebar {
                 LeftSidebar(width: shell.panels.sidebarWidth) { leftContent }
+                    .ignoresSafeArea(.keyboard, edges: shell.panels.panel == nil ? [] : .bottom)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .transition(.offset(x: -shell.panels.sidebarWidth))
                     .zIndex(1)

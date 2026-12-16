@@ -212,6 +212,7 @@ struct CenteredCard<Content: View>: View {
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
+        .ignoresSafeArea(.keyboard)
         .panelSurface()
     }
 }
