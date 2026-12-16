@@ -9,17 +9,50 @@ struct SetlistEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State private var placeholderName = ""
     @State private var askingPlaceholder = false
+    @State private var sort = EditorSort.manual
+    @State private var shuffleSeed = UInt64.random(in: .min ... .max)
 
     private var items: [SetlistItem] { library.items(in: setlist.id) }
+
+    private var shownItems: [SetlistItem] {
+        func title(_ item: SetlistItem) -> String {
+            library.score(id: item.scoreID)?.title ?? item.placeholderTitle ?? ""
+        }
+        switch sort {
+        case .manual: return items
+        case .title: return items.sorted { title($0).localizedStandardCompare(title($1)) == .orderedAscending }
+        case .fresh:
+            return items.sorted {
+                (library.score(id: $0.scoreID)?.lastOpenedAt ?? .distantPast)
+                    < (library.score(id: $1.scoreID)?.lastOpenedAt ?? .distantPast)
+            }
+        case .shuffle:
+            return items.sorted { Self.shuffleKey($0.id, shuffleSeed) < Self.shuffleKey($1.id, shuffleSeed) }
+        case .tempo:
+            return items.sorted {
+                switch (library.score(id: $0.scoreID)?.tempo, library.score(id: $1.scoreID)?.tempo) {
+                case let (lhs?, rhs?): lhs < rhs
+                case (nil, _?): false
+                case (_?, nil): true
+                case (nil, nil): false
+                }
+            }
+        }
+    }
+
+    private static func shuffleKey(_ id: Int64?, _ seed: UInt64) -> UInt64 {
+        (UInt64(bitPattern: id ?? 0) &+ seed) &* 0x9E37_79B9_7F4A_7C15
+    }
 
     var body: some View {
         HStack(spacing: 0) {
             currentPane
             Rectangle().fill(Theme.panel.separator).frame(width: 1).ignoresSafeArea()
-            ScorePickerPane(onAdd: add, onDone: { dismiss() })
+            ScorePickerPane(setlistID: setlist.id, added: Set(items.compactMap(\.scoreID)), onAdd: add, onDone: { dismiss() })
         }
         .background(Color.black.ignoresSafeArea())
         .panelSurface()
+        .onChange(of: sort) { if sort == .shuffle { shuffleSeed = .random(in: .min ... .max) } }
         .alert("Placeholder", isPresented: $askingPlaceholder) {
             TextField("Name", text: $placeholderName).alertTextField()
             Button("Cancel", role: .cancel) {}
@@ -41,9 +74,20 @@ struct SetlistEditor: View {
                             placeholderName = ""
                             askingPlaceholder = true
                         }
-                    } label: { PickerCapsuleIcon(symbol: "plus") }
+                    } label: { PickerCapsuleIcon(symbol: "plus.circle") }
                         .accessibilityLabel("Add")
                         .accessibilityIdentifier("menu.setlist.editor.add")
+                    Menu {
+                        Section("Sorting") {
+                            Picker("Sorting", selection: $sort) {
+                                ForEach(EditorSort.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                            }
+                        }
+                    } label: { PickerCapsuleIcon(symbol: "ellipsis.circle") }
+                        .menuOrder(.fixed)
+                        .tint(Theme.panel.primaryText)
+                        .accessibilityLabel("Sorting")
+                        .accessibilityIdentifier("menu.setlist.editor.sort")
                 }
             }
             .padding(.horizontal, 12)
@@ -54,7 +98,7 @@ struct SetlistEditor: View {
                     .padding(.bottom, 6)
                     .listRowSeparator(.hidden)
                     .panelListRow(insetLeading: 20)
-                ForEach(items) { item in
+                ForEach(shownItems) { item in
                     let score = library.score(id: item.scoreID)
                     Text(score?.title ?? item.placeholderTitle ?? "Missing score")
                         .font(.system(size: 17))
@@ -66,16 +110,16 @@ struct SetlistEditor: View {
                         .accessibilityIdentifier("menu.setlist.editor.row.\(score?.title ?? item.placeholderTitle ?? "missing")")
                 }
                 .onDelete { offsets in
-                    let ids = offsets.compactMap { items[$0].id }
+                    let ids = offsets.compactMap { shownItems[$0].id }
                     let collections = app.collections
                     Task { try? await collections.removeItems(ids: ids) }
                 }
-                .onMove { source, destination in
+                .onMove(perform: sort == .manual ? { source, destination in
                     var ids = items.compactMap(\.id)
                     ids.move(fromOffsets: source, toOffset: destination)
                     let collections = app.collections
                     Task { try? await collections.reorderItems(ids) }
-                }
+                } : nil)
             }
             .darkPanelList()
             .environment(\.editMode, .constant(.active))
@@ -101,7 +145,23 @@ struct SetlistEditor: View {
     }
 }
 
-private struct PickerCapsule<Content: View>: View {
+private enum EditorSort: String, CaseIterable, Identifiable {
+    case manual, title, fresh, shuffle, tempo
+
+    var id: String { rawValue }
+    var title: String { rawValue.capitalized }
+    var symbol: String {
+        switch self {
+        case .manual: "list.bullet"
+        case .title: "a.circle"
+        case .fresh: "arrow.up"
+        case .shuffle: "shuffle"
+        case .tempo: "metronome"
+        }
+    }
+}
+
+struct PickerCapsule<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -111,7 +171,7 @@ private struct PickerCapsule<Content: View>: View {
     }
 }
 
-private struct PickerCapsuleIcon: View {
+struct PickerCapsuleIcon: View {
     let symbol: String
 
     var body: some View {
@@ -123,125 +183,3 @@ private struct PickerCapsuleIcon: View {
     }
 }
 
-/// The score picker: a titled, indexed, sortable score list; tapping a row adds that score.
-struct ScorePickerPane: View {
-    let onAdd: ([Score]) -> Void
-    let onDone: () -> Void
-    @Environment(LibraryModel.self) private var library
-    @Environment(ViewingSettings.self) private var settings
-    @State private var segment = ScoresSegment.allScores
-    @State private var sort = ScoreSort.title
-    @State private var query = ""
-    @State private var findRevealed = false
-    @State private var derived = ScoreListDerived()
-
-    private static let segments: [SegmentItem<ScoresSegment>] = ScoresSegment.items.filter { !$0.id.isCategory }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            ScrollViewReader { proxy in
-                List {
-                    header
-                        .listRowSeparator(.hidden)
-                        .panelListRow(insetLeading: 20)
-                        .padding(.trailing, 20)
-                    if derived.sections.isEmpty {
-                        ForEach(derived.visible) { row($0) }
-                    } else {
-                        ForEach(derived.sections) { section in
-                            Section {
-                                ForEach(section.rows) { row($0) }
-                            } header: {
-                                PanelSectionHeader(title: section.letter)
-                                    .padding(.leading, 20)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(Color.black)
-                                    .listRowInsets(EdgeInsets())
-                            }
-                            .id(section.letter)
-                        }
-                    }
-                }
-                .darkPanelList()
-                .revealsFindOnPull($findRevealed)
-                .overlay(alignment: .trailing) {
-                    if !derived.sections.isEmpty, query.isEmpty {
-                        AlphabetIndexStrip(letters: derived.sections.map(\.letter)) { proxy.scrollTo($0, anchor: .top) }
-                            .padding(.trailing, 4)
-                            .padding(.vertical, 120)
-                    }
-                }
-            }
-        }
-        .onAppear(perform: recompute)
-        .onChange(of: library.scoresByTitle) { recompute() }
-        .onChange(of: query) { recompute() }
-        .onChange(of: sort) { recompute() }
-        .onChange(of: segment) { recompute() }
-    }
-
-    private var topBar: some View {
-        HStack(spacing: 10) {
-            Spacer()
-            PickerCapsule {
-                Button { onAdd(derived.visible) } label: { PickerCapsuleIcon(symbol: "checkmark.circle") }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Add All")
-                    .accessibilityIdentifier("menu.setlist.editor.addAll")
-                Menu {
-                    Section("Sorting") {
-                        Picker("Sorting", selection: $sort) {
-                            ForEach(ScoreSort.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                        }
-                    }
-                } label: { PickerCapsuleIcon(symbol: "ellipsis.circle") }
-                    .menuOrder(.fixed)
-                    .tint(Theme.panel.primaryText)
-                    .accessibilityLabel("More")
-            }
-            Button(action: onDone) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 22, weight: .regular))
-                    .foregroundStyle(Theme.panel.primaryText)
-                    .frame(width: 44, height: 44)
-                    .background(Theme.panel.accent, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Done")
-            .accessibilityIdentifier("menu.setlist.editor.done")
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 52)
-    }
-
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            SidebarTitle(title: segment.title)
-            if findRevealed || !query.isEmpty {
-                FindField(text: $query, identifier: "menu.setlist.editor.find")
-            }
-            IconSegmentBar(items: Self.segments, selection: $segment)
-        }
-        .padding(.top, 4)
-        .padding(.bottom, 10)
-    }
-
-    private func row(_ score: Score) -> some View {
-        Text(score.title)
-            .font(.system(size: 17))
-            .foregroundStyle(Theme.panel.primaryText)
-            .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-            .contentShape(Rectangle())
-            .rowAction { onAdd([score]) }
-            .accessibilityIdentifier("menu.setlist.editor.pick.\(score.title)")
-            .panelListRow(insetLeading: 20)
-            .padding(.trailing, 30)
-    }
-
-    private func recompute() {
-        derived = .make(
-            scores: library.scoresByTitle, sort: sort, recentOnly: segment == .recent, query: query,
-            filter: ScoreFilter(), groupsByLetter: settings.showSectionHeaders)
-    }
-}
