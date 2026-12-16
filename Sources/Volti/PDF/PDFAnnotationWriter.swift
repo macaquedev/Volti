@@ -28,6 +28,48 @@ struct PDFAnnotationDraft: Sendable {
     var fontFamily: String?
     var stampName: String?
     var clockwiseRotation = 0
+
+    static func editablePath(_ points: [CGPoint], trimStart: Bool, trimEnd: Bool, radius: CGFloat) -> [CGPoint] {
+        guard !points.isEmpty else { return [] }
+        var start = 0, end = points.count - 1
+        func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
+        if trimStart {
+            while start < end && distance(points[start], points[0]) < radius { start += 1 }
+        }
+        if trimEnd {
+            while end > start && distance(points[end], points[points.count - 1]) < radius { end -= 1 }
+        }
+        if start == end {
+            // Some editors drop one-vertex curves. A tiny distinct second
+            // vertex also survives the writer's rounding to PDF units.
+            let dot = points[(points.count - 1) / 2]
+            return [dot, CGPoint(x: dot.x + 0.01, y: dot.y)]
+        }
+
+        // Discard redundant samples on straight runs without joining spans.
+        // Keep sharp turns, including a reversal back along the same line.
+        var result = [points[start]]
+        var anchor = points[start]
+        var errorBound: CGFloat = 0
+        for i in (start + 1)..<end {
+            let here = points[i], next = points[i + 1]
+            let dx = next.x - anchor.x, dy = next.y - anchor.y
+            let x = here.x - anchor.x, y = here.y - anchor.y
+            let projection = dx * x + dy * y
+            // Replacing anchor…here with anchor…next moves any point on
+            // the previous segment by at most the distance of here to the
+            // new segment. Carry that bound across all discarded samples.
+            if projection > 0, projection < dx * dx + dy * dy {
+                errorBound += abs(dx * y - dy * x) / hypot(dx, dy)
+                if errorBound <= 0.05 { continue }
+            }
+            result.append(here)
+            anchor = here
+            errorBound = 0
+        }
+        result.append(points[end])
+        return result
+    }
 }
 
 /// A content stream in page space. With `opacity` below 1 or `multiply`, it is painted as a

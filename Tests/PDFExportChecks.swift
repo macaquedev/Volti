@@ -16,7 +16,38 @@ struct PDFExportChecks {
             colour: rgb, inkList: [points], lineWidth: 10)
     }
 
+    /// Editors redraw /InkList after a style change, without the original appearance.
+    static func checkEditablePaths() {
+        func path(_ points: [CGPoint], trim: Bool = false) -> [CGPoint] {
+            PDFAnnotationDraft.editablePath(points, trimStart: trim, trimEnd: trim, radius: 2)
+        }
+        let line = (0...10).map { CGPoint(x: $0, y: 0) }
+        precondition(path(line) == [line[0], line[10]])
+        precondition(path(line, trim: true) == [line[2], line[8]])
+        precondition(path(line + line.dropLast().reversed()) == [line[0], line[10], line[0]])
+        let dot = path([line[0]])
+        precondition(dot.count == 2 && dot[0] != dot[1])
+
+        // At a one-unit sample stride, checking only the newest point can
+        // flatten this whole arc, displacing its midpoint by eight units.
+        let arc = (0...800).map { i -> CGPoint in
+            let angle = Double(i) / 10_000
+            return CGPoint(x: 10_000 * sin(angle), y: 10_000 * (1 - cos(angle)))
+        }
+        let editable = path(arc)
+        precondition(editable.first == arc.first && editable.last == arc.last)
+        var segment = 0
+        for point in arc {
+            while point.x > editable[segment + 1].x { segment += 1 }
+            let a = editable[segment], b = editable[segment + 1]
+            let dx = b.x - a.x, dy = b.y - a.y
+            let error = abs(dx * (point.y - a.y) - dy * (point.x - a.x)) / hypot(dx, dy)
+            precondition(error <= 0.05, "Editable ink drifted from its appearance")
+        }
+    }
+
     static func main() throws {
+        checkEditablePaths()
         let input = URL(fileURLWithPath: CommandLine.arguments[1])
         let output = URL(fileURLWithPath: CommandLine.arguments[2])
         let bytes = try Data(contentsOf: input)

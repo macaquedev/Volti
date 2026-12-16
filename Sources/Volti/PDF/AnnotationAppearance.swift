@@ -67,8 +67,9 @@ enum AnnotationAppearance {
         // Each erased gap must also exist in InkList, independently of the AP clip.
         let width = widthSum / CGFloat(count)
         let paths = spans.map { span in
-            editablePath(span.samples, trimStart: span.range.lowerBound > 0,
-                         trimEnd: span.range.upperBound < full.upperBound, radius: width / 2)
+            PDFAnnotationDraft.editablePath(span.samples.map(\.location),
+                                            trimStart: span.range.lowerBound > 0,
+                                            trimEnd: span.range.upperBound < full.upperBound, radius: width / 2)
         }
         let marker = stroke.ink.inkType == .marker || stroke.ink.inkType == .monoline
         return PDFAnnotationDraft(
@@ -101,41 +102,6 @@ enum AnnotationAppearance {
             append(path.interpolatedPoint(at: range.upperBound))
         }
         return samples
-    }
-
-    private static func editablePath(_ samples: [InkSample], trimStart: Bool, trimEnd: Bool, radius: CGFloat) -> [CGPoint] {
-        let points = samples.map(\.location)
-        var start = 0, end = points.count - 1
-        func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
-        if trimStart {
-            while start < end && distance(points[start], points[0]) < radius { start += 1 }
-        }
-        if trimEnd {
-            while end > start && distance(points[end], points[points.count - 1]) < radius { end -= 1 }
-        }
-        if start == end {
-            // Some editors drop one-vertex curves. A tiny distinct second
-            // vertex also survives the writer's rounding to PDF units.
-            let dot = points[(points.count - 1) / 2]
-            return [dot, CGPoint(x: dot.x + 0.01, y: dot.y)]
-        }
-
-        // Discard redundant samples on straight runs without joining spans.
-        // Keep sharp turns, including a reversal back along the same line.
-        var result = [points[start]]
-        var anchor = points[start]
-        for i in (start + 1)..<end {
-            let here = points[i], next = points[i + 1]
-            let dx = next.x - anchor.x, dy = next.y - anchor.y
-            let x = here.x - anchor.x, y = here.y - anchor.y
-            let projection = dx * x + dy * y
-            if projection <= 0 || projection >= dx * dx + dy * dy || abs(dx * y - dy * x) > 0.05 * hypot(dx, dy) {
-                result.append(here)
-                anchor = here
-            }
-        }
-        result.append(points[end])
-        return result
     }
 
     // MARK: Marks
