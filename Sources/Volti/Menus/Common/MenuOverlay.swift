@@ -117,9 +117,14 @@ struct DockedSidebarInset: ViewModifier {
     }
 
     func body(content: Content) -> some View {
-        content
-            .padding(.leading, inset)
-            .padding(.bottom, bottomInset)
+        GeometryReader { proxy in
+            content
+                .frame(width: proxy.size.width - inset, height: proxy.size.height, alignment: .top)
+                .frame(height: max(proxy.size.height - bottomInset, 0), alignment: .top)
+                .clipped()
+                .padding(.leading, inset)
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+        }
             .animation(Motion.sidebar(opening: inset > 0), value: inset)
             .animation(.easeInOut(duration: 0.25), value: bottomInset)
     }
