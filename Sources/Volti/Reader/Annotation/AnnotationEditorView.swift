@@ -47,6 +47,9 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     var isEditingText: Bool { inlineEdit != nil }
     private let textField = UITextField()
     private let textHandle = UIView()
+    private let typingMoveHandle = UIView()
+    private let typingResizeHandle = UIView()
+    private var typingDragOrigin: CGRect = .zero
     private var inlineEdit: (mark: AnnotationMark?, point: CGPoint)?
     private var handleDrag: (mark: AnnotationMark, origin: CGPoint)?
 
@@ -660,7 +663,51 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         let width = max(220, ((mark?.content ?? "") as NSString).size(withAttributes: [.font: textField.font as Any]).width + 60)
         textField.frame = CGRect(x: centre.x - width / 2, y: centre.y - size * 0.8, width: width, height: size * 1.6)
         addSubview(textField)
+        installTypingHandles()
         textField.becomeFirstResponder()
+    }
+
+    /// forScore shows its white move (left) and width (right) circles while the text is still being typed.
+    private func installTypingHandles() {
+        for (handle, label, id, selector) in [
+            (typingMoveHandle, "Move text box", "annotation.text.typingMove", #selector(typingMoveDrag(_:))),
+            (typingResizeHandle, "Resize text box", "annotation.text.typingResize", #selector(typingResizeDrag(_:))),
+        ] {
+            if handle.superview == nil {
+                handle.backgroundColor = .white
+                handle.layer.cornerRadius = 14
+                handle.layer.borderColor = UIColor.systemBlue.cgColor
+                handle.layer.borderWidth = 3
+                handle.accessibilityLabel = label
+                handle.accessibilityIdentifier = id
+                handle.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: selector))
+                addSubview(handle)
+            }
+        }
+        placeTypingHandles()
+    }
+
+    private func placeTypingHandles() {
+        let box = textField.frame
+        typingMoveHandle.frame = CGRect(x: box.minX - 14, y: box.midY - 14, width: 28, height: 28)
+        typingResizeHandle.frame = CGRect(x: box.maxX - 14, y: box.midY - 14, width: 28, height: 28)
+    }
+
+    @objc private func typingMoveDrag(_ recognizer: UIPanGestureRecognizer) {
+        if recognizer.state == .began { typingDragOrigin = textField.frame }
+        let delta = recognizer.translation(in: self)
+        textField.frame = typingDragOrigin.offsetBy(dx: delta.x, dy: delta.y)
+        if let edit = inlineEdit {
+            inlineEdit = (edit.mark, CGPoint(x: textField.frame.midX, y: textField.frame.midY).applying(toPage))
+        }
+        placeTypingHandles()
+    }
+
+    @objc private func typingResizeDrag(_ recognizer: UIPanGestureRecognizer) {
+        if recognizer.state == .began { typingDragOrigin = textField.frame }
+        let width = max(80, typingDragOrigin.width + recognizer.translation(in: self).x)
+        textField.frame = CGRect(x: typingDragOrigin.minX, y: typingDragOrigin.minY, width: width, height: typingDragOrigin.height)
+        placeTypingHandles()
     }
 
     /// forScore keeps layers, format, delete and done above the keyboard while a text box is being edited.
@@ -714,8 +761,13 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         let text = textField.text ?? ""
         textField.delegate = nil
         textField.removeFromSuperview()
+        typingMoveHandle.removeFromSuperview()
+        typingResizeHandle.removeFromSuperview()
         if let mark = edit.mark {
             if text != mark.content { model.updateMark(mark, content: text) }
+            if abs(edit.point.x - mark.x) > 0.5 || abs(edit.point.y - mark.y) > 0.5 {
+                model.moveMark(mark, from: CGPoint(x: mark.x, y: mark.y), to: edit.point)
+            }
         } else if !text.isEmpty {
             model.addMark(kind: .text, content: text, at: edit.point, size: TextStyleDefaults.size, colour: TextStyleDefaults.colour)
             selectedTextID = model.marks.last?.id
