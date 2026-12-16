@@ -102,6 +102,18 @@ enum AnnotationRenderer {
     }
 
     static func draw(_ mark: AnnotationMark, transform: CGAffineTransform) {
+        if mark.orientation != nil {
+            guard let context = UIGraphicsGetCurrentContext() else { return }
+            context.saveGState()
+            defer { context.restoreGState() }
+            context.concatenate(mark.localToPage.concatenating(transform))
+            drawLocal(mark, transform: .identity)
+        } else {
+            drawLocal(mark, transform: transform)
+        }
+    }
+
+    private static func drawLocal(_ mark: AnnotationMark, transform: CGAffineTransform) {
         switch mark.kind {
         case .text:
             AnnotationTextLayout(mark).draw(transform: transform)
@@ -134,8 +146,8 @@ enum AnnotationRenderer {
     }
 
     static func markBounds(_ mark: AnnotationMark) -> CGRect {
-        if mark.kind == .text { return AnnotationTextLayout(mark).box }
+        if mark.kind == .text { return AnnotationTextLayout(mark).box.applying(mark.localToPage) }
         return CGRect(x: mark.x - mark.size / 2, y: mark.y - mark.size / 2, width: mark.size, height: mark.size)
-            .insetBy(dx: -8, dy: -8)
+            .insetBy(dx: -8, dy: -8).applying(mark.localToPage)
     }
 }

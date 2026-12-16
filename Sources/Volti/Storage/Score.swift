@@ -42,6 +42,9 @@ struct Score: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistab
     var deletedAt: Date? = nil
     /// Last physical name if absent. Keep the row and all its dependent data.
     var missingFilename: String?
+    // An older library must establish these by matching the original bytes.
+    var fileIdentity: String?
+    var fileChange: String?
 
     static var available: QueryInterfaceRequest<Score> {
         filter(Column("deletedAt") == nil && Column("missingFilename") == nil)

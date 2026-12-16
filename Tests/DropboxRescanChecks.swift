@@ -109,6 +109,28 @@ func checkDropboxRescans() async throws {
     precondition(restored["A|linked"]?.id == stale.id && restored["A|linked"]?.dropboxRev == "1")
     precondition(restored["A|new"]?.filename == "new.pdf")
     try await checkSourceUploads(queue, store, directory, entry("source", "clean PDF"))
+    try Data("revision".utf8).write(to: pending)
+    let revision = entry("linked", try DropboxContentHash.of(pending))
+    do {
+        _ = try await store.installDownload(from: pending, remote: entry("linked", "bad hash"),
+                                            accountID: "A", policy: .overwrite)
+        preconditionFailure("Do not install a corrupt linked revision")
+    } catch CocoaError.fileReadCorruptFile {}
+    try Data("other file".utf8).write(to: local, options: .atomic)
+    do {
+        _ = try await store.installDownload(from: pending, remote: revision, accountID: "A", policy: .overwrite)
+        preconditionFailure("Do not replace an unscanned local replacement")
+    } catch CocoaError.fileReadUnknown {}
+    let untouched = try String(contentsOf: local, encoding: .utf8)
+    precondition(untouched == "other file")
+    try Data("original".utf8).write(to: local)
+    let applied = try await store.installDownload(from: pending, remote: revision, accountID: "A", policy: .overwrite)
+    try await store.rescan()
+    let revised = try await store.originIndex()["A|linked"]
+    precondition(applied?.id == stale.id && revised?.id == stale.id && revised?.dropboxRev == "2")
+    let digest = try FileHash.sha256(of: local)
+    precondition(revised?.sha256 == digest)
+    print("PASS: verified linked revisions retain identity, stale and corrupt replacements are rejected")
     print("PASS: hidden Dropbox origins reserved, unrelated downloads work, identical return keeps link and revision")
 }
 

@@ -5,6 +5,7 @@ func checkLayers() throws {
     let queue = try DatabaseQueue()
     var migrator = DatabaseMigrator()
     ReaderMigrations.register(in: &migrator)
+    ReaderMigrations.markOrientation(in: &migrator)
     try queue.write { db in
         try db.execute(sql: "CREATE TABLE score(id INTEGER PRIMARY KEY); INSERT INTO score VALUES (1), (2);")
     }
@@ -161,6 +162,7 @@ private func checkPDFLayers() throws {
     let queue = try DatabaseQueue()
     var migrator = DatabaseMigrator()
     ReaderMigrations.register(in: &migrator)
+    ReaderMigrations.markOrientation(in: &migrator)
     try queue.write { db in
         try db.execute(sql: "CREATE TABLE score(id INTEGER PRIMARY KEY); INSERT INTO score VALUES (1), (2);")
     }
@@ -241,6 +243,7 @@ private func checkTextBoxes() throws {
     let queue = try DatabaseQueue()
     var migrator = DatabaseMigrator()
     ReaderMigrations.register(in: &migrator)
+    ReaderMigrations.markOrientation(in: &migrator)
     try queue.write { db in
         try db.execute(sql: "CREATE TABLE score(id INTEGER PRIMARY KEY); INSERT INTO score VALUES (1)")
     }
@@ -292,6 +295,7 @@ private func checkVisiblePage() throws {
     let queue = try DatabaseQueue()
     var migrator = DatabaseMigrator()
     ReaderMigrations.register(in: &migrator)
+    ReaderMigrations.markOrientation(in: &migrator)
     try queue.write { db in
         try db.execute(sql: "CREATE TABLE score(id INTEGER PRIMARY KEY); INSERT INTO score VALUES (1), (2)")
     }
@@ -330,6 +334,7 @@ private func checkScoreCopies() throws {
     let queue = try DatabaseQueue()
     var migrator = DatabaseMigrator()
     ReaderMigrations.register(in: &migrator)
+    ReaderMigrations.markOrientation(in: &migrator)
     try queue.write { db in
         try db.execute(sql: "CREATE TABLE score(id INTEGER PRIMARY KEY); INSERT INTO score VALUES (1), (2), (3), (4);")
     }

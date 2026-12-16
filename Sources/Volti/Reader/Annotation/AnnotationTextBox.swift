@@ -139,9 +139,10 @@ final class AnnotationTextBox: UIView, UITextViewDelegate {
         defer { applying = false }
         let layout = AnnotationTextLayout(value)
         let box = layout.box
-        transform = CGAffineTransform(scaleX: pageScale, y: pageScale)
+        let scale = CGAffineTransform(scaleX: pageScale, y: pageScale)
+        transform = (value.orientation?.linear ?? .identity).concatenating(scale)
         bounds.size = box.size
-        center = CGPoint(x: box.midX * pageScale, y: box.midY * pageScale)
+        center = CGPoint(x: box.midX, y: box.midY).applying(value.localToPage).applying(scale)
         text.frame = bounds
         text.textContainerInset = layout.insets
         if text.font != value.font { text.font = value.font }
@@ -167,9 +168,12 @@ final class AnnotationTextBox: UIView, UITextViewDelegate {
             let delta = gesture.translation(in: superview)
             if gesture.view === resize {
                 let box = AnnotationTextLayout(changed).box
-                changed.x = box.minX
-                changed.y = box.minY
-                changed.textWidth = max(AnnotationTextLayout.minimumWidth, box.width + delta.x / pageScale)
+                // A legacy centred box adopts a top-left anchor when first resized.
+                let start = box.origin.applying(changed.localToPage)
+                let local = delta.applying((changed.orientation?.linear ?? .identity).inverted())
+                changed.x = start.x
+                changed.y = start.y
+                changed.textWidth = max(AnnotationTextLayout.minimumWidth, box.width + local.x / pageScale)
             } else {
                 changed.x += delta.x / pageScale
                 changed.y += delta.y / pageScale

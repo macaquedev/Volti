@@ -128,4 +128,68 @@ func checkTrash() async throws {
     let annotation = try AnnotationStore(dbQueue: queue).loadCurrent(scoreID: id)
     precondition(annotation.layers.contains { $0.name == "Keep" })
     print("PASS: trash and restore retain identities, bytes, linked file dismissals and annotations")
+
+    // Replaying a stale deletion after restoring must never purge an active row.
+    let old = trashed.first { $0.id == id }!
+    do {
+        try await store.delete(old)
+        preconditionFailure("Restored score was purged by stale selection")
+    } catch CocoaError.fileReadUnknown {}
+    try await store.moveToTrash(restored)
+    let parked = try await queue.read { try Score.fetchOne($0, key: id)! }
+    let parkedURL = store.fileURL(for: parked)
+    let originalBytes = try Data(contentsOf: parkedURL)
+    var stale = parked
+    stale.deletedAt = .distantPast
+    for action in ["restore", "delete"] {
+        do {
+            if action == "restore" { try await store.restoreFromTrash(stale) }
+            else { try await store.delete(stale) }
+            preconditionFailure("Wrong trash generation accepted")
+        } catch CocoaError.fileReadUnknown {}
+        try await queue.write { db in
+            let event = action == "restore" ? "UPDATE OF deletedAt" : "DELETE"
+            try db.execute(sql: """
+                CREATE TRIGGER rollbackTrash BEFORE \(event) ON score
+                BEGIN SELECT RAISE(ABORT, 'write failed'); END
+                """)
+        }
+        do {
+            if action == "restore" { try await store.restoreFromTrash(parked) }
+            else { try await store.delete(parked) }
+            preconditionFailure("Failed trash operation must roll back")
+        } catch is DatabaseError {}
+        try await queue.write { db in try db.execute(sql: "DROP TRIGGER rollbackTrash") }
+        let savedBytes = try Data(contentsOf: parkedURL)
+        let savedScore = try await queue.read { try Score.fetchOne($0, key: id) }
+        precondition(savedBytes == originalBytes && savedScore == parked)
+    }
+
+    try Data("foreign".utf8).write(to: parkedURL, options: .atomic)
+    do {
+        try await store.restoreFromTrash(parked)
+        preconditionFailure("Do not restore replaced bytes")
+    } catch CocoaError.fileReadUnknown {}
+    do {
+        try await store.purgeExpiredTrash(now: .distantFuture)
+        preconditionFailure("Report stale bytes during automatic purge")
+    } catch CocoaError.fileReadUnknown {}
+    let preserved = try Data(contentsOf: parkedURL)
+    let remaining = try await queue.read { try Score.fetchAll($0) }
+    precondition(preserved == Data("foreign".utf8) && remaining == [parked])
+    try manager.removeItem(at: parkedURL)
+    do {
+        try await store.delete(parked)
+        preconditionFailure("Keep the native graph when its PDF is missing")
+    } catch is CocoaError {}
+    let savedAnnotation = try AnnotationStore(dbQueue: queue).loadCurrent(scoreID: id)
+    precondition(savedAnnotation == annotation)
+    try originalBytes.write(to: parkedURL)
+    try Data("new occupant".utf8).write(to: url)
+    try await store.restoreFromTrash(parked)
+    let recovered = try await queue.read { try Score.fetchOne($0, key: id)! }
+    let untouched = try Data(contentsOf: url)
+    let recoveredBytes = try Data(contentsOf: store.fileURL(for: recovered))
+    precondition(recovered.filename == "A 2.pdf" && recoveredBytes == originalBytes && untouched == Data("new occupant".utf8))
+    print("PASS: stale trash generations, missing or replaced bytes, SQL rollback, expiry and collision-safe restore")
 }

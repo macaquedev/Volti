@@ -72,6 +72,7 @@ struct AnnotationMark: Codable, Identifiable, Hashable, FetchableRecord, Mutable
     /// New text boxes use a top-left origin and width in page units.
     /// Imported and legacy text with no width stays centered at (x, y).
     var textWidth: Double? = nil
+    var orientation: MarkOrientation? = nil
 
     mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }

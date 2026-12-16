@@ -17,7 +17,7 @@ SWIFT
 cp Sources/Volti/Collections/{Setlist,CollectionsMigrations,CollectionsStore}.swift "$host/Sources/Checks/"
 cp Sources/Volti/Menus/Search/AnnotationSearch.swift "$host/Sources/Checks/"
 cp Sources/Volti/Usage/UsageStore.swift "$host/Sources/Checks/"
-cp Sources/Volti/Reader/{Annotation/AnnotationRecords,Annotation/AnnotationCopy,ReaderMigrations}.swift Tests/LayerChecks.swift "$host/Sources/Checks/"
+cp Sources/Volti/Reader/{Annotation/AnnotationRecords,Annotation/AnnotationCopy,Annotation/AnnotationSpace,Annotation/AnnotationRotation,ReaderMigrations}.swift Tests/LayerChecks.swift "$host/Sources/Checks/"
 cp Sources/Volti/PDF/PDFExportMigrations.swift Tests/PDFMigrationChecks.swift "$host/Sources/Checks/"
 cp Tests/CollectionChecks.swift "$host/Sources/Checks/main.swift"
 swift run --package-path "$host" -j 4 Checks

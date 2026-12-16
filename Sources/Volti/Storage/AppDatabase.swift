@@ -100,6 +100,19 @@ enum AppDatabase {
             // Missing scores can be recovered indefinitely, even after trash expires.
             try db.alter(table: "score") { $0.add(column: "missingFilename", .text) }
         }
+        migrator.registerMigration("forscore-import-baseline") { db in
+            try db.create(table: "forScoreImportBaseline") { t in
+                t.primaryKey("scoreID", .integer).references("score", onDelete: .cascade)
+                t.column("digest", .text).notNull()
+            }
+        }
+        migrator.registerMigration("score-file-identity") { db in
+            try db.alter(table: "score") { t in
+                t.add(column: "fileIdentity", .text)
+                t.add(column: "fileChange", .text)
+            }
+        }
+        ReaderMigrations.markOrientation(in: &migrator)
         return migrator
     }
 }

@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-private func fixturePDF(_ name: String, pages: Int) -> Data {
+func fixturePDF(_ name: String, pages: Int) -> Data {
     var writer = PDFUpdate()
     let root = writer.reserve()
     var kids: [PDFValue] = []
@@ -54,6 +54,7 @@ func checkScoreCopies() async throws {
         return try Score.available.order(Column("filename")).fetchAll(db)
     }
     let a = selected[0], b = selected[1]
+    try await checkOriginalPDFs(a, b, store: store, original: original, second: second)
     let baseline = try annotations.loadCurrent(scoreID: a.id!)
     // Simulate metadata edited after selecting the source but before publication.
     try await queue.write { db in try db.execute(sql: "UPDATE score SET rating = 5") }
@@ -178,4 +179,46 @@ func checkScoreCopies() async throws {
     let active = try await queue.read { try Score.available.fetchAll($0) }
     precondition(active.contains(where: { $0.id == merged.id }) && !active.contains(where: { $0.id == a.id || $0.id == b.id }))
     print("PASS: merge Keep/Delete policy, stale input, stale output, protected destination and originals-only trash")
+}
+
+private func checkOriginalPDFs(_ a: Score, _ b: Score, store: ScoreStore, original: Data, second: Data) async throws {
+    let selection = OriginalPDFBatch([b, a], in: store)
+    async let first = selection.files()
+    async let other = selection.files()
+    let (files, simultaneous) = try await (first, other)
+    precondition(files.map(\.filename) == [b.filename, a.filename])
+    precondition(files.map(\.data) == [second, original] && simultaneous.map(\.data) == [second, original])
+    let standalone = try await OriginalPDFBatch([a], in: store).files()
+    precondition(standalone.count == 1 && standalone[0].data == original)
+
+    func reject(_ batch: OriginalPDFBatch) async throws {
+        do {
+            _ = try await batch.files()
+            preconditionFailure("An invalid selection was published")
+        } catch is CocoaError {}
+    }
+
+    let url = store.fileURL(for: b)
+    let removed = OriginalPDFBatch([a, b], in: store)
+    try FileManager.default.removeItem(at: url)
+    try await reject(removed)
+    var replacement = second
+    replacement[replacement.count - 1] ^= 1
+    try replacement.write(to: url)
+    try await reject(OriginalPDFBatch([a, b], in: store))
+    // All providers for a prepared share serve only the frozen selection,
+    // even if a later request fails or a source changes in place.
+    let snapshot = try await selection.files()
+    precondition(snapshot.map(\.data) == [second, original])
+    try second.write(to: url)
+    try await reject(removed) // A failed share cannot yield just the remaining items on retry.
+    var stale = a
+    stale.legacyPDFLength = nil
+    try await reject(OriginalPDFBatch([b, stale], in: store))
+    var missing = b
+    missing.missingFilename = b.filename
+    try await reject(OriginalPDFBatch([a, missing], in: store))
+    let retried = try await OriginalPDFBatch([a, b], in: store).files()
+    precondition(retried.map(\.data) == [original, second])
+    print("PASS: original PDF transfers preserve order, legacy prefix and immutable bytes, rejecting entire stale, missing or replaced selections")
 }

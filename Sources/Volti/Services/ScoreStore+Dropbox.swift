@@ -40,9 +40,11 @@ extension ScoreStore {
         return try dbQueue.read { db in try Self.matchingOrigin(score).fetchOne(db) }
     }
 
-    func deleteRemovedDropboxScore(_ score: Score) throws {
+    func deleteRemovedDropboxScore(_ score: Score) async throws {
         guard let current = try currentDropboxScore(score), current.dropboxRemoteDeleted else { return }
-        try delete(current)
+        try await permanentlyRemove(current) { db in
+            guard try Self.matchingOrigin(current).fetchOne(db) != nil else { throw CocoaError(.fileReadUnknown) }
+        }
     }
 
     func scoresWithOrigin(accountID: String) throws -> [Score] {
@@ -114,7 +116,7 @@ extension ScoreStore {
             throw CocoaError(.fileReadNoSuchFile)
         case .available(let linked):
             if automatic, try wouldRestoreMissingScore(temporary, replacing: linked.filename) { return nil }
-            target = linked.filename
+            return try await replaceLinkedFile(linked, from: temporary, remote: remote, accountID: accountID)
         case .unlinked:
             if automatic, try wouldRestoreMissingScore(temporary) { return nil }
             let desired = documentsURL.appendingPathComponent(remote.name)
@@ -142,6 +144,36 @@ extension ScoreStore {
             try DropboxDismissal(accountID: accountID, fileID: remote.id).delete(db)
             return try targetScore.fetchOne(db)
         }
+    }
+
+    /// A download of a known remote ID is an accepted revision, even though
+    /// the local inode changes. Never infer this from a matching path alone.
+    private func replaceLinkedFile(
+        _ score: Score, from temporary: URL, remote: DropboxEntry, accountID: String
+    ) async throws -> Score {
+        let source = try CopySource(score, store: self, offset: 0)
+        try verifyBytes(of: score, file: source.file)
+        let scan = try ScannedFile(file: DiskFile(url: temporary))
+        if let expected = remote.contentHash, try DropboxContentHash.of(temporary) != expected {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        let backup = documentsURL.appendingPathComponent(".previous-\(UUID().uuidString)")
+        let result = try await scanner.movingFiles(in: self) { db, move in
+            var current = try source.current(in: db, store: self)
+            guard try Self.matchingOrigin(score).fetchOne(db) != nil,
+                  try DiskFile(url: temporary) == scan.file else { throw CocoaError(.fileReadUnknown) }
+            try move(source.file.url, backup)
+            try move(temporary, source.file.url)
+            let old = current
+            current.apply(scan)
+            try current.updateChanges(db, from: old)
+            guard try Self.linkOrigin(current, accountID: accountID, remote: remote, in: db),
+                  let updated = try Score.fetchOne(db, key: current.id) else { throw CocoaError(.fileWriteUnknown) }
+            try DropboxDismissal(accountID: accountID, fileID: remote.id).delete(db)
+            return updated
+        }
+        try FileManager.default.removeItem(at: backup)
+        return result
     }
 
     @discardableResult

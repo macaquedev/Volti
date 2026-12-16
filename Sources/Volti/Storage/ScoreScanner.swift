@@ -2,19 +2,34 @@ import Foundation
 import GRDB
 
 struct DiskFile: Equatable, Sendable {
-    static let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
     let url: URL
     let size: Int64
     let modified: Date
+    let identity: String
+    let change: String
     var name: String { url.lastPathComponent }
 
     init(url: URL) throws {
-        let values = try url.resourceValues(forKeys: Self.keys)
-        guard values.isRegularFile == true, let size = values.fileSize,
-              let modified = values.contentModificationDate else { throw CocoaError(.fileReadUnknown) }
+        // One metadata read. A replacement can preserve both size and mtime.
+        // Reject symlinks, whose targets can change outside the library.
+        var info = stat()
+        guard lstat(url.path, &info) == 0, info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG) else {
+            throw CocoaError(.fileReadUnknown)
+        }
         self.url = url
-        self.size = Int64(size)
-        self.modified = modified
+        size = Int64(info.st_size)
+        let node = "\(info.st_dev):\(info.st_ino)"
+        #if canImport(Darwin)
+        let birth = info.st_birthtimespec
+        identity = "\(node):\(birth.tv_sec):\(birth.tv_nsec)"
+        let (mtime, ctime) = (info.st_mtimespec, info.st_ctimespec)
+        #else
+        // Linux host checks lack the APFS birth timestamp.
+        identity = node
+        let (mtime, ctime) = (info.st_mtim, info.st_ctim)
+        #endif
+        modified = Date(timeIntervalSince1970: Double(mtime.tv_sec) + Double(mtime.tv_nsec) / 1e9)
+        change = "\(ctime.tv_sec):\(ctime.tv_nsec)"
     }
 }
 
@@ -33,7 +48,7 @@ extension Score {
             id: nil, filename: scan.file.name, title: scan.title, composer: scan.composer,
             pageCount: scan.pageCount, addedAt: Date(), lastOpenedAt: nil, lastPage: 0,
             sha256: scan.sha256, fileSize: scan.file.size, modifiedAt: scan.file.modified,
-            firstPageNumber: scan.firstPageNumber)
+            firstPageNumber: scan.firstPageNumber, fileIdentity: scan.file.identity, fileChange: scan.file.change)
     }
 
     mutating func apply(_ scan: ScannedFile) {
@@ -42,6 +57,8 @@ extension Score {
         sha256 = scan.sha256
         fileSize = scan.file.size
         modifiedAt = scan.file.modified
+        fileIdentity = scan.file.identity
+        fileChange = scan.file.change
         lastPage = min(lastPage, max(0, scan.pageCount - 1))
     }
 }
@@ -98,13 +115,13 @@ actor ScoreScanner {
         let contested = Set(known.compactMap(\.missingFilename))
         let byName = Dictionary(uniqueKeysWithValues: available.map { ($0.filename, $0) })
         let files = try FileManager.default.contentsOfDirectory(
-            at: documentsURL, includingPropertiesForKeys: Array(DiskFile.keys), options: [.skipsHiddenFiles])
+            at: documentsURL, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
         var unchanged = Set<String>()
         var pending: [DiskFile] = []
         for url in files where url.pathExtension.lowercased() == "pdf" {
             guard let file = try? DiskFile(url: url) else { continue }
             if !contested.contains(file.name), let score = byName[file.name], score.fileSize == file.size,
-               abs(score.modifiedAt.timeIntervalSince(file.modified)) < 0.01 {
+               score.fileIdentity == file.identity, score.fileChange == file.change {
                 unchanged.insert(file.name)
             } else {
                 pending.append(file)
@@ -133,8 +150,9 @@ actor ScoreScanner {
             let current = try Self.records(db)
             // Do not undo a trash move, restore, or rename made during inspection.
             guard current.count == known.count, zip(current, known).allSatisfy({ a, b in
-                a.id == b.id && a.filename == b.filename && a.missingFilename == b.missingFilename && a.sha256 == b.sha256
-            }) else { return false }
+                a.id == b.id && a.filename == b.filename && a.missingFilename == b.missingFilename
+                    && a.sha256 == b.sha256 && a.fileIdentity == b.fileIdentity && a.fileChange == b.fileChange
+            }), changes.allSatisfy({ (try? DiskFile(url: $0.file.url)) == $0.file }) else { return false }
             try Self.apply(changes, unchanged: stable, to: current, db: db)
             return true
         }
@@ -165,11 +183,11 @@ actor ScoreScanner {
                 assigned.insert(id)
             }
         }
-        // A file edited in place keeps its record. A missing file must prove
-        // its identity by hash, even when a new file has the exact same name.
+        // A reused path alone cannot authorize transferring the original's
+        // annotations. Keep edits only when the same live file was updated.
         for scan in scans where matches[scan.file.name] == nil {
             if let live = byName[scan.file.name], live.missingFilename == nil,
-               let id = live.id, !assigned.contains(id) {
+               live.fileIdentity == scan.file.identity, let id = live.id, !assigned.contains(id) {
                 matches[scan.file.name] = live
             }
         }
@@ -190,8 +208,12 @@ actor ScoreScanner {
                 restored.filename = scan.file.name
                 restored.missingFilename = nil
                 restored.apply(scan)
-                // The row may have been parked while freeing its previous name.
-                try restored.update(db)
+                if old.filename == restored.filename {
+                    try restored.updateChanges(db, from: old)
+                } else {
+                    // A renamed row may have been parked while freeing its old name.
+                    try restored.update(db)
+                }
             } else {
                 var score = Score(scan)
                 try score.insert(db)

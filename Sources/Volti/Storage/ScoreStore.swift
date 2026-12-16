@@ -73,14 +73,6 @@ actor ScoreStore {
         }
     }
 
-    func delete(_ score: Score) throws {
-        try? FileManager.default.removeItem(at: documentsURL.appendingPathComponent(score.filename))
-        try dbQueue.write { db in
-            try DropboxDismissal.remember(score, in: db)
-            _ = try score.delete(db)
-        }
-    }
-
     nonisolated func fileURL(for score: Score) -> URL {
         documentsURL.appendingPathComponent(score.filename)
     }

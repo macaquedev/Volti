@@ -141,6 +141,25 @@ enum AnnotationAppearance {
     // MARK: Marks
 
     static func mark(_ mark: AnnotationMark, layerID: Int64, page: Int) -> PDFAnnotationDraft? {
+        // Apply the same local-to-page transform to vector outlines and raster
+        // fallback. Keep the editable FreeText/Stamp object and its contents.
+        var local = mark
+        local.orientation = nil
+        guard var draft = localMark(local, layerID: layerID, page: page) else { return nil }
+        guard let orientation = mark.orientation else { return draft }
+        let transform = mark.localToPage
+        let matrix = PDFSerializer.matrix([transform.a, transform.b, transform.c, transform.d, transform.tx, transform.ty])
+        var content = Data("q \(matrix) cm\n".utf8)
+        content.append(draft.appearance.content)
+        content.append(contentsOf: "\nQ".utf8)
+        draft.appearance.content = content
+        draft.bounds = draft.bounds.applying(transform)
+        draft.fontSize = draft.fontSize.map { $0 * orientation.scale }
+        draft.clockwiseRotation = orientation.degrees
+        return draft
+    }
+
+    private static func localMark(_ mark: AnnotationMark, layerID: Int64, page: Int) -> PDFAnnotationDraft? {
         let colour = mark.kind == .stamp && mark.tinted == false ? RGBA.black : RGBA(hex: mark.colour)
         let name = name(layerID: layerID, page: page, kind: "mark:\(mark.id ?? 0)")
         let centre = CGPoint(x: mark.x, y: mark.y)

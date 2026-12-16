@@ -99,6 +99,24 @@ private func checkRescans() async throws {
     ids = try visible()
     precondition(ids == ["A.pdf": 1])
     try verifyState()
+    // An atomic save can reuse both size and mtime without an intervening
+    // rescan. A different file must never adopt the old drawing or setlist.
+    let mtime = try DiskFile(url: file("A")).modified
+    try put("A", "stranger")
+    try FileManager.default.setAttributes([.modificationDate: mtime], ofItemAtPath: file("A").path)
+    try await scanner.rescan()
+    let impostor = try visible()["A.pdf"]!
+    precondition(impostor != 1)
+    let clean = try annotations.loadCurrent(scoreID: impostor)
+    precondition(clean.marks.isEmpty && clean.drawings.isEmpty && clean.images.isEmpty)
+    try verifyState()
+    try put("A", "original")
+    try await scanner.rescan()
+    ids = try visible()
+    precondition(ids == ["A.pdf": 1])
+    try verifyState()
+    print("PASS: active replacement with matching size and mtime leaves old graph hidden and recoverable")
+
     try FileManager.default.moveItem(at: file("A"), to: file("Renamed"))
     try await scanner.rescan()
     ids = try visible()
@@ -135,6 +153,29 @@ private func checkRescans() async throws {
     try verifyState()
     print("PASS: migration, temporary absence, rename, unreadable and same-name replacements, native state")
 
+    try put("Edit", "initial")
+    try await scanner.rescan()
+    let edit = try visible()["Edit.pdf"]!
+    try await queue.write { db in
+        try db.execute(sql: "INSERT INTO annotationLayer(scoreID, page, name, createdAt) VALUES (?, 0, 'Edit', CURRENT_TIMESTAMP)",
+                       arguments: [edit])
+    }
+    let beforeEdit = try DiskFile(url: file("Edit"))
+    try Data("revised".utf8).write(to: file("Edit"))
+    try FileManager.default.setAttributes([.modificationDate: beforeEdit.modified], ofItemAtPath: file("Edit").path)
+    try await scanner.rescan()
+    let revised = try await queue.read { try Score.available.filter(Column("filename") == "Edit.pdf").fetchOne($0)! }
+    precondition(revised.id == edit && revised.sha256 == "revised")
+    let retained = try annotations.loadCurrent(scoreID: edit)
+    precondition(retained.layers.contains { $0.name == "Edit" })
+    // A migrated row with no physical identity cannot claim an unverified replacement.
+    try await queue.write { db in try db.execute(sql: "UPDATE score SET fileIdentity = NULL WHERE id = ?", arguments: [edit]) }
+    try put("Edit", "unknown")
+    try await scanner.rescan()
+    let deferred = try visible()["Edit.pdf"]
+    precondition(deferred != edit)
+    print("PASS: same-inode edit keeps graph while an ambiguous changed file after migration is isolated")
+
     try put("Copy1", "identical")
     try put("Copy2", "identical")
     try put("Solo", "unique")
@@ -167,7 +208,8 @@ private func checkRescans() async throws {
     try await running.value
     precondition(imported.map(\.filename) == ["Late.pdf", "Paused.pdf"])
     precondition(!imported.contains { $0.id == displaced })
-    try put("Renamed", "another alteration in place")
+    // Atomic writes replace the inode. This fixture actually edits in place.
+    try Data("another alteration in place".utf8).write(to: file("Renamed"))
     try await scanner.rescan()
     let updated = try await queue.read { try Score.fetchOne($0, key: replacement)! }
     precondition(updated.title == "Changed during scan" && updated.lastPage == 1)
@@ -177,5 +219,7 @@ private func checkRescans() async throws {
 try await checkRescans()
 try await checkDropboxRescans()
 try await checkScoreCopies()
+try await checkRearrangements()
 try await checkTrash()
 try await checkLibraryLinks()
+try checkImportLayers()

@@ -108,4 +108,10 @@ enum ReaderMigrations {
                 """)
         }
     }
+
+    static func markOrientation(in migrator: inout DatabaseMigrator) {
+        migrator.registerMigration("reader-mark-orientation") { db in
+            try db.alter(table: "annotationMark") { $0.add(column: "orientation", .text) }
+        }
+    }
 }
