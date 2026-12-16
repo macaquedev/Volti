@@ -2,7 +2,7 @@ import SwiftUI
 
 // Every theme colour lives here; values are in Palettes.swift. One-line switches:
 //   Panels, menus, sidebars, utility panel: light or dark  → `panelScheme`
-//   Reader chrome (title bar, tabs, seek bar): fixed scheme → `chromeScheme` (nil follows the Interface setting)
+//   Reader chrome (title bar, tabs, seek bar): fixed scheme → `chromeScheme` (light, as in forScore)
 //   Display Options overlay: light or dark                 → `overlayScheme`
 //   Annotation bar: light or dark                          → `annotationBarScheme`
 //   Alert text fields: fixed scheme                        → `alertScheme` (nil follows the Interface setting)
@@ -11,7 +11,7 @@ import SwiftUI
 // Content colours (PDF paper, annotation inks, piano keys) stay fixed and live with their content.
 enum Theme {
     static let panelScheme: ColorScheme = .dark
-    static let chromeScheme: ColorScheme? = nil
+    static let chromeScheme: ColorScheme? = .light
     static let overlayScheme: ColorScheme = .light
     static let annotationBarScheme: ColorScheme = .light
     static let alertScheme: ColorScheme? = nil
@@ -65,6 +65,13 @@ extension InterfaceStyle {
     }
 }
 
+/// The device's own appearance, which the light window override does not mask.
+enum DeviceColorScheme {
+    @MainActor static var current: ColorScheme {
+        UIScreen.main.traitCollection.userInterfaceStyle == .dark ? .dark : .light
+    }
+}
+
 private struct WindowColorSchemeKey: EnvironmentKey {
     static let defaultValue: ColorScheme? = nil
 }
@@ -108,10 +115,13 @@ private struct OptionalColorScheme: ViewModifier {
 
 extension View {
     /// Applies the app-wide scheme, accent tint and alert bookkeeping; use once, at the root.
+    /// The window stays light so the status bar keeps dark text over the white reader, as in forScore;
+    /// the Interface setting reaches the views through the environment instead.
     func themedRoot(_ style: InterfaceStyle) -> some View {
         modifier(WindowColorSchemeRecorder())
+            .environment(\.colorScheme, style.colorScheme ?? DeviceColorScheme.current)
             .tint(Theme.chrome.accent)
-            .preferredColorScheme(style.colorScheme)
+            .preferredColorScheme(.light)
     }
 
     func panelSurface() -> some View { environment(\.colorScheme, Theme.panelScheme) }

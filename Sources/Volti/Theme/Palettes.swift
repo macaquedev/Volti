@@ -183,10 +183,8 @@ struct ReaderColours: Sendable {
     let sepia = Color(red: 0.96, green: 0.86, blue: 0.68)
     let chromeDim = Color(white: 217.0 / 255.0)
 
-    var backdrop: Color { Color(uiColor: backdropUIColor) }
-    var backdropUIColor: UIColor {
-        UIColor { $0.userInterfaceStyle == .dark ? .black : UIColor.white }
-    }
+    let backdrop = Color.white
+    let backdropUIColor = UIColor.white
 }
 
 /// The Display Options overlay.
