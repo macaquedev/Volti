@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""Exercise panel routes serially with the iPad debug app, without saving changes."""
+import fcntl
+import json
+from pathlib import Path
+import subprocess
+import time
+
+remote = Path(__file__).with_name("osctl")
+
+
+def run(*args):
+    return json.loads(subprocess.check_output([remote, *args], timeout=10))
+
+
+def tree():
+    return run("tree", "--json")["nodes"]
+
+
+def wait_for(identifier):
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline:
+        nodes = tree()
+        if any(n.get("identifier") == identifier for n in nodes):
+            return nodes
+        time.sleep(0.15)
+    raise SystemExit(f"Missing {identifier}")
+
+
+def tap(identifier):
+    wait_for(identifier)
+    run("tap", "--identifier", identifier)
+    time.sleep(0.55)
+
+
+def check_panel(tool, controls):
+    run("action", "openMenu", "tools")
+    time.sleep(0.55)
+    tap("menu.tools." + tool)
+    nodes = wait_for("menu.tool.close")
+    missing = set(controls) - {n.get("identifier") for n in nodes}
+    if missing:
+        raise SystemExit(f"{tool} missing {sorted(missing)}")
+    if tool == "scan":
+        save = next(n for n in nodes if n.get("identifier") == "menu.tool.scan.save")
+        if "notEnabled" not in save["traits"]:
+            raise SystemExit("Save enabled without any pages")
+    tap("menu.tool.close")
+    print(f"PASS: {tool} controls and cancellation")
+
+
+(Path.home() / ".cache").mkdir(exist_ok=True)
+with (Path.home() / ".cache" / "volti-panel-check.lock").open("w") as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    initial = run("state")
+    if not initial.get("score") or any(initial[k] for k in ("menu", "panel", "sheet", "displayOptions")):
+        raise SystemExit("Start with a score open and no panels")
+    try:
+        check_panel("scan", ["menu.tool.scan." + k for k in ("photos", "files", "documents", "save")])
+        check_panel("crop", ["menu.tool.crop.rotate", "menu.tool.crop.auto"])
+        check_panel("support", [])
+    finally:
+        run("action", "resetUI")
+        final = run("state")
+        for key in ("score", "page", "tabCount", "libraryCount"):
+            if initial[key] != final[key]:
+                raise SystemExit(f"{key} changed during panel tests")
