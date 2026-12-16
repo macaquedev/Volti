@@ -22,10 +22,15 @@ enum AudioSessionMode {
     }
 }
 
+enum ClickChannel: String, CaseIterable, Sendable {
+    case left, both, right
+}
+
 struct ClickSettings: Sendable, Equatable {
     var tempo: Double
     var beatsPerMeasure: Int
     var audible: Bool
+    var channel = ClickChannel.both
 }
 
 /// Renders metronome clicks sample-accurately and reports each beat to `onBeat`.
@@ -87,8 +92,10 @@ final class ClickSynth: @unchecked Sendable {
                     state.clickPhase += 2 * .pi * state.clickFrequency / sampleRate
                     state.clickSamplesLeft -= 1
                 }
-                for buffer in buffers {
-                    buffer.mData?.assumingMemoryBound(to: Float.self)[frame] = sample
+                for (index, buffer) in buffers.enumerated() {
+                    let channel = state.settings.channel
+                    let muted = (channel == .left && index == 1) || (channel == .right && index == 0)
+                    buffer.mData?.assumingMemoryBound(to: Float.self)[frame] = muted ? 0 : sample
                 }
             }
             return beat
@@ -191,9 +198,9 @@ final class SourceEngine: @unchecked Sendable {
         if let configurationObserver { NotificationCenter.default.removeObserver(configurationObserver) }
     }
 
-    init(sampleRate: Double, render: @escaping @Sendable (Int, UnsafeMutableAudioBufferListPointer) -> Void) {
+    init(sampleRate: Double, channels: AVAudioChannelCount = 1, render: @escaping @Sendable (Int, UnsafeMutableAudioBufferListPointer) -> Void) {
         self.sampleRate = sampleRate
-        let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
+        let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: channels)!
         let node = Self.makeNode(format: format, render: render)
         engine.attach(node)
         engine.connect(node, to: engine.mainMixerNode, format: format)

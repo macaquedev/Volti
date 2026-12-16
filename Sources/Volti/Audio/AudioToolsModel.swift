@@ -39,21 +39,31 @@ final class AudioToolsModel {
 
     // MARK: Metronome state
 
+    @ObservationIgnored var saveTempo: (Int64, Int) -> Void = { _, _ in }
+    @ObservationIgnored private var scoreID: Int64?
+    private var meterKey: String { scoreID.map { "metronome.meter.\($0)" } ?? "metronome.beatsPerMeasure" }
+    var channel = ClickChannel.both { didSet { syncClick() } }
     var tempo: Double { didSet { tempoDidChange() } }
-    var beatsPerMeasure: Int { didSet { defaults.set(beatsPerMeasure, forKey: "metronome.beatsPerMeasure"); syncClick() } }
+    var beatsPerMeasure: Int { didSet { if !applyingScoreTempo { defaults.set(beatsPerMeasure, forKey: meterKey) }; syncClick() } }
     var mode: MetronomeMode = .off { didSet { modeDidChange() } }
-    var autoturnBeats: Int { didSet { defaults.set(autoturnBeats, forKey: "metronome.autoturnBeats") } }
-    var autoturnEnabled = false
+    private var beatKey = "metronome.autoturnBeats"
+    var autoturnBeats: Int {
+        didSet {
+            if !applyingScoreTempo { defaults.set(autoturnBeats, forKey: beatKey) }
+            counter.reset()
+        }
+    }
+    var autoturnEnabled = false { didSet { counter.reset() } }
     var countInMeasures: Int { didSet { defaults.set(countInMeasures, forKey: "metronome.countInMeasures") } }
     private(set) var isCountingIn = false
     private(set) var beatPulse = 0
     private(set) var lastBeatWasDownbeat = false
     var knobAngle: Double = -52
 
-    @ObservationIgnored var onAutoturn: () -> Void = {}
+    @ObservationIgnored var onAutoturn: (AutoturnCounter.Event) -> Void = { _ in }
     @ObservationIgnored private var click: ClickSynth?
     @ObservationIgnored private var clickEngine: SourceEngine?
-    @ObservationIgnored private var beatsSinceTurn = 0
+    @ObservationIgnored private var counter = AutoturnCounter()
     @ObservationIgnored private var countInBeatsLeft = 0
     @ObservationIgnored private var tapTimes: [Date] = []
 
@@ -116,26 +126,36 @@ final class AudioToolsModel {
     }
 
     func startCountIn() {
+        if isCountingIn {
+            mode = .off
+            return
+        }
         countInBeatsLeft = max(1, countInMeasures) * max(1, beatsPerMeasure)
         isCountingIn = true
         startClick(restart: true)
     }
 
     private func tempoDidChange() {
-        if !applyingScoreTempo { defaults.set(tempo, forKey: "metronome.tempo") }
+        if !applyingScoreTempo {
+            if let scoreID { saveTempo(scoreID, Int(tempo.rounded())) }
+            else { defaults.set(tempo, forKey: "metronome.tempo") }
+        }
         syncClick()
     }
 
-    func useScoreTempo(_ bpm: Int?) {
+    func useScore(_ score: Score?) {
         applyingScoreTempo = true
         defer { applyingScoreTempo = false }
-        let target = bpm.map(Double.init) ?? (defaults.object(forKey: "metronome.tempo") as? Double ?? 92)
+        scoreID = score?.id
+        beatsPerMeasure = defaults.object(forKey: meterKey) as? Int ?? 4
+        let target = score?.tempo.map(Double.init) ?? (defaults.object(forKey: "metronome.tempo") as? Double ?? 92)
         tempo = min(Self.tempoRange.upperBound, max(Self.tempoRange.lowerBound, target))
     }
 
     private func modeDidChange() {
-        beatsSinceTurn = 0
-        if mode == .off && !isCountingIn {
+        counter.reset()
+        isCountingIn = false
+        if mode == .off {
             stopClick()
         } else {
             startClick(restart: clickEngine?.isRunning != true)
@@ -143,7 +163,7 @@ final class AudioToolsModel {
     }
 
     private var clickSettings: ClickSettings {
-        ClickSettings(tempo: tempo, beatsPerMeasure: beatsPerMeasure, audible: isCountingIn || mode.isAudible)
+        ClickSettings(tempo: tempo, beatsPerMeasure: beatsPerMeasure, audible: isCountingIn || mode.isAudible, channel: channel)
     }
 
     private func syncClick() { click?.update(clickSettings) }
@@ -156,7 +176,7 @@ final class AudioToolsModel {
                 DispatchQueue.main.async { self?.handleBeat(beat) }
             }
             click = synth
-            clickEngine = SourceEngine(sampleRate: sampleRate) { frames, buffers in synth.render(frames: frames, into: buffers) }
+            clickEngine = SourceEngine(sampleRate: sampleRate, channels: 2) { frames, buffers in synth.render(frames: frames, into: buffers) }
         }
         syncClick()
         if restart { click?.restart() }
@@ -174,18 +194,19 @@ final class AudioToolsModel {
         if isCountingIn {
             countInBeatsLeft -= 1
             if countInBeatsLeft <= 0 {
-                isCountingIn = false
-                syncClick()
-                if mode == .off { stopClick() }
+                mode = .off
             }
             return
         }
         guard autoturnEnabled, autoturnBeats > 0, mode != .off else { return }
-        beatsSinceTurn += 1
-        if beatsSinceTurn >= autoturnBeats {
-            beatsSinceTurn = 0
-            onAutoturn()
-        }
+        if let event = counter.beat(limit: autoturnBeats) { onAutoturn(event) }
+    }
+
+    func usePage(scoreID: Int64?, page: Int) {
+        beatKey = scoreID.map { "metronome.autoturn.\($0).\(page)" } ?? "metronome.autoturnBeats"
+        applyingScoreTempo = true
+        defer { applyingScoreTempo = false }
+        autoturnBeats = defaults.object(forKey: beatKey) as? Int ?? defaults.integer(forKey: "metronome.autoturnBeats")
     }
 
     var showsVisualBeat: Bool { mode.isVisible && clickEngine?.isRunning == true }

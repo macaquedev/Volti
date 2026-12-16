@@ -11,11 +11,15 @@ struct RootView: View {
     @Environment(UsageTracker.self) private var usage
     @Environment(\.scenePhase) private var scenePhase
 
-    var body: some View {
-        @Bindable var shell = shell
+    private var layers: some View {
         ZStack {
             Theme.reader.backdrop.ignoresSafeArea()
             ReaderStage().modifier(DockedSidebarInset())
+                .dropDestination(for: ScoreTransfer.self) { items, _ in
+                    guard let score = items.first?.resolve(in: app) else { return false }
+                    app.open(score)
+                    return true
+                }
                 .ignoresSafeArea(.keyboard)
             Rectangle()
                 .fill(Theme.reader.chromeDim)
@@ -25,6 +29,21 @@ struct RootView: View {
                 .allowsHitTesting(false)
             ChromeLayer().chromeSurface()
                 .ignoresSafeArea(.keyboard)
+            if settings.performanceMode, !tabs.isEmpty {
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button("Exit Performance Mode", systemImage: "xmark.circle.fill") {
+                            settings.performanceMode = false
+                            shell.controlsVisible = true
+                        }
+                        .labelStyle(.iconOnly)
+                        .font(.title).foregroundStyle(.blue).frame(width: 48, height: 48)
+                        .accessibilityIdentifier("performance.exit")
+                    }
+                    Spacer()
+                }
+            }
             MenuOverlay()
             if shell.showsScoreOptions, let model = tabs.active {
                 TitleMenu(model: model, mode: .overlay).chromeSurface()
@@ -37,13 +56,35 @@ struct RootView: View {
         .themedRoot(settings.interfaceStyle)
         .statusBarHidden(!settings.showStatusBar)
         .persistentSystemOverlays(.hidden)
+    }
+
+    private var observedLayers: some View {
+        layers
         .task { await app.observeLibrary() }
         .task { await app.rescan() }
         .onAppear { app.restoreLastScoreIfNeeded() }
         .onChange(of: library.hasLoaded) { app.restoreLastScoreIfNeeded() }
+        .onChange(of: library.scores) {
+            for model in tabs.tabs {
+                guard let latest = library.score(id: model.score.id), latest != model.score else { continue }
+                if model.id == tabs.activeID, latest.tempo != model.score.tempo, latest.tempo != Int(app.audio.tempo.rounded()) {
+                    app.audio.useScore(latest)
+                }
+                model.updateMetadata(latest)
+            }
+        }
+        .onChange(of: library.flags) {
+            for model in tabs.tabs {
+                model.updateFlags(Set(library.flags(for: model.score.id).map(\.page)))
+            }
+        }
         .onChange(of: tabs.active?.annotations?.isEditing ?? false) { wasEditing, isEditing in
             if wasEditing && !isEditing { withAnimation(Motion.chrome) { shell.controlsVisible = false } }
         }
+    }
+
+    private var reader: some View {
+        observedLayers
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task { await app.rescan() }
@@ -55,8 +96,12 @@ struct RootView: View {
             refreshReaderState()
         }
         .onChange(of: tabs.activeID) {
-            app.audio.useScoreTempo(tabs.active?.score.tempo)
+            app.audio.useScore(library.score(id: tabs.active?.score.id) ?? tabs.active?.score)
+            app.audio.usePage(scoreID: tabs.active?.score.id, page: tabs.active?.physicalPage ?? 0)
             refreshReaderState()
+        }
+        .onChange(of: tabs.active?.physicalPage, initial: true) {
+            app.audio.usePage(scoreID: tabs.active?.score.id, page: tabs.active?.physicalPage ?? 0)
         }
         .onChange(of: usage.hasConsent) { refreshReaderState() }
         .onChange(of: settings.keepAwake) { refreshReaderState() }
@@ -70,6 +115,11 @@ struct RootView: View {
             }
         }
         .onAppear(perform: refreshReaderState)
+    }
+
+    var body: some View {
+        @Bindable var shell = shell
+        reader
         .onOpenURL { url in Task { await app.open(externalURL: url) } }
         .fileImporter(isPresented: $shell.showingImporter, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in
             guard case .success(let urls) = result else { return }

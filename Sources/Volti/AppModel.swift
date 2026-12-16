@@ -47,7 +47,13 @@ final class AppModel {
             default: break
             }
         }
-        audio.onAutoturn = { [weak tabs] in tabs?.active?.turn(.next) }
+        audio.saveTempo = { [weak self, store] id, tempo in
+            Task {
+                do { try await store.updateTempo(tempo, for: id) }
+                catch { self?.report(error) }
+            }
+        }
+        audio.onAutoturn = { [weak tabs] event in tabs?.active?.autoturn(event) }
         Task { [store, sidecar] in
             await store.pdfSync.start()
             await sidecar.start()

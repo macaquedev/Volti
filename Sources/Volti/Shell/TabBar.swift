@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct TabBar: View {
+    @Environment(AppModel.self) private var app
     @Environment(TabsModel.self) private var tabs
 
     var body: some View {
@@ -13,6 +14,11 @@ struct TabBar: View {
             .padding(.horizontal, 12)
         }
         .scrollClipDisabled()
+        .dropDestination(for: ScoreTransfer.self) { items, _ in
+            let scores = items.compactMap { $0.resolve(in: app) }
+            for score in scores { app.open(score, inNewTab: true) }
+            return !scores.isEmpty
+        }
     }
 }
 

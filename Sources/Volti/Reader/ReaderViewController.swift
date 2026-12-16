@@ -58,6 +58,15 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             self.position.page = min(self.model.currentPage, self.renderer.pageCount - 1)
             self.show(self.position, direction: nil)
         }
+        model.autoturn = { [weak self] event in
+            guard let self else { return }
+            switch event {
+            case .halfway:
+                if self.layout(half: false).scrollsPages { self.canvas?.scrollToBottom(animated: true) }
+            case .advance:
+                self.advance()
+            }
+        }
         model.turn = { [weak self] in self?.turn($0) }
         #if VOLTI_REMOTE
         model.remoteCanvas = { [weak self] in self?.canvas }
@@ -604,6 +613,14 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         show(target, direction: nil)
     }
 
+    private func advance() {
+        if let next = rules.next(after: position) {
+            show(next, direction: .next)
+        } else {
+            flip(.next)
+        }
+    }
+
     func turn(_ direction: TurnDirection) {
         guard let canvas else { return }
         let scrolls = layout(half: false).scrollsPages
@@ -611,10 +628,8 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         case .next:
             if scrolls && !canvas.isAtBottom {
                 canvas.scrollToBottom(animated: true)
-            } else if let next = rules.next(after: position) {
-                show(next, direction: .next)
             } else {
-                flip(.next)
+                advance()
             }
         case .previous:
             if scrolls && !canvas.isAtTop {
@@ -960,7 +975,7 @@ private extension ShortcutAction {
     }
 }
 
-extension ReaderViewController: UIEditMenuInteractionDelegate {
+extension ReaderViewController: @preconcurrency UIEditMenuInteractionDelegate {
     func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
                              suggestedActions: [UIMenuElement]) -> UIMenu? {
         let actions: [ShortcutAction] = [.annotate, .newBookmark, .flagPage, .metadata, .share]

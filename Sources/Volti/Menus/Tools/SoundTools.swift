@@ -181,6 +181,7 @@ struct PianoTool: View {
 @Observable
 final class Recorder {
     private(set) var isRecording = false
+    private(set) var level = 0.0
     private(set) var elapsed: TimeInterval = 0
     private(set) var recordings: [URL] = []
     private(set) var permissionDenied = false
@@ -197,11 +198,8 @@ final class Recorder {
             .sorted { ($0.creationDate ?? .distantPast) > ($1.creationDate ?? .distantPast) }
     }
 
-    func toggle() async {
-        if isRecording { stop() } else { await start() }
-    }
-
-    private func start() async {
+    func start() async {
+        guard !isRecording else { return }
         guard await AVAudioApplication.requestRecordPermission() else {
             permissionDenied = true
             return
@@ -217,25 +215,34 @@ final class Recorder {
                 AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue,
             ]
             let recorder = try AVAudioRecorder(url: AudioLibrary.url(for: name), settings: settings)
-            recorder.record()
+            recorder.isMeteringEnabled = true
+            guard recorder.record() else { return }
             self.recorder = recorder
             isRecording = true
             elapsed = 0
-            timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
-                Task { @MainActor in self?.elapsed = self?.recorder?.currentTime ?? 0 }
+            timer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
+                Task { @MainActor in
+                    guard let self, let recorder = self.recorder else { return }
+                    recorder.updateMeters()
+                    self.level = min(1, max(0, 1 + Double(recorder.peakPower(forChannel: 0)) / 50))
+                    self.elapsed = recorder.currentTime
+                }
             }
         } catch {
             DebugLog.write("recording failed: \(error.localizedDescription)")
         }
     }
 
-    func stop() {
+    @discardableResult
+    func stop() -> URL? {
+        let url = recorder?.url
         recorder?.stop()
         recorder = nil
         timer?.invalidate()
         timer = nil
         isRecording = false
         reload()
+        return url
     }
 
     func delete(_ url: URL) {
@@ -254,7 +261,17 @@ struct RecordTool: View {
     @State private var recorder = Recorder()
     @State private var player = AudioPreviewPlayer()
     @State private var playing: URL?
-    @State private var linked: URL?
+    @Environment(LibraryModel.self) private var library
+    @State private var pending: URL?
+    @State private var owner: Int64?
+
+    private var currentScore: Score? { library.score(id: tabs.active?.score.id) }
+    private var recordings: [URL] {
+        let elsewhere = Set(library.scores.filter { $0.id != currentScore?.id }.compactMap(\.audioFilename))
+        return recorder.recordings.filter { url in
+            currentScore?.audioFilename == url.lastPathComponent || !elsewhere.contains(url.lastPathComponent)
+        }
+    }
 
     @Environment(ShellModel.self) private var shell
     @State private var showingList = false
@@ -269,6 +286,15 @@ struct RecordTool: View {
             .padding(.leading, 20)
             .padding(.bottom, 24)
         }
+        .confirmationDialog("Save Recording?", isPresented: Binding(
+            get: { pending != nil }, set: { if !$0 { pending = nil } }
+        ), titleVisibility: .visible, presenting: pending) { url in
+            if let score = library.score(id: owner), score.audioFilename == nil {
+                Button("Save and Link to Score") { link(url, to: score) }
+            }
+            Button("Save") {}
+            Button("Discard", role: .destructive) { recorder.delete(url) }
+        }
         .onDisappear {
             recorder.stop()
             player.stop()
@@ -280,7 +306,14 @@ struct RecordTool: View {
             roundButton("xmark", label: "Close", size: 34) { shell.dismissPanel() }
             roundButton("line.3.horizontal", label: "Recordings", size: 34) { showingList = true }
                 .popover(isPresented: $showingList) { list.frame(width: 420, height: 380).panelSurface() }
-            Button { Task { await recorder.toggle() } } label: {
+            Button {
+                if recorder.isRecording {
+                    pending = recorder.stop()
+                } else {
+                    owner = tabs.active?.score.id
+                    Task { await recorder.start() }
+                }
+            } label: {
                 ZStack {
                     Circle().fill(Color.white).frame(width: 64, height: 64)
                     if recorder.isRecording {
@@ -294,6 +327,10 @@ struct RecordTool: View {
             .accessibilityLabel(recorder.isRecording ? "Stop Recording" : "Record")
             .accessibilityIdentifier("menu.tool.record.toggle")
             if recorder.isRecording {
+                ProgressView(value: recorder.level)
+                    .frame(width: 84)
+                    .tint(Theme.status.recording)
+                    .accessibilityLabel("Recording Level")
                 Text(Duration.seconds(recorder.elapsed).formatted(.time(pattern: .minuteSecond)))
                     .font(.system(size: 17)).monospacedDigit().foregroundStyle(Theme.status.recording)
             }
@@ -320,8 +357,8 @@ struct RecordTool: View {
             }
             List {
                 Section {
-                    ForEach(recorder.recordings, id: \.self) { url in row(url) }
-                    if recorder.recordings.isEmpty {
+                    ForEach(recordings, id: \.self) { url in row(url) }
+                    if recordings.isEmpty {
                         Text("Recordings appear here.").foregroundStyle(Theme.panel.secondaryText).panelListRow()
                     }
                 } header: {
@@ -329,6 +366,14 @@ struct RecordTool: View {
                 }
             }
             .darkPanelList()
+        }
+    }
+
+    private func link(_ url: URL?, to score: Score) {
+        guard let id = score.id else { return }
+        Task {
+            do { try await app.store.linkAudio(url?.lastPathComponent, to: id) }
+            catch { app.errorMessage = error.localizedDescription }
         }
     }
 
@@ -345,21 +390,24 @@ struct RecordTool: View {
             Text(AudioLibrary.displayName(for: name).replacingOccurrences(of: ".m4a", with: ""))
                 .font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
             Spacer()
-            if let score = tabs.active?.score {
-                Button(linked == url || score.audioFilename == name ? "Linked" : "Link to Score") {
-                    var updated = score
-                    updated.audioFilename = name
-                    linked = url
-                    Task { await app.save([updated]) }
-                }
+            if let score = currentScore {
+                Button(score.audioFilename == name ? "Linked" : "Link to Score") { link(url, to: score) }
                 .buttonStyle(.borderless)
                 .foregroundStyle(Theme.panel.accent)
             }
         }
         .frame(minHeight: 52)
         .panelListRow()
-        .swipeActions {
-            Button("Delete", systemImage: "trash", role: .destructive) { recorder.delete(url) }
+        .draggable(url)
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if let score = currentScore, score.audioFilename == name {
+                Button("Remove", systemImage: "minus.circle") { link(nil, to: score) }
+                    .tint(Theme.panel.removeAction)
+            } else if !library.trashedScores.contains(where: { $0.audioFilename == name }) {
+                Button("Delete", systemImage: "trash", role: .destructive) { recorder.delete(url) }
+            }
+            ShareLink(item: url) { Label("Share", systemImage: "square.and.arrow.up") }
+                .tint(Theme.panel.swipeAction)
         }
     }
 }

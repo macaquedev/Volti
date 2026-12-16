@@ -2,8 +2,11 @@ import SwiftUI
 
 struct ChromeLayer: View {
     @Environment(ShellModel.self) private var shell
+    @Environment(LibraryModel.self) private var library
     @Environment(TabsModel.self) private var tabs
     @Environment(ViewingSettings.self) private var settings
+
+    @AppStorage("setting.showSingleTab") private var showSingleTab = false
 
     private var editingAnnotations: AnnotationModel? {
         guard let annotations = tabs.active?.annotations, annotations.isEditing else { return nil }
@@ -18,7 +21,7 @@ struct ChromeLayer: View {
 
     /// forScore floats the next queued title top right on the last page while the controls are hidden.
     private var upNextToast: String? {
-        guard !showsReadingChrome, !shell.showsDisplayOptions, editingAnnotations == nil, settings.upNext,
+        guard !showsReadingChrome, !shell.showsDisplayOptions, editingAnnotations == nil, settings.upNext, settings.flipBetweenScores, !shell.audioFlipLocked,
               let model = tabs.active, model.currentPage >= model.pageCount - 1 else { return nil }
         return model.nextInQueue?.title
     }
@@ -44,10 +47,17 @@ struct ChromeLayer: View {
             VStack(spacing: 8) {
                 if showsReadingChrome {
                     TitleBar().transition(.move(edge: .top))
-                    if tabs.tabs.count > 1 { TabBar().transition(.opacity) }
+                    if tabs.tabs.count > 1 || (showSingleTab && !tabs.isEmpty) { TabBar().transition(.opacity) }
                 }
                 Spacer(minLength: 0).allowsHitTesting(false)
-                if let model = tabs.active, showsReadingChrome || (settings.keepSeekBarVisible && !shell.showsDisplayOptions) {
+                if let reader = tabs.active, let id = reader.score.id, let name = library.score(id: id)?.audioFilename {
+                    MediaBox(reader: reader, scoreID: id, name: name)
+                        .id("\(id)-\(name)")
+                        .opacity(showsReadingChrome ? 1 : 0)
+                        .allowsHitTesting(showsReadingChrome)
+                        .accessibilityHidden(!showsReadingChrome)
+                }
+                if let model = tabs.active, showsReadingChrome || (settings.keepSeekBarVisible && !settings.performanceMode && !shell.showsDisplayOptions) {
                     SeekBar(model: model).transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }

@@ -28,6 +28,7 @@ final class ReaderModel: Identifiable {
 
     @ObservationIgnored var pageSaver: PageSaver?
     @ObservationIgnored var jump: (Int) -> Void = { _ in }
+    @ObservationIgnored var autoturn: (AutoturnCounter.Event) -> Void = { _ in }
     @ObservationIgnored var turn: (TurnDirection) -> Void = { _ in }
     #if VOLTI_REMOTE
     @ObservationIgnored var remoteCanvas: () -> PageCanvas? = { nil }

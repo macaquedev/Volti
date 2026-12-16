@@ -53,6 +53,19 @@ extension ScoreStore {
         try deletePermanently(expired)
     }
 
+    func linkAudio(_ name: String?, to id: Int64) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE score SET audioFilename = ? WHERE id = ?", arguments: [name, id])
+        }
+    }
+
+    func updateTempo(_ tempo: Int, for scoreID: Int64) throws {
+        try dbQueue.write { db in
+            try db.execute(sql: "UPDATE score SET tempo = ? WHERE id = ? AND tempo IS NOT ?",
+                           arguments: [tempo, scoreID, tempo])
+        }
+    }
+
     func save(_ scores: [Score]) throws {
         try dbQueue.write { db in
             for score in scores { try score.update(db) }

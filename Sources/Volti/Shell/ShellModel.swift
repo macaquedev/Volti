@@ -26,6 +26,7 @@ enum ShellSheet: Identifiable {
 @Observable
 final class ShellModel {
     var controlsVisible = true
+    var audioFlipLocked = false
     var searchQuery = ""
     private var lastSearchClose: Date?
     var menu: ToolbarMenu? {

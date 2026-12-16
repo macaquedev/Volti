@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 private enum Wheel {
     static let centre = CGPoint(x: 160, y: 262)
@@ -29,12 +30,33 @@ struct MetronomeTab: View {
     @State private var needleSwungOut = false
     @State private var editingTempo = false
     @State private var tempoText = ""
+    @State private var enteringBeats = false
+    @State private var beatCount = ""
+    @State private var stereoOutput = false
+
+    private func refreshRoute() {
+        stereoOutput = AVAudioSession.sharedInstance().currentRoute.outputs.contains {
+            [.headphones, .lineOut, .bluetoothA2DP, .usbAudio].contains($0.portType)
+        }
+        if !stereoOutput { audio.channel = .both }
+    }
 
     var body: some View {
         @Bindable var audio = audio
         ZStack(alignment: .topLeading) {
             wheel
             readouts
+            if stereoOutput {
+                Menu {
+                    Picker("Channel", selection: $audio.channel) {
+                        ForEach(ClickChannel.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                    }
+                } label: {
+                    Image(systemName: "headphones").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("Channel")
+                .position(x: 286, y: 70)
+            }
             PanelSegmented(
                 items: MetronomeMode.allCases, selection: $audio.mode, title: \.title,
                 identifier: { "menu.metronome.mode.\($0.rawValue)" })
@@ -42,6 +64,8 @@ struct MetronomeTab: View {
                 .position(x: UtilityPanelMetrics.size.width / 2, y: 485)
         }
         .frame(width: UtilityPanelMetrics.size.width, height: UtilityPanelMetrics.size.height)
+        .onAppear(perform: refreshRoute)
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { _ in refreshRoute() }
         .onChange(of: audio.beatPulse) {
             flash = true
             withAnimation(Motion.metronomeFlash) { flash = false }
@@ -171,13 +195,21 @@ struct MetronomeTab: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Menu {
-                    Picker("Beats before turning", selection: $audio.autoturnBeats) {
-                        ForEach([0, 1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64], id: \.self) { Text(verbatim: "\($0)").tag($0) }
+                    Button("Set Beats or Measures") {
+                        beatCount = String(audio.autoturnBeats)
+                        enteringBeats = true
                     }
+                    Button("Reset") { audio.autoturnBeats = 0 }
                 } label: {
                     Readout(value: "\(audio.autoturnBeats)", caption: "#beats", alignment: .leading)
                 }
                 .accessibilityIdentifier("menu.metronome.autoturnBeats")
+                .alert("Autoturn", isPresented: $enteringBeats) {
+                    TextField("Count", text: $beatCount).keyboardType(.numberPad).alertTextField()
+                    Button("Beats") { audio.autoturnBeats = count }
+                    Button("Measures") { audio.autoturnBeats = count * max(1, audio.beatsPerMeasure) }
+                    Button("Cancel", role: .cancel) {}
+                }
                 PillButton(title: "Autoturn", isOn: audio.autoturnEnabled, identifier: "menu.metronome.autoturn") {
                     audio.autoturnEnabled.toggle()
                 }
@@ -203,6 +235,8 @@ struct MetronomeTab: View {
         }
         .frame(width: width, height: UtilityPanelMetrics.size.height)
     }
+
+    private var count: Int { max(0, min(99999, Int(beatCount) ?? 0)) }
 
     private static func spelled(_ number: Int) -> String {
         let formatter = NumberFormatter()

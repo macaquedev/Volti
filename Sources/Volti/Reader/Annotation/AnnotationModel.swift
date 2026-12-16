@@ -650,7 +650,7 @@ final class AnnotationModel {
     }
 
     @Observable
-    private final class LayerClipboard {
+    fileprivate final class LayerClipboard {
         var content: LayerContent?
     }
     private static let layerClipboard = LayerClipboard()
