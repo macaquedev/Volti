@@ -206,10 +206,21 @@ struct SetlistContentsView: View {
         .contentShape(Rectangle())
         .rowAction { activate(item, score: score) }
         .accessibilityIdentifier("menu.setlist.row.\(score?.title ?? item.placeholderTitle ?? "missing")")
-        .swipeActions(edge: .trailing) {
-            Button("Remove", systemImage: "minus.circle", role: .destructive) { remove([item]) }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            Button("Remove", systemImage: "minus.circle") { remove([item]) }
+                .tint(Theme.panel.removeAction)
+            if let score {
+                shareButton(for: score)
+                    .tint(Theme.panel.swipeAction)
+            }
         }
         .contextMenu { itemMenu(item, score: score) }
+    }
+
+    private func shareButton(for score: Score) -> some View {
+        Button("Share", systemImage: "square.and.arrow.up") {
+            shell.present(.share(score), keepingMenu: true)
+        }
     }
 
     @ViewBuilder
@@ -222,7 +233,7 @@ struct SetlistContentsView: View {
                 app.open(score, queue: queue, inNewTab: true)
             }
             Divider()
-            ShareLink("Share", item: app.store.fileURL(for: score))
+            shareButton(for: score)
             Button("Edit", systemImage: "info.circle") { shell.showMetadata(for: [score]) }
         }
         Button("Copy", systemImage: "doc.on.doc") { shell.setlistsMenu.clipboard = [item] }
@@ -287,7 +298,10 @@ struct SetlistContentsView: View {
         let ids = removed.compactMap(\.id)
         selection.subtract(ids)
         let collections = app.collections
-        Task { try? await collections.removeItems(ids: ids) }
+        Task {
+            do { try await collections.removeItems(ids: ids) }
+            catch { app.errorMessage = error.localizedDescription }
+        }
     }
 
     private func move(from source: IndexSet, to destination: Int) {

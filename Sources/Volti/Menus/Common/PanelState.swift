@@ -41,6 +41,7 @@ enum ShellPanel: Identifiable {
     case settings(SettingsPage)
     case backups
     case services
+    case share(Score)
     case metadata(scoreIDs: [Int64], tab: MetadataTab)
     case bookmark(BookmarkDraft)
     case filters
@@ -64,6 +65,7 @@ enum ShellPanel: Identifiable {
         case .settings(let page): "settings-\(page)"
         case .backups: "backups"
         case .services: "services"
+        case .share(let score): "share-\(score.id ?? 0)"
         case .metadata(let ids, _): "metadata-\(ids.map(String.init).joined(separator: ","))"
         case .bookmark(let draft): "bookmark-\(draft.id)"
         case .filters: "filters"
@@ -74,7 +76,7 @@ enum ShellPanel: Identifiable {
 }
 
 enum ToolPanel: String, Identifiable {
-    case store, scan, templates, piano, record, dashboard, links, buttons, rearrange, crop, share, cue, devices, sync, support
+    case store, scan, templates, piano, record, dashboard, links, buttons, rearrange, crop, cue, devices, sync, support
     var id: String { rawValue }
 }
 

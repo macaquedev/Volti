@@ -51,8 +51,8 @@ struct PanelHost: View {
         case .tool(.dashboard):
             DashboardScreen()
                 .panelSurface()
-        case .tool(.share):
-            ShareSheetFrame { ShareSheet() }
+        case .share(let score):
+            ShareSheetFrame { ShareSheet(score: score) }
         case .tool(.piano):
             PianoTool()
                 .panelSurface()

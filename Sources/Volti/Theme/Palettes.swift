@@ -71,6 +71,7 @@ struct PanelColours: Sendable {
     let accent = Theme.accent.panel
     let annotationAccent = Theme.accent.annotation
     let swipeAction = Color.blue
+    let removeAction = Color.orange
 
     init(_ shade: Shade) {
         sidebar = shade.grey(0)

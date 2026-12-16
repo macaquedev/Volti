@@ -66,7 +66,7 @@ final class AppModel {
         case .filters: shell.present(.filters)
         case .refresh: Task { await rescan() }
         case .importScores: shell.showingImporter = true
-        case .share where active != nil: shell.present(.tool(.share))
+        case .share: if let active { shell.present(.share(active.score)) }
         case .showInLibrary:
             shell.scoresMenu.segment = .allScores
             shell.scoresMenu.path = NavigationPath()

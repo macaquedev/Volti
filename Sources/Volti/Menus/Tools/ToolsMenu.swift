@@ -85,7 +85,7 @@ struct ToolsMenu: View {
     @ViewBuilder
     private func row(_ tool: Tool) -> some View {
         let isAvailable = !tool.needsScore || tabs.active != nil
-        Button { run(tool, in: shell) } label: { label(tool, isAvailable: isAvailable) }
+        Button { run(tool, in: shell, score: tabs.active?.score) } label: { label(tool, isAvailable: isAvailable) }
             .buttonStyle(.plain)
             .disabled(!isAvailable)
     }
@@ -108,14 +108,14 @@ struct ToolsMenu: View {
     }
 }
 
-@MainActor private func run(_ tool: Tool, in shell: ShellModel) {
+@MainActor private func run(_ tool: Tool, in shell: ShellModel, score: Score?) {
     RecentTools.record(tool)
     switch tool {
     case .annotate: shell.request(.annotate)
     case .services: shell.present(.services)
     case .backup: shell.present(.backups)
     case .settings: shell.present(.settings(.root))
-    case .share: shell.present(.tool(.share))
+    case .share: if let score { shell.present(.share(score)) }
     case .links: shell.present(.tool(.links))
     case .buttons: shell.present(.tool(.buttons))
     case .rearrange: shell.present(.tool(.rearrange))
@@ -160,7 +160,7 @@ struct ToolShortcuts: View {
     var body: some View {
         Section("Recent") {
             ForEach(RecentTools.parse(stored).filter { !$0.needsScore || tabs.active != nil }) { tool in
-                Button(tool.title, systemImage: tool.symbol) { run(tool, in: shell) }
+                Button(tool.title, systemImage: tool.symbol) { run(tool, in: shell, score: tabs.active?.score) }
             }
         }
     }

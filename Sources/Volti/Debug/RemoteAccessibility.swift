@@ -14,11 +14,14 @@ struct AccessibilityNode {
         object is UIControl || traits.contains(.button) || traits.contains(.link) || traits.contains(.adjustable)
     }
 
-    var json: [String: Any] {
+    @MainActor var json: [String: Any] {
         var entry: [String: Any] = ["frame": frame.jsonValue, "traits": traits.names]
         if !label.isEmpty { entry["label"] = label }
         if !identifier.isEmpty { entry["identifier"] = identifier }
         if !value.isEmpty { entry["value"] = value }
+        if let actions = object.accessibilityCustomActions, !actions.isEmpty {
+            entry["actions"] = actions.map(\.name)
+        }
         if object is UIControl { entry["control"] = true }
         entry["type"] = String(describing: type(of: object))
         return entry
