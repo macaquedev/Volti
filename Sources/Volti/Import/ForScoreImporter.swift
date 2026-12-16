@@ -80,7 +80,7 @@ struct ForScoreImporter: Sendable {
 
         let names = Set(library.scores.keys).union(drawings.keys).union(library.textAnnotations.keys).sorted()
         summary.scoresInBackup = names.count
-        let scores = try await store.dbQueue.read { try Score.filter(Column("deletedAt") == nil).fetchAll($0) }
+        let scores = try await store.dbQueue.read { try Score.available.fetchAll($0) }
         let byFilename = Dictionary(scores.map { ($0.filename, $0) }, uniquingKeysWith: { first, _ in first })
 
         for (index, name) in names.enumerated() {
@@ -116,7 +116,10 @@ struct ForScoreImporter: Sendable {
 
         let scoreID = score.id ?? 0
         let unmapped = try await store.dbQueue.write { db -> [String] in
-            guard var current = try Score.fetchOne(db, key: scoreID) else { return [] }
+            guard var current = try Score.available.filter(Column("id") == scoreID).fetchOne(db),
+                  current.filename == score.filename, current.sha256 == score.sha256 else {
+                throw CocoaError(.fileReadNoSuchFile)
+            }
             var unmapped: [String] = []
             if let record {
                 unmapped = Self.apply(record, to: &current)

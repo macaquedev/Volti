@@ -96,6 +96,10 @@ enum AppDatabase {
         migrator.registerMigration("score-margin-zoom") { db in
             try db.alter(table: "score") { $0.add(column: "marginZoom", .double).notNull().defaults(to: 1.0) }
         }
+        migrator.registerMigration("retain-missing-scores") { db in
+            // Missing scores can be recovered indefinitely, even after trash expires.
+            try db.alter(table: "score") { $0.add(column: "missingFilename", .text) }
+        }
         return migrator
     }
 }

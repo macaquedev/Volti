@@ -63,7 +63,7 @@ final class LibraryModel {
         async let crops: Void = observeCrops(dbQueue)
         let observation = ValueObservation.tracking { db in
             Snapshot(
-                scores: try Score.filter(Column("deletedAt") == nil).fetchAll(db),
+                scores: try Score.available.fetchAll(db),
                 trashed: try Score.filter(Column("deletedAt") != nil).order(Column("deletedAt").desc).fetchAll(db),
                 flags: try PageFlag.fetchAll(db),
                 setlists: try Setlist.order(Column("position")).fetchAll(db),

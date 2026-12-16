@@ -154,6 +154,7 @@ func checkLayers() throws {
     try checkPDFLayers()
     try checkTextBoxes()
     try checkVisiblePage()
+    try checkScoreCopies()
 }
 
 private func checkPDFLayers() throws {
@@ -323,4 +324,98 @@ private func checkVisiblePage() throws {
     let full = try store.loadCurrent(scoreID: 1)
     precondition(full.layers.count == 5 && full.images.count == 4 && full.drawings.count == 4 && full.marks.count == 4)
     print("PASS: thumbnail filters attachments by page, score and visibility, preserving paint order")
+}
+
+private func checkScoreCopies() throws {
+    let queue = try DatabaseQueue()
+    var migrator = DatabaseMigrator()
+    ReaderMigrations.register(in: &migrator)
+    try queue.write { db in
+        try db.execute(sql: "CREATE TABLE score(id INTEGER PRIMARY KEY); INSERT INTO score VALUES (1), (2), (3), (4);")
+    }
+    try migrator.migrate(queue)
+    try queue.write { db in
+        try db.execute(sql: """
+            CREATE TABLE forScoreImportedLayer(layerID INTEGER PRIMARY KEY REFERENCES annotationLayer ON DELETE CASCADE);
+            INSERT INTO annotationLayer(id, scoreID, page, name, position, isVisible, createdAt, isPDFLayer) VALUES
+                (1, 1, NULL, 'All', 0, 1, CURRENT_TIMESTAMP, 0),
+                (2, 1, 1, 'PDF', 0, 0, CURRENT_TIMESTAMP, 0),
+                (3, 1, 1, 'PDF', 0, 1, CURRENT_TIMESTAMP, 1),
+                (4, 1, 1, 'Empty', 0, 1, CURRENT_TIMESTAMP, 0);
+            INSERT INTO forScoreImportedLayer VALUES (2);
+            INSERT INTO annotationDrawing VALUES (1, 0, X'01'), (1, 3, X'02'), (3, 1, X'03');
+            INSERT INTO annotationImage VALUES (2, 1, X'04'), (3, 1, X'05');
+            INSERT INTO annotationMark(layerID, page, kind, content, x, y, size, colour, fontFamily, fontStyle, tinted, textWidth) VALUES
+                (3, 1, 'text', 'Cue', 14, 29, 18, '#FFAABB', 'Georgia', 'Italic', NULL, 90.5),
+                (1, 3, 'stamp', 'fermata', 10, 23, 30, '#555555', 'Helvetica', 'Regular', 0, NULL),
+                (2, 1, 'text', 'Legacy', 1, 9, 22, '#000000', 'Helvetica', 'Bold', NULL, NULL);
+            """)
+    }
+
+    let store = AnnotationStore(dbQueue: queue)
+    let original = try store.loadCurrent(scoreID: 1)
+    try queue.write { try AnnotationRecords.copy(from: 1, to: 2, pageOffset: 0, in: $0) }
+    let clone = try store.loadCurrent(scoreID: 2)
+    precondition(clone.layers.count == 4 && clone.marks.count == 3)
+    precondition(Set(clone.layers.map(\.id)).isDisjoint(with: original.layers.map(\.id)))
+    precondition(Set(clone.marks.map(\.id)).isDisjoint(with: original.marks.map(\.id)))
+    precondition(clone.layers.map(\.name) == ["PDF", "All", "PDF", "Empty"])
+    precondition(clone.layers.map(\.isVisible) == [true, true, false, true])
+    precondition(clone.marks.map(\.content) == ["Cue", "fermata", "Legacy"])
+    let imported = try queue.read { try Int64.fetchAll($0, sql: "SELECT layerID FROM forScoreImportedLayer") }
+    precondition(imported == [2])
+
+    var edited = clone
+    edited.marks[0].content = "Clone\nonly"
+    edited.drawings[DrawingKey(layerID: clone.layers[1].id!, page: 0)] = Data([9])
+    edited.images[DrawingKey(layerID: clone.layers[2].id!, page: 1)] = Data([8])
+    _ = try store.commit(scoreID: 2, replacing: clone, with: edited)
+    let unchanged = try store.loadCurrent(scoreID: 1)
+    precondition(unchanged == original)
+
+    // Merge in reverse ID order, so the edited clone must occupy pages 0...3.
+    try queue.write { db in
+        try AnnotationRecords.copy(from: 2, to: 3, pageOffset: 0, in: db)
+        try AnnotationRecords.copy(from: 1, to: 3, pageOffset: 4, in: db)
+    }
+    let merged = try store.loadCurrent(scoreID: 3)
+    precondition(merged.layers.map(\.page) == [1, 5, nil, nil, 1, 1, 5, 5])
+    precondition(merged.layers.filter(\.isPDFLayer).map(\.page) == [1, 5])
+    precondition(merged.marks.map(\.page) == [1, 3, 1, 5, 7, 5])
+    precondition(merged.marks.map(\.content) == ["Clone\nonly", "fermata", "Legacy", "Cue", "fermata", "Legacy"])
+    precondition(merged.marks[0].textWidth == 90.5 && merged.marks[0].fontStyle == "Italic")
+    precondition(merged.marks[1].tinted == false && merged.marks[2].textWidth == nil)
+    precondition(merged.marks.map(\.layerID) == [0, 2, 4, 1, 3, 6].map { merged.layers[$0].id! })
+    func key(_ layer: Int, _ page: Int) -> DrawingKey { DrawingKey(layerID: merged.layers[layer].id!, page: page) }
+    precondition(merged.drawings == [key(2, 0): Data([9]), key(2, 3): Data([2]), key(0, 1): Data([3]),
+                                     key(3, 4): Data([1]), key(3, 7): Data([2]), key(1, 5): Data([3])])
+    precondition(merged.images == [key(4, 1): Data([8]), key(0, 1): Data([5]), key(6, 5): Data([4]), key(1, 5): Data([5])])
+
+    // A conflicting PDF page in the second source must undo both copies.
+    do {
+        try queue.write { db in
+            try AnnotationRecords.copy(from: 1, to: 4, pageOffset: 0, in: db)
+            try AnnotationRecords.copy(from: 2, to: 4, pageOffset: 0, in: db)
+        }
+        preconditionFailure("Overlapping PDF layers should abort the entire merge")
+    } catch let error as DatabaseError { precondition(error.resultCode == .SQLITE_CONSTRAINT) }
+    for (source, offset) in [(Int64(4), 0), (1, -1), (1, Int.max), (99, 0)] {
+        do {
+            try queue.write { try AnnotationRecords.copy(from: source, to: 4, pageOffset: offset, in: $0) }
+            preconditionFailure("Invalid copy should be rejected")
+        } catch AnnotationStore.CommitError.invalid {}
+    }
+    do {
+        try queue.write { db in
+            try db.execute(sql: "INSERT INTO annotationImage VALUES (3, 2, X'FF')")
+            try AnnotationRecords.copy(from: 1, to: 4, pageOffset: 4, in: db)
+        }
+        preconditionFailure("A PDF layer cannot have content on a different page")
+    } catch AnnotationStore.CommitError.invalid {}
+    let empty = try store.loadCurrent(scoreID: 4)
+    precondition(empty == AnnotationSnapshot())
+    try queue.write { try $0.execute(sql: "DELETE FROM score WHERE id IN (1, 2)") }
+    let retained = try store.loadCurrent(scoreID: 3)
+    precondition(retained == merged)
+    print("PASS: independent annotation clone, reversed merge, physical offsets, PDF scope, complete marks and rollback")
 }

@@ -2,6 +2,7 @@ import Compression
 import Foundation
 @preconcurrency import PDFKit
 import PencilKit
+import UIKit
 
 /// A disposable copy. The library's URL is never handed to a share extension.
 struct ExportedPDF: Sendable {
@@ -29,59 +30,89 @@ struct ExportedPDF: Sendable {
 }
 
 extension ScoreStore {
-    /// Only explicit export requests produce a PDF. Local drawing, metadata and layer
-    /// edits stay in the database and never enqueue writes to the source.
     nonisolated func exportPDF(
         _ scores: [Score], named title: String, annotated: Bool,
         pages: Range<Int>? = nil, aspect: PDFExportAspect = .standard
     ) async throws -> ExportedPDF {
-        guard !scores.isEmpty, pages == nil || scores.count == 1 else { throw PDFError("Select a score to export.") }
-        var export = PDFAnnotationExport()
+        guard pages == nil || scores.count == 1 else { throw PDFError("Select a score to export.") }
+        return try await exportPDF(items: scores.map { .score($0, pages: pages) }, named: title,
+                                   annotated: annotated, aspect: aspect)
+    }
+
+    /// Only explicit export requests produce a PDF. Local drawing, metadata and layer
+    /// edits stay in the database and never enqueue writes to the source.
+    nonisolated func exportPDF(
+        items: [PDFExportItem], named title: String, annotated: Bool, aspect: PDFExportAspect = .standard
+    ) async throws -> ExportedPDF {
+        guard !items.isEmpty else { throw PDFError("Select a score to export.") }
+        var export = PDFAnnotationExport(metadata: PDFMetadataDraft(title: title), aspect: aspect)
+        var snapshots = PDFExportSnapshots(items: items, store: AnnotationStore(dbQueue: dbQueue))
         var output = PDFPageAssembly()
-        var sourceData: Data?
-        var pageCount = 0
-        for score in scores {
+        var original: (data: Data, count: Int)?
+        for item in items {
             try Task.checkCancellation()
-            guard let id = score.id, !score.isDeleted else { throw PDFError("The score is no longer in the library.") }
-            let range = pages ?? 0..<score.pageCount
-            guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= score.pageCount else {
-                throw PDFError("The page range is outside the score.")
+            switch item {
+            case .placeholder(let label):
+                let data = await Self.placeholderPDF(label)
+                try output.appendPlaceholder(data)
+            case .score(let score, let pages):
+                guard let id = score.id, !score.isDeleted else { throw PDFError("The score is no longer in the library.") }
+                let range = pages ?? 0..<score.pageCount
+                guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= score.pageCount else {
+                    throw PDFError("The page range is outside the score.")
+                }
+                let start = output.pageCount
+                let data = try pdfSource(for: score).data()
+                if items.count == 1, range == 0..<score.pageCount {
+                    // Keep the original document, including forms, links and third-party annotations.
+                    original = (data, score.pageCount)
+                } else {
+                    try output.append(file: PDFFile(bytes: [UInt8](data)), pages: range)
+                }
+                if annotated {
+                    let saved = try await snapshots.next(scoreID: id)
+                    let drafts = try await PDFAnnotationExport.drafts(from: saved.snapshot, pages: range, start: start)
+                    if saved.first { export.layers += drafts.layers }
+                    export.annotations += drafts.annotations
+                    if items.count == 1 {
+                        let keywords = score.tagList + score.genreList
+                        export.metadata = PDFMetadataDraft(
+                            title: title, author: score.composerList.first,
+                            keywords: keywords.isEmpty ? nil : keywords.joined(separator: ", "),
+                            pageLabels: score.firstPageNumber.map { _ in score.numbering.pdfLabels(in: range) })
+                    }
+                }
             }
-            let source = pdfSource(for: score)
-            if scores.count == 1, range == 0..<score.pageCount {
-                // Keep the original document, including forms, links and third-party annotations.
-                sourceData = try source.data()
-            } else {
-                let file = try PDFFile(bytes: [UInt8](source.data()))
-                try output.append(file: file, pages: range)
-            }
-            if annotated {
-                let snapshot = try await AnnotationStore(dbQueue: dbQueue).load(scoreID: id)
-                let drafts = try await PDFAnnotationExport.drafts(from: snapshot, pages: range, start: pageCount)
-                // A setlist can contain the same score multiple times.
-                let known = Set(export.layers.map(\.id))
-                export.layers += drafts.layers.filter { !known.contains($0.id) }
-                export.annotations += drafts.annotations
-            }
-            pageCount += range.count
         }
-        var data = try sourceData ?? output.document()
+        let pageCount = original?.count ?? output.pageCount
+        var data = try original?.data ?? output.document()
         if annotated {
-            let single = scores.count == 1 ? scores.first : nil
-            let keywords = single.map { $0.tagList + $0.genreList } ?? []
-            export.aspect = aspect
-            export.metadata = PDFMetadataDraft(
-                title: title, author: single?.composerList.first,
-                keywords: keywords.isEmpty ? nil : keywords.joined(separator: ", "),
-                pageLabels: single.flatMap { score in
-                    score.firstPageNumber.map { _ in score.numbering.pdfLabels(in: pages ?? 0..<score.pageCount) }
-                })
+            export.fixedSizePages = output.placeholderPages
             let file = try PDFFile(bytes: [UInt8](data))
             guard try file.pages().count == pageCount else { throw PDFError("The page count changed. Reopen the score.") }
             data.append(try PDFAnnotationWriter.update(for: file, export: export, compress: PDFAnnotationExport.deflate))
         }
         try Task.checkCancellation()
         return try ExportedPDF(data: data, title: title, pageCount: pageCount, annotationCount: export.annotations.count)
+    }
+
+    /// forScore's setlist placeholder is a US Letter sheet with one centered
+    /// label starting 300 points from the top. Draw text directly into Quartz
+    /// so Unicode titles remain selectable, including when the sheet is merged.
+    @MainActor private static func placeholderPDF(_ title: String) -> Data {
+        let sheet = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let label = NSAttributedString(string: title, attributes: [
+            .font: UIFont.systemFont(ofSize: 20, weight: .semibold),
+            .foregroundColor: UIColor(red: 0.447, green: 0.478, blue: 0.533, alpha: 0.5),
+            .paragraphStyle: paragraph,
+        ])
+        return UIGraphicsPDFRenderer(bounds: sheet).pdfData { context in
+            context.beginPage()
+            label.draw(with: CGRect(x: 36, y: 300, width: sheet.width - 72, height: sheet.height - 336),
+                       options: [.usesLineFragmentOrigin, .usesFontLeading], context: nil)
+        }
     }
 }
 

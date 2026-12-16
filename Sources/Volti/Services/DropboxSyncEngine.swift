@@ -38,19 +38,21 @@ struct DropboxSyncEngine: Sendable {
         let mirrored = Set(try await store.mirroredFiles(accountID: accountID).map(\.fileID))
         var summary = SyncSummary()
         for score in try await store.scoresWithOrigin(accountID: accountID) {
-            guard let fileID = score.dropboxFileID, !mirrored.contains(fileID), let scoreID = score.id else { continue }
+            guard let fileID = score.dropboxFileID, !mirrored.contains(fileID) else { continue }
             try Task.checkCancellation()
             do {
                 let remote = try await client.metadata(fileID: fileID)
                 if remote.rev != score.dropboxRev {
-                    try await worker.download(remote, policy: .overwrite)
-                    summary.updated += 1
+                    if try await worker.download(remote, policy: .overwrite, automatic: true) != nil {
+                        summary.updated += 1
+                    }
                 } else if score.dropboxRemoteDeleted {
-                    try await store.linkOrigin(scoreID: scoreID, accountID: accountID, remote: remote)
+                    try await store.linkOrigin(for: score, accountID: accountID, remote: remote)
                 }
             } catch DropboxError.notFound {
-                if !score.dropboxRemoteDeleted { summary.removedRemotely += 1 }
-                try await store.flagRemoteDeleted(scoreID: scoreID)
+                if !score.dropboxRemoteDeleted, try await store.flagRemoteDeleted(for: score) {
+                    summary.removedRemotely += 1
+                }
             }
         }
         return summary
@@ -83,17 +85,20 @@ struct DropboxSyncEngine: Sendable {
         for file in try await store.mirroredFiles(accountID: accountID) where file.name.lowercased().hasSuffix(".pdf") {
             try Task.checkCancellation()
             let remote = file.entry
-            if let local = try await store.score(accountID: accountID, fileID: file.fileID) {
+            switch try await store.dropboxOrigin(accountID: accountID, fileID: file.fileID) {
+            case .unavailable:
+                continue
+            case .available(let local):
                 guard local.dropboxRev != file.rev else { continue }
-                try await worker.download(remote, policy: .overwrite)
-                summary.updated += 1
-            } else if try await store.isDismissed(accountID: accountID, fileID: file.fileID) {
-                continue
-            } else if try await adoptMatchingLocalFile(remote) {
-                continue
-            } else {
-                try await worker.download(remote, policy: .duplicate)
-                summary.downloaded += 1
+                if try await worker.download(remote, policy: .overwrite, automatic: true) != nil {
+                    summary.updated += 1
+                }
+            case .unlinked:
+                if try await store.isDismissed(accountID: accountID, fileID: file.fileID) { continue }
+                if try await adoptMatchingLocalFile(remote) { continue }
+                if try await worker.download(remote, policy: .duplicate, automatic: true) != nil {
+                    summary.downloaded += 1
+                }
             }
         }
         return summary
@@ -103,10 +108,9 @@ struct DropboxSyncEngine: Sendable {
         guard let remoteHash = remote.contentHash else { return false }
         for score in try await store.scoresWithoutOrigin() {
             guard score.fileSize == remote.size || score.legacyPDFLength == remote.size,
-                  let hashes = try? await store.contentHashes(of: score), hashes.contains(remoteHash), let id = score.id
+                  let hashes = try? await store.contentHashes(of: score), hashes.contains(remoteHash)
             else { continue }
-            try await store.linkOrigin(scoreID: id, accountID: accountID, remote: remote)
-            return true
+            if try await store.linkOrigin(for: score, accountID: accountID, remote: remote) { return true }
         }
         return false
     }
@@ -117,8 +121,7 @@ struct DropboxSyncEngine: Sendable {
         for score in try await store.scoresWithoutOrigin() where score.fileSize <= DropboxClient.maximumUploadSize {
             try Task.checkCancellation()
             if let hashes = try? await store.contentHashes(of: score), hashes.contains(where: remoteHashes.contains) { continue }
-            try await worker.upload(score, toFolder: config.folderPath, policy: .duplicate)
-            uploaded += 1
+            if try await worker.upload(score, toFolder: config.folderPath, policy: .duplicate) { uploaded += 1 }
         }
         return uploaded
     }

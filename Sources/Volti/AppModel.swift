@@ -20,6 +20,7 @@ final class AppModel {
     var errorMessage: String?
 
     @ObservationIgnored private var didRestoreLastScore = false
+    @ObservationIgnored private var pendingLink: UUID?
 
     init() {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -137,7 +138,7 @@ final class AppModel {
     }
 
     func restoreLastScoreIfNeeded() {
-        guard !didRestoreLastScore, library.hasLoaded else { return }
+        guard !didRestoreLastScore, pendingLink == nil, library.hasLoaded else { return }
         didRestoreLastScore = true
         guard tabs.isEmpty,
               let last = library.scores.filter({ $0.lastOpenedAt != nil }).max(by: { ($0.lastOpenedAt ?? .distantPast) < ($1.lastOpenedAt ?? .distantPast) })
@@ -146,9 +147,35 @@ final class AppModel {
     }
 
     func open(externalURL url: URL) async {
-        guard url.isFileURL else { return }
-        let imported = await importFiles([url])
-        if let first = imported.first { open(first) }
+        if url.isFileURL {
+            pendingLink = nil
+            let imported = await importFiles([url])
+            if let first = imported.first { open(first) }
+            return
+        }
+        guard let link = LibraryLink(url) else { return }
+        let request = UUID()
+        pendingLink = request
+        defer {
+            if pendingLink == request {
+                pendingLink = nil
+                restoreLastScoreIfNeeded()
+            }
+        }
+        let queue = tabs.active?.queue.items.compactMap(\.id) ?? []
+        do {
+            guard let destination = try await store.resolve(link, currentQueue: queue), pendingLink == request else { return }
+            didRestoreLastScore = true
+            switch destination {
+            case .score(let score, let items):
+                open(score, queue: items)
+            case .placeholder(let title):
+                guard tabs.active?.annotations?.finishEditing(saving: true) != false else { return }
+                tabs.showPlaceholder(title)
+                shell.dismissMenu()
+                shell.controlsVisible = false
+            }
+        } catch { report(error) }
     }
 
     @discardableResult
@@ -167,8 +194,20 @@ final class AppModel {
     }
 
     func delete(_ score: Score) async {
-        tabs.forget(scoreID: score.id)
-        do { try await store.moveToTrash(score) } catch { report(error) }
+        await moveToTrash([score])
+    }
+
+    func prepareForTrash(_ scores: [Score]) async throws {
+        let ids = Set(scores.compactMap(\.id))
+        let affected = tabs.tabs.filter { $0.score.id.map(ids.contains) == true }
+        for tab in affected {
+            guard tab.annotations?.finishEditing(saving: true) != false else {
+                throw CocoaError(.fileWriteUnknown, userInfo: [
+                    NSLocalizedDescriptionKey: "Changes could not be saved. The selected scores were kept."
+                ])
+            }
+        }
+        for tab in affected { await tab.pageSaver?.drain() }
     }
 
     func open(_ score: Score, queue: [Score]? = nil, position: Int? = nil, inNewTab: Bool = false, startPage: Int? = nil) {

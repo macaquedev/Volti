@@ -6,6 +6,7 @@ struct PDFPageAssembly {
     private var output = PDFUpdate()
     private let root: PDFReference
     private var pages: [PDFValue] = []
+    private(set) var placeholderPages = IndexSet()
     private var info: PDFDictionary?
     private var groups: [PDFValue] = []
     private var hidden: [PDFValue] = []
@@ -14,12 +15,22 @@ struct PDFPageAssembly {
         root = output.reserve()
     }
 
-    mutating func append(file: PDFFile, pages range: Range<Int>) throws {
+    var pageCount: Int { pages.count }
+
+    /// A cue consumes exactly one output page, with its own paper size.
+    mutating func appendPlaceholder(_ data: Data) throws {
+        let page = pageCount
+        try append(file: PDFFile(bytes: [UInt8](data)), pages: 0..<1)
+        placeholderPages.insert(page)
+    }
+
+    mutating func append(file: PDFFile, pages selection: Range<Int>? = nil) throws {
         if let error = file.encryptionProblem { throw PDFError(error) }
         if let security = file.security, security.permissions & 16 == 0 {
             throw PDFError("This document does not permit copying pages.")
         }
         let all = try file.pages()
+        let range = selection ?? all.indices
         guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= all.count else {
             throw PDFError("Select a valid page range.")
         }

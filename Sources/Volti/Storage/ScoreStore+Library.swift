@@ -7,23 +7,24 @@ extension ScoreStore {
 
     nonisolated var trashURL: URL { documentsURL.appendingPathComponent(Self.trashFolder, isDirectory: true) }
 
-    func moveToTrash(_ score: Score) throws {
-        guard let id = score.id else { return }
-        let fileManager = FileManager.default
-        try fileManager.createDirectory(at: trashURL, withIntermediateDirectories: true)
-        let trashedName = "\(id)-\(score.filename)"
-        let destination = trashURL.appendingPathComponent(trashedName)
-        try? fileManager.removeItem(at: destination)
-        let source = fileURL(for: score)
-        if fileManager.fileExists(atPath: source.path) {
-            try fileManager.moveItem(at: source, to: destination)
+    func moveToTrash(_ score: Score) async throws {
+        try await moveToTrash([score])
+    }
+
+    /// For a merge, also verify the published result before deleting any sources.
+    func moveToTrash(_ scores: [Score], preserving result: Score? = nil) async throws {
+        let files = scores + (result.map { [$0] } ?? [])
+        guard result == nil || scores.count > 1, Set(files.compactMap(\.id)).count == files.count else {
+            throw CocoaError(.fileReadUnknown)
         }
-        try dbQueue.write { db in
-            try DropboxDismissal.remember(score, in: db)
-            try db.execute(
-                sql: "UPDATE score SET filename = ?, deletedAt = ? WHERE id = ?",
-                arguments: ["\(Self.trashFolder)/\(trashedName)", Date(), id])
+        guard !scores.isEmpty else { return }
+        let sources = try files.map { score in
+            try Task.checkCancellation()
+            let source = try CopySource(score, store: self, offset: 0)
+            try pdfSource(for: score).verify(digest: FileHash.sha256(of: source.file.url))
+            return source
         }
+        try await scanner.trash(sources, count: scores.count, in: self)
     }
 
     func restoreFromTrash(_ score: Score) throws {
@@ -73,18 +74,8 @@ extension ScoreStore {
         }
     }
 
-    func save(_ scores: [Score], originals: [Score] = []) throws {
-        let previous = Dictionary(originals.compactMap { score in score.id.map { ($0, score) } },
-                                  uniquingKeysWith: { first, _ in first })
-        try dbQueue.write { db in
-            for score in scores {
-                if let id = score.id, let original = previous[id] {
-                    try score.updateChanges(db, from: original)
-                } else {
-                    try score.update(db)
-                }
-            }
-        }
+    func save(_ scores: [Score], originals: [Score]) throws {
+        try dbQueue.write { try Score.saveMetadata(scores, originals: originals, in: $0) }
     }
 
     func toggleFlag(scoreID: Int64, page: Int) throws {
@@ -102,27 +93,6 @@ extension ScoreStore {
     func deleteFlags(ids: [Int64]) throws {
         try dbQueue.write { db in _ = try PageFlag.deleteAll(db, keys: ids) }
     }
-
-    /// Copies each PDF into the library as a new score carrying the same metadata.
-    func duplicate(_ scores: [Score]) async throws {
-        var created: [(source: Score, filename: String)] = []
-        for score in scores {
-            let destination = uniqueDestination(for: score.filename)
-            try FileManager.default.copyItem(at: fileURL(for: score), to: destination)
-            created.append((score, destination.lastPathComponent))
-        }
-        let registered = try await registerImported(filenames: created.map(\.filename))
-        let byName = Dictionary(registered.map { ($0.filename, $0) }, uniquingKeysWith: { first, _ in first })
-        let copies = created
-        try await dbQueue.write { db in
-            for (source, filename) in copies {
-                guard var copy = byName[filename] else { continue }
-                copy.copyMetadata(from: source)
-                copy.title = "\(source.title) copy"
-                try copy.update(db)
-            }
-        }
-    }
 }
 
 extension Score {
@@ -139,5 +109,52 @@ extension Score {
         tempo = other.tempo
         musicalKey = other.musicalKey
         firstPageNumber = other.firstPageNumber
+    }
+}
+
+private extension ScoreScanner {
+    // Keep directory enumeration out of the interval between a move and its
+    // possible reversal. A scan already in progress retries on changed rows.
+    func trash(_ sources: [CopySource], count: Int, in store: ScoreStore) throws {
+        let manager = FileManager.default
+        try manager.createDirectory(at: store.trashURL, withIntermediateDirectories: true)
+        var moved: [(original: URL, trash: URL)] = []
+        do {
+            try store.dbQueue.write { db in
+                let current = try sources.map { try $0.current(in: db, store: store) }
+                let now = Date()
+                for score in current.prefix(count) {
+                    try Task.checkCancellation()
+                    guard let id = score.id else { throw CocoaError(.fileReadUnknown) }
+                    let name = "\(id)-\(score.filename)"
+                    let original = store.fileURL(for: score)
+                    let trash = store.trashURL.appendingPathComponent(name)
+                    // A previous interrupted operation may already own this path.
+                    // Never unlink a colliding item or adopt it as this deletion.
+                    try manager.moveItem(at: original, to: trash)
+                    moved.append((original, trash))
+                    try DropboxDismissal.remember(score, in: db)
+                    try db.execute(
+                        sql: "UPDATE score SET filename = ?, deletedAt = ? WHERE id = ?",
+                        arguments: ["\(ScoreStore.trashFolder)/\(name)", now, id])
+                    guard db.changesCount == 1 else { throw CocoaError(.fileWriteUnknown) }
+                }
+                try Task.checkCancellation()
+            }
+        } catch {
+            // A deferred constraint can fail at COMMIT, after every move.
+            var unrestored: [String] = []
+            for entry in moved.reversed() {
+                do { try manager.moveItem(at: entry.trash, to: entry.original) }
+                catch { unrestored.append(entry.trash.lastPathComponent) }
+            }
+            if !unrestored.isEmpty {
+                throw CocoaError(.fileWriteUnknown, userInfo: [
+                    NSLocalizedDescriptionKey: "Could not restore files from \(ScoreStore.trashFolder): \(unrestored.joined(separator: ", "))",
+                    NSUnderlyingErrorKey: error
+                ])
+            }
+            throw error
+        }
     }
 }

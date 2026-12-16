@@ -330,9 +330,10 @@ private struct BackupsRoot: View {
             message = "The CSV file could not be read."
             return
         }
-        let updated = MetadataCSV.apply(text, to: library.scores)
+        let originals = library.scores
+        let updated = MetadataCSV.apply(text, to: originals)
         Task {
-            await app.save(updated)
+            await app.save(updated, originals: originals)
             message = "Updated \(updated.count) \(updated.count == 1 ? "score" : "scores") from the CSV."
         }
     }

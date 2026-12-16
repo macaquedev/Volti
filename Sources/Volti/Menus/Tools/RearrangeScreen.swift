@@ -173,7 +173,7 @@ struct RearrangeScreen: View {
                 var copy = created
                 copy.copyMetadata(from: score)
                 copy.title = title
-                await app.save([copy])
+                await app.save([copy], originals: [created])
             }
             saving = false
             shell.dismissPanel()

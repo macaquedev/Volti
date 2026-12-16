@@ -33,4 +33,9 @@ final class PageSaver {
             await save(position)
         }
     }
+
+    func drain() async {
+        flush()
+        await last?.value
+    }
 }

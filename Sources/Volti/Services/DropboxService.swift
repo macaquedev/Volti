@@ -213,7 +213,7 @@ final class DropboxService {
     }
 
     func removeFromLibrary(_ score: Score) async {
-        try? await store.delete(score)
+        try? await store.deleteRemovedDropboxScore(score)
         await reloadState()
     }
 

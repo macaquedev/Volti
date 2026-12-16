@@ -1,43 +1,82 @@
 import Foundation
 import GRDB
 
+/// A missing local copy still owns its remote ID. It must not be adopted or downloaded as a new score.
+enum DropboxOrigin: Sendable {
+    case available(Score), unavailable, unlinked
+}
+
 extension ScoreStore {
     // MARK: Origin lookups
 
-    func score(accountID: String, fileID: String) throws -> Score? {
-        try dbQueue.read { db in
+    func dropboxOrigin(accountID: String, fileID: String) throws -> DropboxOrigin {
+        let linked = try dbQueue.read { db in
             try Score.filter(Column("dropboxAccountID") == accountID && Column("dropboxFileID") == fileID).fetchOne(db)
         }
+        guard let linked else { return .unlinked }
+        guard linked.missingFilename == nil, !linked.isDeleted,
+              FileManager.default.fileExists(atPath: fileURL(for: linked).path) else { return .unavailable }
+        return .available(linked)
+    }
+
+    /// A transfer or metadata lookup can outlive the local file or its
+    /// Dropbox link. Use this predicate on the write itself to avoid a gap
+    /// between checking the snapshot and applying a late network result.
+    private static func matchingOrigin(_ score: Score) -> QueryInterfaceRequest<Score> {
+        Score.available
+            .filter(Column("id") == score.id)
+            .filter(Column("filename") == score.filename)
+            .filter(Column("sha256") == score.sha256)
+            .filter(Column("legacyPDFLength") == score.legacyPDFLength)
+            .filter(Column("dropboxAccountID") == score.dropboxAccountID)
+            .filter(Column("dropboxFileID") == score.dropboxFileID)
+            .filter(Column("dropboxRev") == score.dropboxRev)
+            .filter(Column("dropboxRemoteDeleted") == score.dropboxRemoteDeleted)
+    }
+
+    func currentDropboxScore(_ score: Score) throws -> Score? {
+        guard score.id != nil, score.missingFilename == nil,
+              FileManager.default.fileExists(atPath: fileURL(for: score).path) else { return nil }
+        return try dbQueue.read { db in try Self.matchingOrigin(score).fetchOne(db) }
+    }
+
+    func deleteRemovedDropboxScore(_ score: Score) throws {
+        guard let current = try currentDropboxScore(score), current.dropboxRemoteDeleted else { return }
+        try delete(current)
     }
 
     func scoresWithOrigin(accountID: String) throws -> [Score] {
         try dbQueue.read { db in
-            try Score.filter(Column("dropboxAccountID") == accountID).fetchAll(db)
+            try Score.available.filter(Column("dropboxAccountID") == accountID).fetchAll(db)
         }
     }
 
     func scoresWithoutOrigin() throws -> [Score] {
-        try dbQueue.read { db in try Score.filter(Column("dropboxFileID") == nil).fetchAll(db) }
+        try dbQueue.read { db in try Score.available.filter(Column("dropboxFileID") == nil).fetchAll(db) }
     }
 
     /// Dropbox content hashes this score's file may match remotely: as it is, and as it was before annotations were written.
     func contentHashes(of score: Score) throws -> [String] {
-        let url = fileURL(for: score)
+        guard let current = try currentDropboxScore(score) else { throw CocoaError(.fileReadNoSuchFile) }
+        let url = fileURL(for: current)
         var hashes = [try DropboxContentHash.of(url)]
-        if let original = score.legacyPDFLength { hashes.append(try DropboxContentHash.of(url, length: original)) }
+        if let original = current.legacyPDFLength { hashes.append(try DropboxContentHash.of(url, length: original)) }
         return hashes
     }
 
     func removedFromDropbox() throws -> [Score] {
-        try dbQueue.read { db in try Score.filter(Column("dropboxRemoteDeleted") == true).order(Column("title")).fetchAll(db) }
+        try dbQueue.read { db in try Score.available.filter(Column("dropboxRemoteDeleted") == true).order(Column("title")).fetchAll(db) }
     }
 
     func originIndex() throws -> [String: Score] {
-        let linked = try dbQueue.read { db in try Score.filter(Column("dropboxFileID") != nil).fetchAll(db) }
-        return Dictionary(uniqueKeysWithValues: linked.compactMap { score in
+        // Older concurrent uploads could leave duplicate origin rows.
+        let linked = try dbQueue.read { db in
+            try Score.available.filter(Column("dropboxFileID") != nil).order(Column("id")).fetchAll(db)
+        }
+        return Dictionary(linked.compactMap { score in
             guard let account = score.dropboxAccountID, let file = score.dropboxFileID else { return nil }
             return ("\(account)|\(file)", score)
-        })
+        }, uniquingKeysWith: { first, _ in first })
     }
 
     func conflictingEntryIDs(accountID: String, entries: [DropboxEntry]) throws -> Set<String> {
@@ -50,11 +89,34 @@ extension ScoreStore {
 
     // MARK: Installing downloads
 
-    func installDownload(from temporary: URL, remote: DropboxEntry, accountID: String, policy: ConflictPolicy) async throws -> Score? {
+    /// An automatic download may match an absent score under a different remote ID or name.
+    private func wouldRestoreMissingScore(_ temporary: URL, replacing name: String? = nil) throws -> Bool {
+        let size = try temporary.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        let candidates = try dbQueue.read { db in
+            var query = Score.filter(Column("deletedAt") == nil && Column("fileSize") == size)
+            if let name { query = query.filter(Column("missingFilename") == name) }
+            return try query.fetchAll(db)
+        }
+        // Foreground sync can start before the Documents scan has noticed a missing file.
+        let absent = candidates.filter { $0.missingFilename != nil || !FileManager.default.fileExists(atPath: fileURL(for: $0).path) }
+        guard !absent.isEmpty else { return false }
+        let hash = try FileHash.sha256(of: temporary)
+        return absent.contains { $0.sha256 == hash }
+    }
+
+    func installDownload(
+        from temporary: URL, remote: DropboxEntry, accountID: String, policy: ConflictPolicy, automatic: Bool = false
+    ) async throws -> Score? {
         let target: String
-        if let linked = try score(accountID: accountID, fileID: remote.id) {
+        switch try dropboxOrigin(accountID: accountID, fileID: remote.id) {
+        case .unavailable:
+            if automatic { return nil }
+            throw CocoaError(.fileReadNoSuchFile)
+        case .available(let linked):
+            if automatic, try wouldRestoreMissingScore(temporary, replacing: linked.filename) { return nil }
             target = linked.filename
-        } else {
+        case .unlinked:
+            if automatic, try wouldRestoreMissingScore(temporary) { return nil }
             let desired = documentsURL.appendingPathComponent(remote.name)
             if FileManager.default.fileExists(atPath: desired.path) {
                 switch policy {
@@ -73,41 +135,50 @@ extension ScoreStore {
             try FileManager.default.moveItem(at: temporary, to: destination)
         }
         try await rescan()
-        try await dbQueue.write { db in
+        return try await dbQueue.write { db in
+            let targetScore = Score.available.filter(Column("filename") == target)
+            guard let target = try targetScore.fetchOne(db),
+                  try Self.linkOrigin(target, accountID: accountID, remote: remote, in: db) else { return nil }
             try DropboxDismissal(accountID: accountID, fileID: remote.id).delete(db)
-            try Self.linkOrigin(filename: target, accountID: accountID, remote: remote, in: db)
+            return try targetScore.fetchOne(db)
         }
-        return try await dbQueue.read { db in try Score.filter(Column("filename") == target).fetchOne(db) }
     }
 
-    func linkOrigin(scoreID: Int64, accountID: String, remote: DropboxEntry) throws {
+    @discardableResult
+    func linkOrigin(for score: Score, accountID: String, remote: DropboxEntry) throws -> Bool {
         try dbQueue.write { db in
-            try db.execute(sql: """
-                UPDATE score SET dropboxAccountID = ?, dropboxFileID = ?, dropboxPath = ?, dropboxRev = ?,
-                    dropboxContentHash = ?, dropboxRemoteDeleted = 0 WHERE id = ?
-                """, arguments: [accountID, remote.id, remote.pathLower, remote.rev, remote.contentHash, scoreID])
+            try Self.linkOrigin(score, accountID: accountID, remote: remote, in: db)
         }
     }
 
-    private static func linkOrigin(filename: String, accountID: String, remote: DropboxEntry, in db: Database) throws {
-        try db.execute(sql: """
-            UPDATE score SET dropboxAccountID = ?, dropboxFileID = ?, dropboxPath = ?, dropboxRev = ?,
-                dropboxContentHash = ?, dropboxRemoteDeleted = 0 WHERE filename = ?
-            """, arguments: [accountID, remote.id, remote.pathLower, remote.rev, remote.contentHash, filename])
+    private static func linkOrigin(
+        _ score: Score, accountID: String, remote: DropboxEntry, in db: Database
+    ) throws -> Bool {
+        // A different local score may have claimed this origin during the
+        // transfer. Even missing scores reserve their remote identities.
+        guard let id = score.id else { return false }
+        let claimed = Score.filter(Column("dropboxAccountID") == accountID && Column("dropboxFileID") == remote.id)
+            .filter(Column("id") != id)
+        guard try claimed.fetchCount(db) == 0 else { return false }
+        return try matchingOrigin(score).updateAll(db,
+            Column("dropboxAccountID").set(to: accountID), Column("dropboxFileID").set(to: remote.id),
+            Column("dropboxPath").set(to: remote.pathLower), Column("dropboxRev").set(to: remote.rev),
+            Column("dropboxContentHash").set(to: remote.contentHash), Column("dropboxRemoteDeleted").set(to: false)) == 1
     }
 
     func unlink(scoreID: Int64) throws {
         try dbQueue.write { db in
             try db.execute(sql: """
                 UPDATE score SET dropboxAccountID = NULL, dropboxFileID = NULL, dropboxPath = NULL,
-                    dropboxRev = NULL, dropboxContentHash = NULL, dropboxRemoteDeleted = 0 WHERE id = ?
+                    dropboxRev = NULL, dropboxContentHash = NULL, dropboxRemoteDeleted = 0 WHERE id = ? AND missingFilename IS NULL
                 """, arguments: [scoreID])
         }
     }
 
-    func flagRemoteDeleted(scoreID: Int64) throws {
+    @discardableResult
+    func flagRemoteDeleted(for score: Score) throws -> Bool {
         try dbQueue.write { db in
-            try db.execute(sql: "UPDATE score SET dropboxRemoteDeleted = 1 WHERE id = ?", arguments: [scoreID])
+            try Self.matchingOrigin(score).updateAll(db, Column("dropboxRemoteDeleted").set(to: true)) == 1
         }
     }
 

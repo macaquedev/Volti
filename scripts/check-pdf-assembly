@@ -88,6 +88,47 @@ def check(path, expected):
             assert ink.border["width"] == 8 and original.border["width"] == 5
 
 
+def placeholder(path):
+    # Quartz renders the actual system font on iPad. Supply a selectable text
+    # fixture here to check the production page copier and incremental writer.
+    with pdf.open() as doc:
+        page = doc.new_page(width=612, height=792)
+        label = "Cue & Pause"
+        x = 306 - pdf.get_text_length(label, fontsize=20) / 2
+        page.insert_text((x, 319.043), label, fontsize=20, color=(0.447, 0.478, 0.533), fill_opacity=0.5)
+        doc.save(path)
+
+
+def check_placeholders(standalone, repeated):
+    for path in (standalone, repeated):
+        subprocess.run(["qpdf", "--check", path], check=True, stdout=subprocess.DEVNULL)
+    with pdf.open(standalone) as single, pdf.open(repeated) as merged:
+        assert len(single) == 1 and len(merged) == 5
+        for page in (single[0], merged[2]):
+            assert page.rect == pdf.Rect(0, 0, 612, 792)
+            assert not page.get_images() and not list(page.annots())
+            span, = page.get_text("dict")["blocks"][0]["lines"][0]["spans"]
+            assert span["text"] == "Cue & Pause" and span["size"] == 20
+            assert abs(span["origin"][1] - 319.043) < 0.1
+            assert abs((span["bbox"][0] + span["bbox"][2]) / 2 - 306) < 1
+            assert abs(span["alpha"] - 128) <= 1
+        assert [p.get_text().strip() for p in merged] == [
+            "Score A, page 1", "Score A, page 2", "Cue & Pause", "Score A, page 1", "Score A, page 2"]
+        first, second = merged[0], merged[3]
+        ink_a = list(first.annots())
+        ink_b = list(second.annots())
+        assert len(ink_a) == len(ink_b) == 2
+        for a, b in zip(ink_a, ink_b, strict=True):
+            assert a.type[1] == b.type[1] == "Ink" and a.xref != b.xref and a.vertices == b.vertices
+            before = b.border["width"]
+            a.set_border(width=11)
+            a.update()
+            assert b.border["width"] == before and a.border["width"] == 11
+        assert ink_a[1].info["id"] != ink_b[1].info["id"]
+        first.delete_annot(ink_a[1])
+        assert len(list(first.annots())) == 1 and len(list(second.annots())) == 2
+
+
 def main():
     if not __debug__:
         raise RuntimeError("Run without Python optimization")
@@ -99,7 +140,11 @@ def main():
         source(a, "A")
         source(b, "B")
         originals = [a.read_bytes(), b.read_bytes()]
-        subprocess.run([binary, a, b, subset, mixed], check=True)
+        label, standalone, repeated = [root / f"{name}.pdf" for name in ("label", "standalone", "repeated")]
+        placeholder(label)
+        subprocess.run([binary, a, b, subset, mixed, label, standalone, repeated], check=True)
+        check_placeholders(standalone, repeated)
+        print("PASS: standalone and interleaved cues, fixed page size and independently editable repeated ranges")
         assert originals == [a.read_bytes(), b.read_bytes()]
         with pdf.open(a) as first, pdf.open(b) as second:
             check(subset, [first[1], first[2]])

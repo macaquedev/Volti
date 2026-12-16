@@ -40,6 +40,24 @@ struct Score: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistab
     var midiProgram: Int? = nil
     var midiChannel: Int? = nil
     var deletedAt: Date? = nil
+    /// Last physical name if absent. Keep the row and all its dependent data.
+    var missingFilename: String?
+
+    static var available: QueryInterfaceRequest<Score> {
+        filter(Column("deletedAt") == nil && Column("missingFilename") == nil)
+    }
+
+    /// Apply only the user's changes. A rescan may have moved or hidden the score since editing began.
+    static func saveMetadata(_ edited: [Score], originals: [Score], in db: Database) throws {
+        let previous = Dictionary(originals.compactMap { score in score.id.map { ($0, score) } },
+                                  uniquingKeysWith: { first, _ in first })
+        for score in edited {
+            guard let id = score.id, let original = previous[id] else {
+                throw RecordError.recordNotFound(databaseTableName: databaseTableName, key: ["id": score.id.databaseValue])
+            }
+            try score.updateChanges(db, from: original)
+        }
+    }
 
     mutating func didInsert(_ inserted: InsertionSuccess) {
         id = inserted.rowID

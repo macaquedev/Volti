@@ -58,7 +58,7 @@ actor LibrarySidecar {
     }
 
     private static func document(_ db: Database) throws -> Data {
-        let scores = try Score.filter(Column("deletedAt") == nil).fetchAll(db)
+        let scores = try Score.available.fetchAll(db)
         let filenames = Dictionary(uniqueKeysWithValues: scores.compactMap { score in score.id.map { ($0, score.filename) } })
         let setlists = try Setlist.order(Column("position"), Column("id")).fetchAll(db)
         let byID = Dictionary(uniqueKeysWithValues: setlists.compactMap { setlist in setlist.id.map { ($0, setlist) } })

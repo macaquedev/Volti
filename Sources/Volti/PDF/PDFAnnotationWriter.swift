@@ -76,6 +76,7 @@ struct PDFAnnotationExport: Sendable {
     var annotations: [PDFAnnotationDraft] = []
     var metadata: PDFMetadataDraft?
     var aspect: PDFExportAspect?
+    var fixedSizePages = IndexSet()
 }
 
 enum PDFAnnotationWriter {
@@ -110,9 +111,10 @@ enum PDFAnnotationWriter {
         }
         for (index, source) in pages.enumerated() {
             let drafts = draftsByPage[index] ?? []
-            guard !drafts.isEmpty || export.aspect != nil else { continue }
+            let aspect = export.fixedSizePages.contains(index) ? nil : export.aspect
+            guard !drafts.isEmpty || aspect != nil else { continue }
             let page: PDFPageEntry
-            if let aspect = export.aspect {
+            if let aspect {
                 let layout = try PDFExportLayout(page: source.geometry, aspect: aspect)
                 page = layout.place(source, in: file, update: &update)
             } else {
