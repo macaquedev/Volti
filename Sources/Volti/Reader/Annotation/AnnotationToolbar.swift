@@ -422,7 +422,9 @@ private struct PresetEditor: View {
             labelled("Brightness") { Slider(value: component(\.brightness), in: 0...1) }
             labelled("Transparency") { Slider(value: transparency, in: 0.05...1) }
             Divider()
-            Toggle("Overlay", isOn: $draft.overlay).font(.footnote.weight(.semibold))
+            Toggle("Overlay", isOn: $draft.overlay)
+                .font(.footnote.weight(.semibold))
+                .disabled(draft.colour.alpha >= 1)
             HStack(spacing: 14) {
                 Spacer()
                 Button(role: .destructive) {
