@@ -117,11 +117,19 @@ struct ScoreListView: View {
             .revealsFindOnPull($findRevealed)
             .overlay(alignment: .trailing) {
                 if settings.showIndexStrip, !recentOnly, !derived.sections.isEmpty, query.isEmpty {
-                    AlphabetIndexStrip(letters: derived.sections.map(\.letter)) { letter in
-                        proxy.scrollTo(letter, anchor: .top)
+                    let letters = derived.sections.map(\.letter)
+                    let select = { (letter: String) in proxy.scrollTo(letter, anchor: .top) }
+                    Group {
+                        if showsSegments {
+                            AlphabetIndexStrip(letters: letters, letterHeight: 24, fontSize: 11, onSelect: select)
+                                .padding(.top, 176)
+                                .padding(.bottom, 64)
+                        } else {
+                            AlphabetIndexStrip(letters: letters, onSelect: select)
+                                .padding(.vertical, 120)
+                        }
                     }
                     .padding(.trailing, 4)
-                    .padding(.vertical, 120)
                 }
             }
         }
