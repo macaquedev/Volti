@@ -44,6 +44,8 @@ final class AnnotationModel {
     private(set) var activeLayerID: Int64?
     var presets: [AnnotationPreset] { didSet { PresetLibrary.save(presets) } }
     var tool: AnnotationTool { didSet { onToolChange() } }
+    /// What the lasso last copied or cut, for pasting on any page.
+    var lassoClipboard: LiftedSelection?
     var isRulerActive = false { didSet { onToolChange() } }
     var lassoShape = LassoShape(rawValue: UserDefaults.standard.string(forKey: "annotation.lassoShape") ?? "") ?? .freeform {
         didSet {
