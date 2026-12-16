@@ -10,18 +10,13 @@ struct SeekBar: View {
     private static let barHeight: CGFloat = 44
 
     let model: ReaderModel
-    @Environment(LibraryModel.self) private var library
     @Environment(ViewingSettings.self) private var settings
+    @Environment(AppModel.self) private var app
+    @Environment(ShellModel.self) private var shell
     @State private var scrubPage: Int?
 
     private var lastIndex: Int { max(1, model.pageCount - 1) }
     private var displayedPage: Int { scrubPage ?? model.currentPage }
-
-    private var floatingLabel: String {
-        let page = displayedPage
-        let bookmark = library.bookmarks(for: model.score.id).first { (model.renderer?.virtualPage(of: $0.startPage) ?? $0.startPage) == page }
-        return bookmark.map { "\($0.title) · p. \(page + 1)" } ?? "p. \(page + 1) of \(model.pageCount)"
-    }
 
     private var upNextTitle: String? {
         guard settings.upNext, model.currentPage >= model.pageCount - 1 else { return nil }
@@ -30,8 +25,9 @@ struct SeekBar: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            if scrubPage != nil {
-                bubble(floatingLabel, weight: .semibold)
+            if let scrubPage {
+                SeekPreview(url: app.store.fileURL(for: model.score), scoreID: model.score.id,
+                            page: scrubPage, physical: model.renderer?.physical(of: scrubPage) ?? scrubPage)
             } else if let upNextTitle {
                 bubble("Up next: \(upNextTitle)", weight: .regular)
             }
@@ -94,16 +90,52 @@ struct SeekBar: View {
             DragGesture(minimumDistance: 0)
                 .onChanged { value in
                     let page = page(at: value.location.x, inset: inset, usable: usable)
-                    if scrubPage != page {
-                        scrubPage = page
-                        model.jump(page)
-                    }
+                    if scrubPage != page { scrubPage = page }
                 }
-                .onEnded { _ in scrubPage = nil })
+                .onEnded { _ in
+                    if let page = scrubPage {
+                        model.jump(page)
+                        withAnimation(Motion.chrome) { shell.controlsVisible = false }
+                    }
+                    scrubPage = nil
+                })
     }
 
     private func page(at x: CGFloat, inset: CGFloat, usable: CGFloat) -> Int {
         let fraction = min(1, max(0, (x - inset) / usable))
         return Int((fraction * CGFloat(lastIndex)).rounded())
+    }
+}
+
+/// forScore's scrub preview: a dark card with the target page's thumbnail, labelled "Page N".
+private struct SeekPreview: View {
+    let url: URL
+    let scoreID: Int64?
+    let page: Int
+    let physical: Int
+    @State private var image: UIImage?
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Group {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFit()
+                } else {
+                    Color.white
+                }
+            }
+            .frame(width: 130, height: 170)
+            Text("Page \(page + 1)")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white.opacity(0.85))
+        }
+        .padding(10)
+        .background(Color(white: 0.38, opacity: 0.96), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .transition(.opacity)
+        .accessibilityIdentifier("seekbar.preview")
+        .task(id: physical) {
+            let key = "seek-\(scoreID ?? 0)-\(physical)"
+            image = await ThumbnailCache.shared.thumbnail(for: url, key: key, size: CGSize(width: 260, height: 340), page: physical)
+        }
     }
 }
