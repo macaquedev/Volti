@@ -44,7 +44,10 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     }
 
     /// Greyed out in forScore: not available for the current library or score.
-    var isAvailable: Bool { ![.notes, .reflow, .autoscroll].contains(self) }
+    var isAvailable: Bool {
+        ![.notes, .reflow, .autoscroll, .nowPlaying, .printScore, .playAudio, .pauseAudio, .rewindAudio,
+          .toggleTracking, .selectControl, .activateControl, .copyLink, .showAllLinks].contains(self)
+    }
 
     var title: String {
         switch self {

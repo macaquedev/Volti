@@ -35,16 +35,7 @@ final class AppModel {
         sidecar = LibrarySidecar(dbQueue: queue, documentsURL: documents)
         tabs = TabsModel(store: store, shell: shell)
         usage = UsageTracker(store: UsageStore(dbQueue: queue))
-        ShortcutCenter.shared.shellHandler = { [weak shell] action in
-            switch action {
-            case .scores: shell?.present(.scores)
-            case .bookmarks: shell?.present(.bookmarks)
-            case .setlists: shell?.present(.setlists)
-            case .search: shell?.present(.search)
-            case .tools: shell?.present(.tools)
-            default: break
-            }
-        }
+        ShortcutCenter.shared.shellHandler = { [weak self] action in self?.perform(action) }
         tabs.onPageTurn = { [weak usage] in usage?.pageTurned() }
         faceEngine.onTurn = { [weak tabs] direction in tabs?.active?.turn(direction) }
         tabs.runExternalButton = { [audio] button in
@@ -61,6 +52,60 @@ final class AppModel {
             await store.pdfSync.start()
             await sidecar.start()
         }
+    }
+
+    func perform(_ action: ShortcutAction) {
+        let active = tabs.active
+        switch action {
+        case .scores: shell.present(.scores)
+        case .bookmarks: shell.present(.bookmarks)
+        case .setlists: shell.present(.setlists)
+        case .search: shell.present(.search)
+        case .tools: shell.present(.tools)
+        case .goBack: tabs.goBack()
+        case .filters: shell.present(.filters)
+        case .refresh: Task { await rescan() }
+        case .importScores: shell.showingImporter = true
+        case .share where active != nil: shell.present(.tool(.share))
+        case .showInLibrary:
+            shell.scoresMenu.segment = .allScores
+            shell.scoresMenu.path = NavigationPath()
+            shell.present(.scores)
+        case .closeScore, .closeTab: if let active { tabs.close(active.id) }
+        case .metadata: if let active { shell.showMetadata(for: [active.score]) }
+        case .annotate where active != nil: shell.request(.annotate)
+        case .newBookmark:
+            if let active {
+                shell.present(.bookmark(BookmarkDraft(score: active.score, pageCount: active.physicalPageCount, page: active.physicalPage)))
+            }
+        case .record: shell.present(.tool(.record))
+        case .newTab:
+            if let active { tabs.open(active.score, queue: active.queue, inNewTab: true, startPage: active.currentPage) }
+        case .previousTab: activateTab(offset: -1)
+        case .nextTab: activateTab(offset: 1)
+        case .toggleMetronome: audio.mode = audio.mode == .off ? .both : .off
+        case .pitch: showUtility(.pitch)
+        case .tuner: showUtility(.tuner)
+        case .piano: shell.present(.tool(.piano))
+        case .perform: settings.performanceMode.toggle()
+        case .cue: shell.present(.tool(.cue))
+        case .links where active != nil: shell.present(.tool(.links))
+        case .buttons where active != nil: shell.present(.tool(.buttons))
+        case .rearrange where active != nil: shell.present(.tool(.rearrange))
+        case .crop where active != nil: shell.present(.tool(.crop))
+        default: break
+        }
+    }
+
+    private func activateTab(offset: Int) {
+        guard tabs.tabs.count > 1, let index = tabs.tabs.firstIndex(where: { $0.id == tabs.activeID }) else { return }
+        let count = tabs.tabs.count
+        tabs.activate(tabs.tabs[(index + offset + count) % count].id)
+    }
+
+    private func showUtility(_ utility: AudioUtility) {
+        audio.utility = utility
+        shell.present(.audio)
     }
 
     private func report(_ error: Error) {
