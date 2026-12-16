@@ -11,6 +11,7 @@ final class TabsModel {
     /// Name of the setlist placeholder being shown as a blank titled page; any other navigation clears it.
     private(set) var placeholderTitle: String?
 
+    @ObservationIgnored private let library: LibraryModel
     @ObservationIgnored private let store: ScoreStore
     @ObservationIgnored private let shell: ShellModel
     @ObservationIgnored private var flippingFrom: Set<ReaderModel.ID> = []
@@ -18,7 +19,8 @@ final class TabsModel {
     @ObservationIgnored private var preloadedIDs: [Int64] = []
     @ObservationIgnored private var preloadTask: Task<Void, Never>?
 
-    init(store: ScoreStore, shell: ShellModel) {
+    init(store: ScoreStore, shell: ShellModel, library: LibraryModel) {
+        self.library = library
         self.store = store
         self.shell = shell
     }
@@ -55,7 +57,7 @@ final class TabsModel {
         guard !history.isEmpty, active?.annotations?.finishEditing(saving: true) != false else { return }
         placeholderTitle = nil
         guard let previous = history.popLast() else { return }
-        let model = makeModel(previous.score, queue: previous.queue, startPage: nil)
+        let model = makeModel(library.score(id: previous.score.id) ?? previous.score, queue: previous.queue, startPage: nil)
         if let index = tabs.firstIndex(where: { $0.id == activeID }) {
             tabs[index] = model
         } else {
@@ -91,8 +93,9 @@ final class TabsModel {
         guard !shell.audioFlipLocked, model.annotations?.isEditing != true else { return false }
         guard !flippingFrom.contains(model.id),
               let queue = model.queue.moved(by: direction == .next ? 1 : -1),
-              let target = queue.current,
+              let queued = queue.current,
               tabs.contains(where: { $0.id == model.id }) else { return false }
+        let target = library.score(id: queued.id) ?? queued
         flippingFrom.insert(model.id)
         model.pageSaver?.flush()
         let startPage = direction == .next ? 0 : max(0, target.pageCount - 1)
@@ -135,6 +138,8 @@ final class TabsModel {
                 guard let id = target.id, self?.preloaded[id] == nil else { continue }
                 guard let renderer = await PageRenderer.load(source: store.pdfSource(for: target)) else { continue }
                 guard !Task.isCancelled, let self else { return }
+                renderer.setAdjustments(library.adjustments[id] ?? PageAdjustments(),
+                                        marginZoom: library.score(id: id)?.marginZoom ?? target.marginZoom)
                 preloaded[id] = renderer
                 _ = await renderer.preview(index: 0, pixelSize: Self.previewWarmSize)
                 _ = await renderer.preview(index: renderer.pageCount - 1, pixelSize: Self.previewWarmSize)

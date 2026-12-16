@@ -30,8 +30,25 @@ final class PageRenderer: @unchecked Sendable {
     private var frames: [PageFrame] = []
     private let foreground: RenderLane
     private let background: RenderLane
-    private let images = NSCache<NSString, UIImage>()
-    private let previews = NSCache<NSNumber, UIImage>()
+    // A render already in flight may finish after a crop or margin change. Keep those
+    // results in the old cache so they can never replace a newly adjusted page.
+    private final class RenderCache: @unchecked Sendable {
+        let images = NSCache<NSString, UIImage>()
+        let previews = NSCache<NSNumber, UIImage>()
+
+        init() {
+            images.totalCostLimit = 160 << 20
+            previews.totalCostLimit = 24 << 20
+        }
+    }
+
+    private var renderCache = RenderCache()
+    private var cache: RenderCache {
+        aspectLock.lock()
+        defer { aspectLock.unlock() }
+        return renderCache
+    }
+    private var marginZoom = 1.0
     private let generationLock = NSLock()
     private var prefetchGeneration = 0
 
@@ -47,8 +64,6 @@ final class PageRenderer: @unchecked Sendable {
         foreground = RenderLane(document: first, label: "volti.render.foreground", qos: .userInteractive)
         background = RenderLane(document: second, label: "volti.render.background", qos: .utility)
         frames = (0..<first.pageCount).map { PageFrame(physical: $0, region: PageCrop.full, angle: 0, aspect: 0, isSplit: false) }
-        images.totalCostLimit = 160 << 20
-        previews.totalCostLimit = 24 << 20
     }
 
     /// Reader pages: one per physical page, two for a split page.
@@ -108,6 +123,12 @@ final class PageRenderer: @unchecked Sendable {
         return shown.first { frame(withAspectAt: $0).contains(x: point.x, y: point.y) } ?? first
     }
 
+    func virtualPage(for position: LastPosition) -> Int {
+        let first = virtualPage(of: position.page)
+        let target = first + position.half
+        return target < pageCount && physical(of: target) == position.page ? target : first
+    }
+
     private func frame(withAspectAt index: Int) -> PageFrame {
         var frame = frames[index]
         frame.aspect = knownAspect(of: frame.physical)
@@ -121,41 +142,40 @@ final class PageRenderer: @unchecked Sendable {
     }
 
     /// Replaces every page's adjustments, rebuilds the reader pages and drops images rendered for the old ones.
-    func setAdjustments(_ new: PageAdjustments) {
+    func setAdjustments(_ new: PageAdjustments, marginZoom: Double) {
         aspectLock.lock()
         var cleaned = new
         cleaned.crops = new.crops.filter { !PageCrop.isFull($0.value) }
         cleaned.angles = new.angles.filter { abs($0.value) > 0.001 }
+        let zoom = MarginZoom.clamped(marginZoom)
+        guard cleaned != adjustments || zoom != self.marginZoom else {
+            aspectLock.unlock()
+            return
+        }
+        self.marginZoom = zoom
         adjustments = cleaned
         var built: [PageFrame] = []
         for physical in 0..<physicalCount {
             let angle = cleaned.angles[physical] ?? 0
-            let crop = cleaned.crops[physical] ?? PageCrop.full
-            let halves = cleaned.splits[physical].map { split in
-                [CGRect(x: 0, y: 0, width: 1, height: split), CGRect(x: 0, y: split, width: 1, height: 1 - split)]
-                    .map { $0.intersection(crop) }
-                    .filter { $0.width >= PageCrop.minimumSide && $0.height >= PageCrop.minimumSide * 0.5 }
-            } ?? []
-            let regions = halves.count == 2 ? halves : [crop]
+            let regions = cleaned.regions(physical, marginZoom: zoom)
             for region in regions {
                 built.append(PageFrame(physical: physical, region: region, angle: angle, aspect: 0, isSplit: regions.count == 2))
             }
         }
         frames = built
+        renderCache = RenderCache()
         aspectLock.unlock()
-        images.removeAllObjects()
-        previews.removeAllObjects()
         generationLock.lock()
         prefetchGeneration += 1
         generationLock.unlock()
     }
 
     func cachedImage(index: Int, pixelSize: CGSize) -> UIImage? {
-        images.object(forKey: Self.key(index, pixelSize) as NSString)
+        cache.images.object(forKey: Self.key(index, pixelSize) as NSString)
     }
 
     func cachedPreview(index: Int) -> UIImage? {
-        previews.object(forKey: NSNumber(value: index))
+        cache.previews.object(forKey: NSNumber(value: index))
     }
 
     /// PDF layer selections and their thumbnail use the whole sheet, even if
@@ -168,7 +188,8 @@ final class PageRenderer: @unchecked Sendable {
     }
 
     func preview(index: Int, pixelSize: CGSize, token: RenderToken? = nil) async -> UIImage? {
-        if let hit = cachedPreview(index: index) { return hit }
+        let previews = cache.previews
+        if let hit = previews.object(forKey: NSNumber(value: index)) { return hit }
         let small = Self.previewSize(for: pixelSize)
         let image = await foreground.render(index: index, size: small, frame: frame(of: index), token: token)
         if let image { previews.setObject(image, forKey: NSNumber(value: index), cost: Self.cost(of: image)) }
@@ -176,6 +197,7 @@ final class PageRenderer: @unchecked Sendable {
     }
 
     func image(index: Int, pixelSize: CGSize, token: RenderToken? = nil) async -> UIImage? {
+        let images = cache.images
         let key = Self.key(index, pixelSize)
         if let hit = images.object(forKey: key as NSString) { return hit }
         let image = await foreground.render(index: index, size: pixelSize, frame: frame(of: index), token: token)
@@ -185,11 +207,13 @@ final class PageRenderer: @unchecked Sendable {
 
     func prefetch(_ requests: [(index: Int, size: CGSize)]) {
         let generation = bumpGeneration()
+        let batch = cache
         for (index, size) in requests where (0..<pageCount).contains(index) {
             let key = Self.key(index, size)
             let frame = frame(of: index)
-            if images.object(forKey: key as NSString) != nil { continue }
+            if batch.images.object(forKey: key as NSString) != nil { continue }
             background.async { [self] document in
+                let images = batch.images, previews = batch.previews
                 guard isCurrent(generation), images.object(forKey: key as NSString) == nil else { return }
                 guard let image = RenderLane.draw(document, index: index, size: size, frame: frame) else { return }
                 images.setObject(image, forKey: key as NSString, cost: Self.cost(of: image))

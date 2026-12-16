@@ -48,13 +48,7 @@ struct ReaderStorage: Sendable {
 
     func adjustments(scoreID: Int64) async throws -> PageAdjustments {
         try await dbQueue.read { db in
-            var result = PageAdjustments()
-            for row in try PageCrop.filter(Column("scoreID") == scoreID).fetchAll(db) {
-                if !PageCrop.isFull(row.rect) { result.crops[row.page] = row.rect }
-                if row.angle != 0 { result.angles[row.page] = row.angle }
-                if let split = row.split { result.splits[row.page] = split }
-            }
-            return result
+            try PageAdjustments(rows: PageCrop.filter(Column("scoreID") == scoreID).fetchAll(db))
         }
     }
 

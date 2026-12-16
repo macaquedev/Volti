@@ -30,6 +30,24 @@ extension PageCrop {
     }
 }
 
+/// The Properties slider changes the visible area without creating per-page crop records.
+enum MarginZoom {
+    static let range = 1.0...1.5
+
+    static func clamped(_ value: Double) -> Double {
+        value.isFinite ? min(range.upperBound, max(range.lowerBound, value)) : range.lowerBound
+    }
+
+    static func dragged(from value: Double, translation: CGFloat, travel: CGFloat) -> Double {
+        guard travel > 0 else { return clamped(value) }
+        return clamped(value + Double(translation / travel) * (range.upperBound - range.lowerBound))
+    }
+
+    static func fraction(_ value: Double) -> Double {
+        (clamped(value) - range.lowerBound) / (range.upperBound - range.lowerBound)
+    }
+}
+
 /// Per-page non-destructive adjustments, keyed by physical page. Angles are degrees, clockwise;
 /// a split is the fraction of the page height where the top half ends.
 struct PageAdjustments: Equatable {
@@ -50,8 +68,41 @@ struct PageAdjustments: Equatable {
 }
 
 extension PageAdjustments {
+    init(rows: [PageCrop]) {
+        self.init()
+        for row in rows {
+            if !PageCrop.isFull(row.rect) { crops[row.page] = row.rect }
+            if row.angle != 0 { angles[row.page] = row.angle }
+            if let split = row.split { splits[row.page] = split }
+        }
+    }
+
+    private func manualCrop(_ page: Int) -> CGRect? {
+        guard let rect = crops[page], !PageCrop.isFull(rect) else { return nil }
+        return rect
+    }
+
+    func visibleCrop(_ page: Int, marginZoom: Double) -> CGRect {
+        if let manual = manualCrop(page) { return manual }
+        let inset = CGFloat(1 - 1 / MarginZoom.clamped(marginZoom)) / 2
+        return PageCrop.full.insetBy(dx: inset, dy: inset)
+    }
+
+    func regions(_ page: Int, marginZoom: Double) -> [CGRect] {
+        let crop = visibleCrop(page, marginZoom: marginZoom)
+        guard let split = splits[page] else { return [crop] }
+        let minimum = PageCrop.minimumSide / 2
+        let lower = crop.minY + minimum, upper = crop.maxY - minimum
+        if manualCrop(page) != nil && (split < lower || split > upper) { return [crop] }
+        // Keep both halves reachable if an automatic inset would hide the split.
+        // Only adjust the displayed divider, preserving the stored page coordinates.
+        let divider = max(lower, min(upper, CGFloat(split)))
+        let halves = crop.divided(atDistance: divider - crop.minY, from: .minYEdge)
+        return [halves.slice, halves.remainder]
+    }
+
     func isCropped(_ page: Int) -> Bool {
-        !PageCrop.isFull(crops[page] ?? PageCrop.full) || abs(angles[page] ?? 0) >= 0.001
+        manualCrop(page) != nil || abs(angles[page] ?? 0) >= 0.001
     }
 
     mutating func setAngle(_ angle: Double, page: Int) {

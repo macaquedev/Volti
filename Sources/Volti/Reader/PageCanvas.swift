@@ -169,7 +169,9 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
             UIView.addKeyframe(withRelativeStartTime: 0.1, relativeDuration: 0.25) { flash.alpha = 0 }
             UIView.addKeyframe(withRelativeStartTime: 0.35, relativeDuration: 0.2) { flash.alpha = 1 }
             UIView.addKeyframe(withRelativeStartTime: 0.65, relativeDuration: 0.35) { flash.alpha = 0 }
-        } completion: { _ in flash.removeFromSuperview() }
+        } completion: { _ in
+            Task { @MainActor in flash.removeFromSuperview() }
+        }
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { host }

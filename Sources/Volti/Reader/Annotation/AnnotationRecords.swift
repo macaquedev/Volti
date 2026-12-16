@@ -109,18 +109,25 @@ struct AnnotationStore: Sendable {
         }
     }
 
-    func load(scoreID: Int64) async throws -> AnnotationSnapshot {
-        try await dbQueue.read { try Self.snapshot($0, scoreID: scoreID) }
+    func load(scoreID: Int64, visiblePage: Int? = nil) async throws -> AnnotationSnapshot {
+        try await dbQueue.read { try Self.snapshot($0, scoreID: scoreID, visiblePage: visiblePage) }
     }
 
-    func loadCurrent(scoreID: Int64) throws -> AnnotationSnapshot {
-        try dbQueue.read { try Self.snapshot($0, scoreID: scoreID) }
+    func loadCurrent(scoreID: Int64, visiblePage: Int? = nil) throws -> AnnotationSnapshot {
+        try dbQueue.read { try Self.snapshot($0, scoreID: scoreID, visiblePage: visiblePage) }
     }
 
-    private static func snapshot(_ db: Database, scoreID: Int64) throws -> AnnotationSnapshot {
-        let layers = try AnnotationLayer.filter(Column("scoreID") == scoreID)
-            .fetchAll(db).sorted(by: AnnotationLayer.renderOrder)
-        let belongsToScore = layers.compactMap(\.id).contains(Column("layerID"))
+    /// Previews need only visible layers on one physical page. Filter the child
+    /// queries too, since a score-wide layer can hold images for every page.
+    private static func snapshot(_ db: Database, scoreID: Int64, visiblePage: Int? = nil) throws -> AnnotationSnapshot {
+        var request = AnnotationLayer.filter(Column("scoreID") == scoreID)
+        if let visiblePage {
+            request = request.filter(Column("isVisible") == true && (Column("page") == nil || Column("page") == visiblePage))
+        }
+        let layers = try request.fetchAll(db).sorted(by: AnnotationLayer.renderOrder)
+        guard !layers.isEmpty else { return AnnotationSnapshot() }
+        var belongsToScore = layers.compactMap(\.id).contains(Column("layerID"))
+        if let visiblePage { belongsToScore = belongsToScore && Column("page") == visiblePage }
         let drawings = try AnnotationDrawingRecord.filter(belongsToScore).fetchAll(db)
         let images = try AnnotationImageRecord.filter(belongsToScore).fetchAll(db)
         let marks = try AnnotationMark.filter(belongsToScore).order(Column("id")).fetchAll(db)

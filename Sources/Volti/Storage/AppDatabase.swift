@@ -93,6 +93,9 @@ enum AppDatabase {
         }
 
         PDFExportMigrations.detachAnnotations(in: &migrator)
+        migrator.registerMigration("score-margin-zoom") { db in
+            try db.alter(table: "score") { $0.add(column: "marginZoom", .double).notNull().defaults(to: 1.0) }
+        }
         return migrator
     }
 }

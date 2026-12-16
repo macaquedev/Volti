@@ -33,7 +33,7 @@ final class AppModel {
         dropbox = DropboxService(store: store)
         collections = CollectionsStore(dbQueue: queue)
         sidecar = LibrarySidecar(dbQueue: queue, documentsURL: documents)
-        tabs = TabsModel(store: store, shell: shell)
+        tabs = TabsModel(store: store, shell: shell, library: library)
         usage = UsageTracker(store: UsageStore(dbQueue: queue))
         ShortcutCenter.shared.shellHandler = { [weak self] action in self?.perform(action) }
         tabs.onPageTurn = { [weak usage] in usage?.pageTurned() }

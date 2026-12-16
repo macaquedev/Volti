@@ -132,6 +132,7 @@ final class MetadataEditor {
     var applied: Set<MetadataField> = []
     var adding: Set<MetadataField> = []
     var previewPage: Int
+    var marginZoom: Double
     var setlistMembership: [Int64: Bool] = [:]
     var audioFilename: String?
     var midiProgram: Int?
@@ -142,6 +143,7 @@ final class MetadataEditor {
         values = MetadataValues.common(scores)
         let first = scores.first
         previewPage = first?.numbering.previewPage ?? 0
+        marginZoom = MarginZoom.clamped(first?.marginZoom ?? 1)
         audioFilename = first?.audioFilename
         midiProgram = first?.midiProgram
         midiChannel = first?.midiChannel
@@ -197,12 +199,17 @@ final class MetadataEditor {
             var copy = score
             values.apply(applied, adding: adding, to: &copy)
             if isSingle {
+                copy.marginZoom = MarginZoom.clamped(marginZoom)
                 copy.audioFilename = audioFilename
                 copy.midiProgram = midiProgram
                 copy.midiChannel = midiChannel
             }
             return copy
         }
+    }
+
+    var hasUnsavedChanges: Bool {
+        setlistMembership != originalMembership || updatedScores() != scores
     }
 
     var membershipChanges: (added: [Int64], removed: [Int64]) {

@@ -35,6 +35,7 @@ struct Score: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistab
     var musicalKey: String? = nil
     var coverPage: Int = 0
     var firstPageNumber: Int?
+    var marginZoom: Double = 1
     var audioFilename: String? = nil
     var midiProgram: Int? = nil
     var midiChannel: Int? = nil
@@ -50,6 +51,11 @@ struct Score: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistab
 extension Score {
     var isDeleted: Bool { deletedAt != nil }
     var numbering: PageNumbering { PageNumbering(first: firstPageNumber, count: pageCount) }
+
+    /// Byte-identical files may expose different revisions after a legacy export was imported.
+    func pdfPageKey(_ page: Int) -> String {
+        "\(sha256)-\(legacyPDFLength ?? fileSize)-p\(page)"
+    }
 
     var composerList: [String] { Self.values(in: composer) }
     var genreList: [String] { Self.values(in: genres) }

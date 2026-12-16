@@ -90,7 +90,7 @@ struct RearrangeScreen: View {
     private func cell(_ page: RearrangedPage, score: Score) -> some View {
         VStack(spacing: 0) {
             ZStack(alignment: .bottomTrailing) {
-                PageThumbnail(score: score, page: max(page.source, 0), size: CGSize(width: 190, height: 208))
+                PageThumbnail(score: score, page: max(page.source, 0), size: CGSize(width: 190, height: 208), originalPage: true)
                     .rotationEffect(.degrees(Double(page.rotation)))
                     .frame(width: 190, height: 208)
                     .clipped()

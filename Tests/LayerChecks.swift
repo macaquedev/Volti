@@ -153,6 +153,7 @@ func checkLayers() throws {
     print("PASS: annotation sessions, copies, moves, IDs, stale tabs, score isolation, rollback and deletion")
     try checkPDFLayers()
     try checkTextBoxes()
+    try checkVisiblePage()
 }
 
 private func checkPDFLayers() throws {
@@ -284,4 +285,42 @@ private func checkTextBoxes() throws {
     let restored = try store.commit(scoreID: 1, replacing: reopened, with: blank)
     precondition(restored.snapshot == blank)
     print("PASS: text migration, blank and multiline boxes, resize, stale writes and stamp preservation")
+}
+
+private func checkVisiblePage() throws {
+    let queue = try DatabaseQueue()
+    var migrator = DatabaseMigrator()
+    ReaderMigrations.register(in: &migrator)
+    try queue.write { db in
+        try db.execute(sql: "CREATE TABLE score(id INTEGER PRIMARY KEY); INSERT INTO score VALUES (1), (2)")
+    }
+    try migrator.migrate(queue)
+    try queue.write { db in
+        try db.execute(sql: """
+            INSERT INTO annotationLayer(id, scoreID, page, name, position, isVisible, createdAt, isPDFLayer) VALUES
+                (1, 1, 3, 'Page',     0, 1, CURRENT_TIMESTAMP, 0),
+                (2, 1, 3, 'Hidden',   1, 0, CURRENT_TIMESTAMP, 0),
+                (3, 1, NULL, 'Score', 2, 1, CURRENT_TIMESTAMP, 0),
+                (4, 1, 3, 'PDF',      0, 1, CURRENT_TIMESTAMP, 1),
+                (5, 1, 4, 'Other',    0, 1, CURRENT_TIMESTAMP, 0),
+                (6, 2, 3, 'Clone',    0, 1, CURRENT_TIMESTAMP, 0);
+            INSERT INTO annotationImage VALUES (1,3,X'01'), (2,3,X'02'), (3,4,X'03'), (4,3,X'04'), (6,3,X'06');
+            INSERT INTO annotationDrawing VALUES (2,3,X'02'), (3,3,X'03'), (3,4,X'04'), (5,4,X'05'), (6,3,X'06');
+            INSERT INTO annotationMark(layerID, page, kind, content, x, y, size, colour) VALUES
+                (1,3,'text','Cue', 10,10,16,'#000000'), (3,3,'stamp','Note',10,10,16,'#000000'),
+                (2,3,'text','Hidden',0,0,16,'#000000'), (3,4,'text','Other',0,0,16,'#000000'),
+                (6,3,'text','Clone',0,0,16,'#000000');
+            """)
+    }
+    let store = AnnotationStore(dbQueue: queue)
+    let page = try store.loadCurrent(scoreID: 1, visiblePage: 3)
+    precondition(page.layers.map(\.id) == [4, 3, 1])
+    precondition(page.images == [DrawingKey(layerID: 1, page: 3): Data([1]), DrawingKey(layerID: 4, page: 3): Data([4])])
+    precondition(page.drawings == [DrawingKey(layerID: 3, page: 3): Data([3])])
+    precondition(page.marks.map(\.content) == ["Cue", "Note"])
+    let clone = try store.loadCurrent(scoreID: 2, visiblePage: 3)
+    precondition(clone.layers.map(\.id) == [6] && clone.marks.map(\.content) == ["Clone"])
+    let full = try store.loadCurrent(scoreID: 1)
+    precondition(full.layers.count == 5 && full.images.count == 4 && full.drawings.count == 4 && full.marks.count == 4)
+    print("PASS: thumbnail filters attachments by page, score and visibility, preserving paint order")
 }

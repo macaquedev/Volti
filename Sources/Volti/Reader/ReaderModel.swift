@@ -94,9 +94,8 @@ final class ReaderModel: Identifiable {
     private func restoreHalf(in renderer: PageRenderer) {
         defer { restoredHalf = 0 }
         guard restoredHalf > 0 else { return }
-        let first = renderer.virtualPage(of: renderer.physical(of: currentPage))
-        let target = first + restoredHalf
-        if target < renderer.pageCount, renderer.physical(of: target) == renderer.physical(of: first) {
+        let target = renderer.virtualPage(for: LastPosition(page: physicalPage, half: restoredHalf))
+        if target != currentPage {
             currentPage = target
             jump(target)
         }
@@ -126,10 +125,10 @@ final class ReaderModel: Identifiable {
     }
 
     private func applyAdjustments(_ new: PageAdjustments, to renderer: PageRenderer) {
-        let physical = renderer.physical(of: currentPage)
-        renderer.setAdjustments(new)
+        let position = lastPosition
+        renderer.setAdjustments(new, marginZoom: score.marginZoom)
         pageCount = renderer.pageCount
-        currentPage = renderer.virtualPage(of: physical)
+        currentPage = renderer.virtualPage(for: position)
         onCropsChange()
     }
 
@@ -195,7 +194,9 @@ final class ReaderModel: Identifiable {
 
     func updateMetadata(_ updated: Score) {
         guard updated.id == score.id else { return }
+        let changed = score.marginZoom != updated.marginZoom
         score = updated
+        if changed, let renderer { applyAdjustments(renderer.adjustmentsInUse, to: renderer) }
     }
 
     func updateFlags(_ pages: Set<Int>) { flaggedPages = pages }
@@ -225,6 +226,10 @@ final class ReaderModel: Identifiable {
     }
 
     private func adopt(_ loaded: PageRenderer?) {
+        if let loaded {
+            loaded.setAdjustments(loaded.adjustmentsInUse, marginZoom: score.marginZoom)
+            currentPage = loaded.virtualPage(of: currentPage)
+        }
         renderer = loaded
         pageCount = loaded?.pageCount ?? 0
         currentPage = min(currentPage, max(0, pageCount - 1))

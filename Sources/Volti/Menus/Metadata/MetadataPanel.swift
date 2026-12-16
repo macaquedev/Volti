@@ -11,6 +11,9 @@ struct MetadataPanel: View {
     @State private var editor: MetadataEditor
     @State private var tab: MetadataTab
     @State private var fetched: PDFDocumentInfo?
+    @State private var confirmDiscard = false
+    @State private var confirmOpen = false
+    @State private var saving = false
 
     init(scores: [Score], library: LibraryModel, initialTab: MetadataTab) {
         self.library = library
@@ -26,9 +29,15 @@ struct MetadataPanel: View {
                 switch tab {
                 case .properties:
                     PropertiesPane(editor: editor) {
-                        guard editor.isSingle, let score = editor.scores.first else { return }
-                        if Restrictions.preventsMetadataEditing { shell.dismissPanel() } else { save(editor) }
-                        app.open(score, startPage: editor.previewPage)
+                        if editor.hasUnsavedChanges { confirmOpen = true }
+                        else { openPreview(editor.scores.first) }
+                    }
+                    .background {
+                        PanelPrompt(isPresented: $confirmOpen, title: "Unsaved Changes",
+                                    action: "Save And Continue", enabled: !Restrictions.preventsMetadataEditing,
+                                    alternative: .init(title: "Do Not Save", destructive: true) { _ in
+                                        openPreview(editor.scores.first)
+                                    }, allowsCancel: false) { _ in save(openAfter: true) }
                     }
                 case .setlists: SetlistMembershipPane(editor: editor)
                 case .audio: AudioPane(editor: editor)
@@ -47,6 +56,7 @@ struct MetadataPanel: View {
             .clipShape(corners)
             .ignoresSafeArea(edges: .bottom)
         }
+        .disabled(saving)
         .confirmationDialog("Fetch PDF Info", isPresented: Binding(
             get: { fetched != nil }, set: { if !$0 { fetched = nil } }
         ), titleVisibility: .visible, presenting: fetched) { info in
@@ -68,8 +78,15 @@ struct MetadataPanel: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                CircleIconButton(symbol: "xmark", label: "Close", fill: Theme.panel.ink.opacity(0.12), action: shell.dismissPanel)
-                    .accessibilityIdentifier("menu.metadata.close")
+                CircleIconButton(symbol: "xmark", label: "Close", fill: Theme.panel.ink.opacity(0.12)) {
+                    if editor.hasUnsavedChanges { confirmDiscard = true }
+                    else { shell.dismissPanel() }
+                }
+                .accessibilityIdentifier("menu.metadata.close")
+                .background {
+                    PanelPrompt(isPresented: $confirmDiscard, title: "Are you sure?", action: "Do Not Save",
+                                destructive: true, style: .actionSheet) { _ in shell.dismissPanel() }
+                }
                 VStack(alignment: .leading, spacing: 1) {
                     Text("Metadata").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
                     Text(subtitle).font(.system(size: 12)).foregroundStyle(Theme.panel.secondaryText).lineLimit(1)
@@ -137,7 +154,7 @@ struct MetadataPanel: View {
             } else if tab == .setlists {
                 SetlistSortToggle()
             }
-            FilledCheckButton(label: "Save", isEnabled: !Restrictions.preventsMetadataEditing) { save(editor) }
+            FilledCheckButton(label: "Save", isEnabled: !Restrictions.preventsMetadataEditing) { save() }
                 .accessibilityIdentifier("menu.metadata.save")
         }
         .padding(.leading, 20)
@@ -145,22 +162,35 @@ struct MetadataPanel: View {
         .frame(height: 64)
     }
 
-    private func save(_ editor: MetadataEditor) {
+    private func openPreview(_ score: Score?) {
+        guard editor.isSingle, let score else { return }
+        shell.dismissPanel()
+        app.open(score, startPage: editor.previewPage)
+    }
+
+    private func save(openAfter: Bool = false) {
+        guard !saving, !Restrictions.preventsMetadataEditing else { return }
+        saving = true
         let updated = editor.updatedScores()
         let changes = editor.membershipChanges
         let ids = editor.scores.compactMap(\.id)
-        let collections = app.collections
         Task {
-            await app.save(updated, originals: editor.scores)
-            for setlistID in changes.added {
-                let existing = Set(library.items(in: setlistID).compactMap(\.scoreID))
-                try? await collections.append(scoreIDs: ids.filter { !existing.contains($0) }, to: setlistID)
-            }
-            for setlistID in changes.removed {
-                try? await collections.remove(scoreIDs: ids, from: setlistID)
+            defer { saving = false }
+            do {
+                try await app.store.save(updated, originals: editor.scores)
+                for setlistID in changes.added {
+                    let existing = Set(library.items(in: setlistID).compactMap(\.scoreID))
+                    try await app.collections.append(scoreIDs: ids.filter { !existing.contains($0) }, to: setlistID)
+                }
+                for setlistID in changes.removed {
+                    try await app.collections.remove(scoreIDs: ids, from: setlistID)
+                }
+                if openAfter { openPreview(updated.first) }
+                else { shell.dismissPanel() }
+            } catch {
+                app.errorMessage = error.localizedDescription
             }
         }
-        shell.dismissPanel()
     }
 
     private func openInNewTab(_ editor: MetadataEditor) {
@@ -237,7 +267,8 @@ private struct PropertiesPane: View {
         let pageCount = numbering.count
         let page = numbering.label(editor.previewPage)
         return HStack(alignment: .top, spacing: 22) {
-            PageThumbnail(score: score, page: editor.previewPage, size: CGSize(width: 190, height: 248), revealOnPaper: true)
+            PageThumbnail(score: score, page: editor.previewPage, size: CGSize(width: 190, height: 248),
+                          revealOnPaper: true, draftZoom: editor.marginZoom, showsAnnotations: true)
                 .clipShape(RoundedRectangle(cornerRadius: 6))
                 .contentShape(Rectangle())
                 .rowAction(onOpen)
@@ -277,10 +308,9 @@ private struct PropertiesPane: View {
                         .accessibilityValue(String(numbering.first))
                         .accessibilityIdentifier("menu.metadata.offset")
                     }
-                    PageScrubber(page: $editor.previewPage, count: pageCount)
-                        .frame(width: 218, height: 28)
-                        .padding(.bottom, -8)
-                        .accessibilityIdentifier("menu.metadata.scrubber")
+                    MarginZoomSlider(zoom: $editor.marginZoom)
+                        .disabled(Restrictions.preventsMetadataEditing)
+                        .accessibilityIdentifier("menu.metadata.marginZoom")
                 }
             }
             .padding(.top, 12)
@@ -568,29 +598,55 @@ private struct MIDIPane: View {
     }
 }
 
-private struct PageScrubber: View {
-    @Binding var page: Int
-    let count: Int
-    private let thumb: CGFloat = 12
+private struct MarginZoomSlider: View {
+    @Binding var zoom: Double
+    @State private var hovering = false
+    @GestureState private var dragStart: Double?
+
+    private let travel: CGFloat = 206
 
     var body: some View {
-        GeometryReader { proxy in
-            let travel = max(proxy.size.width - thumb, 1)
-            let steps = max(count - 1, 1)
-            ZStack(alignment: .leading) {
-                Capsule().fill(Theme.panel.scrubberTrack).frame(height: 10)
-                Circle().fill(Theme.panel.primaryText).frame(width: thumb, height: thumb)
-                    .offset(x: travel * CGFloat(page) / CGFloat(steps))
+        let expanded = hovering || dragStart != nil
+        let diameter: CGFloat = expanded ? 44 : 12
+        ZStack {
+            Capsule().fill(Theme.panel.scrubberTrack)
+                .frame(width: travel + diameter, height: expanded ? 44 : 10)
+            if expanded {
+                HStack {
+                    Image(systemName: "minus.magnifyingglass")
+                    Spacer()
+                    Image(systemName: "plus.magnifyingglass")
+                }
+                .font(.system(size: 24, weight: .medium))
+                .foregroundStyle(Theme.panel.secondaryText.opacity(0.6))
+                .frame(width: travel + 18)
             }
-            .frame(maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
-                let fraction = min(max((value.location.x - thumb / 2) / travel, 0), 1)
-                page = Int((fraction * CGFloat(steps)).rounded())
-            })
+            Circle().fill(Theme.panel.primaryText)
+                .frame(width: diameter, height: diameter)
+                .offset(x: travel * (CGFloat(MarginZoom.fraction(zoom)) - 0.5))
         }
-        .opacity(count < 2 ? 0.5 : 1)
-        .allowsHitTesting(count > 1)
+        .animation(Motion.editToggle, value: expanded)
+        .frame(width: travel + 12, height: 28)
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .gesture(DragGesture(minimumDistance: 3)
+            .updating($dragStart) { _, start, _ in
+                if start == nil { start = zoom }
+            }
+            .onChanged { value in
+                zoom = MarginZoom.dragged(from: dragStart ?? zoom, translation: value.translation.width, travel: travel)
+            })
+        .accessibilityElement()
+        .accessibilityLabel("Margin zoom")
+        .accessibilityValue("\(Int((zoom * 100).rounded())) percent")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: zoom = MarginZoom.clamped(zoom + 0.05)
+            case .decrement: zoom = MarginZoom.clamped(zoom - 0.05)
+            @unknown default: break
+            }
+        }
+        .padding(.bottom, -8)
     }
 }
 

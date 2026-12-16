@@ -41,24 +41,52 @@ struct PageThumbnail: View {
     var page: Int
     let size: CGSize
     var revealOnPaper = false
+    var draftZoom: Double?
+    var originalPage = false
+    var showsAnnotations = false
     @Environment(AppModel.self) private var app
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
 
     var body: some View {
-        Image(uiImage: image ?? UIImage())
+        ZStack {
+            if let image { preview(image) }
+        }
+        .frame(width: size.width, height: size.height)
+        .opacity(image == nil ? 0 : 1)
+        .animation(revealOnPaper ? Motion.coverReveal : nil, value: image != nil)
+        .background(image == nil && !revealOnPaper ? Theme.panel.thumbnailPlaceholder : Theme.page.paper)
+        .task(id: score.pdfPageKey(page)) { await load() }
+    }
+
+    /// Keep the cache in whole-sheet coordinates. A slider drag repositions the same
+    /// image, and byte-identical scores can have independent adjustments.
+    private func preview(_ image: UIImage) -> some View {
+        let saved = originalPage ? nil : score.id.flatMap { app.library.adjustments[$0] }
+        let adjustments = saved ?? PageAdjustments()
+        let crop = adjustments.visibleCrop(page, marginZoom: originalPage ? 1 : (draftZoom ?? score.marginZoom))
+        let aspect = image.size.width / image.size.height * crop.width / crop.height
+        let visible = size.fittingPage(aspect: aspect)
+        let whole = CGSize(width: visible.width / crop.width, height: visible.height / crop.height)
+        return Image(uiImage: image)
             .resizable()
-            .scaledToFit()
-            .frame(width: size.width, height: size.height)
-            .opacity(image == nil ? 0 : 1)
-            .animation(revealOnPaper ? Motion.coverReveal : nil, value: image != nil)
-            .background(image == nil && !revealOnPaper ? Theme.panel.thumbnailPlaceholder : Theme.page.paper)
-            .task(id: "\(score.sha256)-\(page)") { await load() }
+            .overlay {
+                if showsAnnotations, !originalPage, let id = score.id {
+                    SavedPageAnnotations(store: AnnotationStore(dbQueue: app.store.dbQueue), scoreID: id,
+                                         page: page, size: size.fittingPage(aspect: image.size.width / image.size.height))
+                        .id("\(id)-\(score.pdfPageKey(page))")
+                }
+            }
+            .frame(width: whole.width, height: whole.height)
+            .rotationEffect(.degrees(adjustments.angles[page] ?? 0))
+            .offset(x: -crop.minX * whole.width, y: -crop.minY * whole.height)
+            .frame(width: visible.width, height: visible.height, alignment: .topLeading)
+            .clipped()
     }
 
     private func load() async {
         let pixels = CGSize(width: size.width * displayScale, height: size.height * displayScale)
-        let key = "\(score.sha256)-p\(page)"
+        let key = score.pdfPageKey(page)
         if let hit = ThumbnailCache.shared.cachedThumbnail(key: key, size: pixels) {
             image = hit
             return
@@ -67,6 +95,34 @@ struct PageThumbnail: View {
         let loaded = await ThumbnailCache.shared.thumbnail(for: app.store.pdfSource(for: score), key: key, size: pixels, page: page)
         guard !Task.isCancelled else { return }
         image = loaded
+    }
+}
+
+/// Keep the score's saved markings separate from the shared PDF thumbnail.
+/// Margin zoom, rotation and crop transform both images together in PageThumbnail.
+private struct SavedPageAnnotations: View {
+    let store: AnnotationStore
+    let scoreID: Int64
+    let page: Int
+    let size: CGSize
+    @Environment(\.displayScale) private var scale
+    @State private var ink: UIImage?
+    @State private var highlighter: UIImage?
+
+    var body: some View {
+        ZStack {
+            if let ink { Image(uiImage: ink).resizable() }
+            if let highlighter { Image(uiImage: highlighter).resizable().blendMode(.multiply) }
+        }
+        .task(id: size) {
+            do {
+                let layers = try await store.visibleContent(scoreID: scoreID, page: page)
+                try Task.checkCancellation()
+                ink = AnnotationRenderer.image(of: layers, size: size, scale: scale, ink: .withoutHighlighter)
+                highlighter = AnnotationRenderer.image(of: layers, size: size, scale: scale, ink: .highlighterOnly)
+            } catch is CancellationError {
+            } catch { DebugLog.write("Loading page annotations: \(error.localizedDescription)") }
+        }
     }
 }
 

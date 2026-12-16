@@ -91,7 +91,7 @@ struct PlacementPage<Trailing: View>: View {
         let diameter = PageMarker.diameter(forPageWidth: fit.width)
         return ZStack(alignment: .topLeading) {
             Theme.page.paper
-            PageThumbnail(score: reader.score, page: page, size: fit)
+            PageThumbnail(score: reader.score, page: page, size: fit, originalPage: true)
             ForEach(existing.indices, id: \.self) { index in
                 Circle().fill(.white.opacity(0.35)).overlay(Circle().stroke(.gray.opacity(0.6), lineWidth: 1))
                     .frame(width: diameter, height: diameter)
@@ -117,7 +117,7 @@ struct PlacementPage<Trailing: View>: View {
         let size = PlacementMetrics.loupe, zoom = PlacementMetrics.magnification
         let centre = CGPoint(x: point.x * fit.width, y: point.y * fit.height)
         return ZStack(alignment: .topLeading) {
-            PageThumbnail(score: reader.score, page: page, size: fit)
+            PageThumbnail(score: reader.score, page: page, size: fit, originalPage: true)
                 .scaleEffect(zoom, anchor: .topLeading)
                 .offset(x: size / 2 - centre.x * zoom, y: size / 2 - centre.y * zoom)
                 .frame(width: size, height: size, alignment: .topLeading)

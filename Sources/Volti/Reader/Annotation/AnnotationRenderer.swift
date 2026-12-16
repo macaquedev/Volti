@@ -1,12 +1,29 @@
 import PencilKit
 import UIKit
 
-struct LayerContent {
+struct LayerContent: Sendable {
     var image: CGImage?
     var drawing: PKDrawing?
     var marks: [AnnotationMark]
 
     var isEmpty: Bool { image == nil && (drawing?.strokes.isEmpty ?? true) && marks.isEmpty }
+}
+
+extension AnnotationStore {
+    /// Decode only the visible page's attachments before returning to the UI.
+    func visibleContent(scoreID: Int64, page: Int) async throws -> [LayerContent] {
+        let snapshot = try await load(scoreID: scoreID, visiblePage: page)
+        let marks = Dictionary(grouping: snapshot.marks, by: \.layerID)
+        return try snapshot.layers.compactMap { layer in
+            try Task.checkCancellation()
+            guard let id = layer.id else { return nil }
+            let key = DrawingKey(layerID: id, page: page)
+            return LayerContent(
+                image: snapshot.images[key].flatMap(RasterImage.decode),
+                drawing: snapshot.drawings[key].flatMap { try? PKDrawing(data: $0) },
+                marks: marks[id] ?? [])
+        }
+    }
 }
 
 enum InkLayer {

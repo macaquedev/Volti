@@ -11,6 +11,7 @@ final class LibraryModel {
     private(set) var setlists: [Setlist] = []
     private(set) var setlistItems: [SetlistItem] = []
     private(set) var bookmarks: [PageBookmark] = []
+    private(set) var adjustments: [Int64: PageAdjustments] = [:]
     private(set) var flags: [PageFlag] = []
     private(set) var trashedScores: [Score] = []
     private(set) var hasLoaded = false
@@ -44,7 +45,22 @@ final class LibraryModel {
         flags.filter { $0.scoreID == scoreID }.sorted { $0.page < $1.page }
     }
 
+    // Crop rows change far less often than the current page or other score fields.
+    // Observe them independently so turning a page never reloads every saved crop.
+    private func observeCrops(_ dbQueue: DatabaseQueue) async {
+        let observation = ValueObservation.tracking { db in
+            Dictionary(grouping: try PageCrop.fetchAll(db), by: \.scoreID)
+                .mapValues(PageAdjustments.init(rows:))
+        }
+        do {
+            for try await snapshot in observation.values(in: dbQueue) {
+                if snapshot != adjustments { adjustments = snapshot }
+            }
+        } catch {}
+    }
+
     func observe(_ dbQueue: DatabaseQueue) async {
+        async let crops: Void = observeCrops(dbQueue)
         let observation = ValueObservation.tracking { db in
             Snapshot(
                 scores: try Score.filter(Column("deletedAt") == nil).fetchAll(db),
@@ -65,6 +81,7 @@ final class LibraryModel {
                 hasLoaded = true
             }
         } catch {}
+        await crops
     }
 
     private func rebuildDerived() {
