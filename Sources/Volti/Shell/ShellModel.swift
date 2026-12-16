@@ -26,8 +26,15 @@ enum ShellSheet: Identifiable {
 @Observable
 final class ShellModel {
     var controlsVisible = true
+    var searchQuery = ""
+    private var lastSearchClose: Date?
     var menu: ToolbarMenu? {
-        didSet { DebugLog.write("menu \(menu.map { "\($0)" } ?? "closed")") }
+        didSet {
+            if oldValue == .search, menu != .search { lastSearchClose = Date() }
+            if menu == .search, oldValue != .search, let lastSearchClose,
+               Date().timeIntervalSince(lastSearchClose) > 60 { searchQuery = "" }
+            DebugLog.write("menu \(menu.map { "\($0)" } ?? "closed")")
+        }
     }
     var showsDisplayOptions = false {
         didSet {

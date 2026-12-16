@@ -3,21 +3,21 @@ import SwiftUI
 struct SearchPanel: View {
     @Environment(ShellModel.self) private var shell
     @Environment(TabsModel.self) private var tabs
-    @State private var query = ""
     @State private var documentQuery: String?
     @FocusState private var isFocused: Bool
 
     var body: some View {
+        @Bindable var shell = shell
         VStack(spacing: 0) {
             header
             if let documentQuery, let model = tabs.active {
                 DocumentSearchResults(model: model, query: documentQuery)
             } else {
-                FindField(text: $query, prompt: "Search", identifier: "menu.search.field", focus: $isFocused, capitalization: .sentences)
+                FindField(text: $shell.searchQuery, prompt: "Search", identifier: "menu.search.field", focus: $isFocused, capitalization: .sentences)
                     .padding(.horizontal, 20)
                     .padding(.top, -6)
                     .padding(.bottom, -4)
-                SearchResultsList(query: query) { documentQuery = query }
+                SearchResultsList(query: shell.searchQuery) { documentQuery = shell.searchQuery }
             }
         }
         .background(Theme.panel.sidebar.ignoresSafeArea())
@@ -45,30 +45,6 @@ struct SearchPanel: View {
         .frame(height: 60)
         .offset(y: -8)
     }
-}
-
-enum SearchCategory: String, CaseIterable, Identifiable {
-    case scores, composers, genres, tags, labels, setlists, bookmarks, actions
-
-    var id: String { rawValue }
-    var title: String { rawValue.capitalized }
-
-    var symbol: String {
-        switch self {
-        case .scores: "doc"
-        case .composers: "signature"
-        case .genres: "theatermasks"
-        case .tags: "circle.grid.2x1"
-        case .labels: "tag"
-        case .setlists: "music.note.list"
-        case .bookmarks: "book"
-        case .actions: "bolt"
-        }
-    }
-
-    var storageKey: String { "search.include.\(rawValue)" }
-
-    var isIncluded: Bool { UserDefaults.standard.object(forKey: storageKey) as? Bool ?? true }
 }
 
 private struct SearchFiltersButton: View {
@@ -100,6 +76,7 @@ private struct SearchResultsList: View {
     private static let contentInset: CGFloat = 85
     private static let trailingInset: CGFloat = 64
 
+    @AppStorage(SearchCategory.orderKey) private var order = ""
     private var filter: ScoreFilter { shell.panels.scoreFilter }
 
     private var trimmed: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -109,19 +86,28 @@ private struct SearchResultsList: View {
     private var recent: [Score] {
         Array(library.scores.filter { $0.lastOpenedAt != nil && $0.id != tabs.active?.score.id && filter.matches($0) }
             .sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) }
-            .prefix(settings.showRecentItems))
+            .prefix(max(0, settings.showRecentItems)))
     }
 
     var body: some View {
         List {
             if trimmed.isEmpty {
-                if !recent.isEmpty {
+                if SearchCategory.scores.isIncluded && !recent.isEmpty {
                     section("Recently Played") {
                         ForEach(recent) { plainRow($0, queue: recent) }
                     }
                 }
-                section("All Scores") {
-                    ForEach(allScores) { plainRow($0, queue: allScores) }
+                if SearchCategory.scores.isIncluded {
+                    let scores = allScores
+                    section("All Scores") {
+                        ForEach(scores) { plainRow($0, queue: scores) }
+                    }
+                }
+                if SearchCategory.bookmarks.isIncluded {
+                    let bookmarks = bookmarkHits
+                    if !bookmarks.isEmpty {
+                        section("Bookmarks") { ForEach(bookmarks) { hitRow($0) } }
+                    }
                 }
             } else {
                 if tabs.active != nil {
@@ -194,48 +180,54 @@ private struct SearchResultsList: View {
     private func matches(_ text: String?) -> Bool { text?.localizedCaseInsensitiveContains(trimmed) ?? false }
 
     private var results: [SearchHit] {
-        var hits: [SearchHit] = []
-        if SearchCategory.actions.isIncluded {
-            hits += SearchAction.allCases.filter { matches($0.title) }.map { action in
+        SearchCategory.ordered(order).filter(\.isIncluded).flatMap(hits)
+    }
+
+    private var bookmarkHits: [SearchHit] {
+        library.bookmarks.compactMap { bookmark in
+            guard trimmed.isEmpty || matches(bookmark.title),
+                  let score = library.score(id: bookmark.scoreID), filter.matches(score) else { return nil }
+            return SearchHit(id: "bookmark-\(bookmark.id ?? 0)", symbol: "book", title: bookmark.title,
+                             subtitle: "Bookmarks · \(score.title)") {
+                app.open(score, startPage: bookmark.startPage)
+            }
+        }
+    }
+
+    private func hits(for category: SearchCategory) -> [SearchHit] {
+        switch category {
+        case .actions:
+            return SearchAction.allCases.filter { matches($0.title) && ($0 != .share || tabs.active != nil) }.map { action in
                 SearchHit(id: "action-\(action.rawValue)", symbol: action.symbol, title: action.title, subtitle: "Actions") {
                     perform(action)
                 }
             }
-        }
-        if SearchCategory.scores.isIncluded {
-            let scores = library.scoresByTitle.filter { filter.matches($0) && matches($0.title) }
-            hits += scores.map { score in
+        case .scores:
+            let scores = allScores.filter { score in
+                [score.title, score.composer, score.genres, score.tags, score.labels, score.reference, score.musicalKey]
+                    .contains(where: matches)
+            }
+            return scores.map { score in
                 SearchHit(id: "score-\(score.id ?? 0)", symbol: "doc", title: score.title, subtitle: nil) {
                     app.open(score, queue: FlipScope.browsingQueue(scores))
                 }
             }
-        }
-        if SearchCategory.bookmarks.isIncluded {
-            hits += library.bookmarks.filter { matches($0.title) }.compactMap { bookmark in
-                guard let score = library.score(id: bookmark.scoreID) else { return nil }
-                return SearchHit(id: "bookmark-\(bookmark.id ?? 0)", symbol: "book", title: bookmark.title, subtitle: "Bookmarks \u{00B7} \(score.title)") {
-                    tabs.open(score, queue: FlipScope.browsingQueue(library.scoresByTitle), startPage: bookmark.startPage)
-                    shell.dismissMenu()
-                }
-            }
-        }
-        if SearchCategory.setlists.isIncluded {
-            hits += library.setlists.filter { !$0.isFolder && matches($0.title) }.map { setlist in
+        case .bookmarks: return bookmarkHits
+        case .setlists:
+            return library.setlists.filter { !$0.isFolder && matches($0.title) }.map { setlist in
                 SearchHit(id: "setlist-\(setlist.id ?? 0)", symbol: "music.note.list", title: setlist.title, subtitle: "Setlists") {
                     showSetlist(setlist)
                 }
             }
-        }
-        for segment in [ScoresSegment.composers, .genres, .tags, .labels] {
-            guard SearchCategory(rawValue: segment.rawValue)?.isIncluded ?? true else { continue }
-            let names = Set(library.scores.flatMap(segment.values(of:))).filter(matches)
-            hits += names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { name in
+        case .composers, .genres, .tags, .labels:
+            guard let segment = ScoresSegment(rawValue: category.rawValue) else { return [] }
+            let names = Set(allScores.flatMap(segment.values(of:))).filter(matches)
+            return names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }.map { name in
                 SearchHit(id: "\(segment.rawValue)-\(name)", symbol: segment.symbol, title: name, subtitle: segment.title) {
                     show(segment, name)
                 }
             }
         }
-        return hits
     }
 
     private func show(_ segment: ScoresSegment, _ name: String) {
@@ -258,6 +250,7 @@ private struct SearchResultsList: View {
         case .import:
             shell.dismissMenu()
             shell.showingImporter = true
+        case .share: if let score = tabs.active?.score { shell.present(.share(score)) }
         case .settings: shell.present(.settings(.root))
         case .services: shell.present(.services)
         case .backups: shell.present(.backups)
@@ -268,7 +261,7 @@ private struct SearchResultsList: View {
 }
 
 private enum SearchAction: String, CaseIterable, Identifiable {
-    case displayOptions, `import`, settings, services, backups, annotate, metronome
+    case displayOptions, `import`, settings, services, backups, annotate, metronome, share
 
     var id: String { rawValue }
 
@@ -276,6 +269,7 @@ private enum SearchAction: String, CaseIterable, Identifiable {
         switch self {
         case .displayOptions: "Display Options"
         case .import: "Import"
+        case .share: "Share"
         case .settings: "Settings"
         case .services: "Services"
         case .backups: "Backups"
@@ -288,6 +282,7 @@ private enum SearchAction: String, CaseIterable, Identifiable {
         switch self {
         case .displayOptions: "circle.grid.3x3"
         case .import: "tray.and.arrow.down"
+        case .share: "square.and.arrow.up"
         case .settings: "switch.2"
         case .services: "cloud"
         case .backups: "clock"

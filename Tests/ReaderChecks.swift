@@ -3,6 +3,9 @@ import Foundation
 @main
 struct ReaderChecks {
     static func main() {
+        let order = SearchCategory.ordered("tags,invalid,scores,tags")
+        precondition(order.prefix(2) == [.tags, .scores])
+        precondition(Set(order) == Set(SearchCategory.allCases) && order.count == SearchCategory.allCases.count)
         struct Piece: Identifiable { let id: Int }
         let pieces = [1, 2, 1, 1, 3].map(Piece.init)
         let repeatEntry = PlaybackQueue(pieces, playing: pieces[2], at: 2)

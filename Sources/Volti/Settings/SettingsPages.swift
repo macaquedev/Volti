@@ -72,7 +72,15 @@ enum Restrictions {
 
 struct SearchSettingsPage: View {
     @Environment(ViewingSettings.self) private var settings
+    @AppStorage(SearchCategory.orderKey) private var order = ""
     @State private var revision = 0
+
+    private func move(_ category: SearchCategory, by offset: Int) {
+        var categories = SearchCategory.ordered(order)
+        guard let index = categories.firstIndex(of: category), categories.indices.contains(index + offset) else { return }
+        categories.swapAt(index, index + offset)
+        order = categories.map(\.rawValue).joined(separator: ",")
+    }
 
     var body: some View {
         @Bindable var settings = settings
@@ -83,10 +91,22 @@ struct SearchSettingsPage: View {
                     selection: $settings.showRecentItems)
             }
             SettingsGroup(header: "Search Results", footer: "Choose which kinds of results the Search panel shows.") {
-                ForEach(SearchCategory.allCases) { category in
-                    SettingsToggleRow(title: category.title, isOn: Binding(
-                        get: { _ = revision; return category.isIncluded },
-                        set: { UserDefaults.standard.set($0, forKey: category.storageKey); revision += 1 }))
+                let categories = SearchCategory.ordered(order)
+                ForEach(categories) { category in
+                    HStack(spacing: 0) {
+                        Button("Move \(category.title) up", systemImage: "chevron.up") { move(category, by: -1) }
+                            .labelStyle(.iconOnly)
+                            .disabled(category == categories.first)
+                            .frame(width: 44, height: 44)
+                        Button("Move \(category.title) down", systemImage: "chevron.down") { move(category, by: 1) }
+                            .labelStyle(.iconOnly)
+                            .disabled(category == categories.last)
+                            .frame(width: 44, height: 44)
+                        SettingsToggleRow(title: category.title, isOn: Binding(
+                            get: { _ = revision; return category.isIncluded },
+                            set: { UserDefaults.standard.set($0, forKey: category.storageKey); revision += 1 }))
+                    }
+
                 }
             }
         }
