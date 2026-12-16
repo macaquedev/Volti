@@ -168,11 +168,10 @@ struct ScoreListView: View {
 
     private func row(_ score: Score) -> some View {
         let isSelected = score.id.map(selection.contains) ?? false
-        return ScoreRowView(score: score, isEditing: isEditing, isSelected: isSelected, showsTempo: state.sort == .tempo) {
-            shell.showMetadata(for: [score])
-        }
-        .rowAction { activate(score) }
-        .accessibilityIdentifier("menu.scores.row.\(score.title)")
+        return ScoreRowView(
+            score: score, isEditing: isEditing, isSelected: isSelected, showsTempo: state.sort == .tempo,
+            onOpen: { activate(score) }, onInfo: { shell.showMetadata(for: [score]) }
+        )
         .panelListRow(insetLeading: 20)
         .padding(.trailing, recentOnly ? 11 : 35)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {

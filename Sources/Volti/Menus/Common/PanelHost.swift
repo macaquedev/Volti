@@ -2,6 +2,7 @@ import SwiftUI
 
 struct PanelHost: View {
     @Environment(ShellModel.self) private var shell
+    @Environment(LibraryModel.self) private var library
 
     var body: some View {
         ZStack {
@@ -15,6 +16,7 @@ struct PanelHost: View {
             if let panel = shell.panels.panel {
                 content(for: panel)
                     .id(panel.id)
+                    .zIndex(1)
                     .transition(.move(edge: .bottom))
             }
         }
@@ -65,26 +67,13 @@ struct PanelHost: View {
             ServicesScreen()
                 .panelSurface()
         case .metadata(let ids, let tab):
-            BottomSheetFrame { MetadataPanel(scoreIDs: ids, initialTab: tab) }
-        }
-    }
-}
-
-/// Near-full-screen sheet rising from the bottom, as forScore's metadata panel.
-struct BottomSheetFrame<Content: View>: View {
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            content()
+            MetadataPanel(scores: ids.compactMap { library.score(id: $0) }, library: library, initialTab: tab)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(
-                    UnevenRoundedRectangle(topLeadingRadius: 36, topTrailingRadius: 36, style: .continuous)
-                        .fill(Theme.panel.card)
-                        .ignoresSafeArea(edges: .bottom))
-                .padding(.top, 18)
+                .background(Theme.panel.card)
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 36, topTrailingRadius: 36, style: .continuous))
+                .ignoresSafeArea(.container, edges: .bottom)
+                .panelSurface()
         }
-        .panelSurface()
     }
 }
 

@@ -47,6 +47,11 @@ enum ShellPanel: Identifiable {
     case setlistFilters
     case tool(ToolPanel)
 
+    func animation(opening: Bool) -> Animation {
+        if case .metadata = self { return opening ? Motion.metadataOpen : Motion.metadataClose }
+        return Motion.sheet(opening: opening)
+    }
+
     var dimsBackdrop: Bool {
         if case .services = self { return false }
         if case .tool(.piano) = self { return false }
@@ -89,6 +94,7 @@ final class PanelState {
         didSet { UserDefaults.standard.set(sidebarDocked, forKey: "menu.sidebarDocked") }
     }
     var scoreFilter = ScoreFilter()
+    var lastMetadataTab: MetadataTab = .properties
 }
 
 extension ShellModel {
@@ -96,17 +102,18 @@ extension ShellModel {
 
     func present(_ panel: ShellPanel, keepingMenu: Bool = false) {
         if !keepingMenu { Motion.withoutAnimation { menu = nil } }
-        withAnimation(Motion.sheetOpen) { panels.panel = panel }
+        withAnimation(panel.animation(opening: true)) { panels.panel = panel }
     }
 
     func dismissPanel() {
-        withAnimation(Motion.sheetClose) { panels.panel = nil }
+        withAnimation(panels.panel?.animation(opening: false)) { panels.panel = nil }
     }
 
-    func showMetadata(for scores: [Score], tab: MetadataTab = .properties) {
+    func showMetadata(for scores: [Score]) {
         let ids = scores.compactMap(\.id)
         guard !ids.isEmpty else { return }
-        withAnimation(Motion.sheetOpen) { panels.panel = .metadata(scoreIDs: ids, tab: tab) }
+        let tab = ids.count == 1 ? panels.lastMetadataTab : .properties
+        present(.metadata(scoreIDs: ids, tab: tab), keepingMenu: true)
     }
 
     func request(_ request: ReaderRequest) {

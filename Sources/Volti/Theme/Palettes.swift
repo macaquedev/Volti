@@ -26,6 +26,7 @@ struct PanelColours: Sendable {
     // Surfaces
     let sidebar: Color
     let splitSidebar: Color
+    let metadataSidebar: Color
     let toolsSidebar: Color
     let card: Color
     let group: Color
@@ -74,6 +75,7 @@ struct PanelColours: Sendable {
     init(_ shade: Shade) {
         sidebar = shade.grey(0)
         splitSidebar = shade.grey(0.07)
+        metadataSidebar = shade.rgb(0.145, 0.157, 0.173)
         toolsSidebar = shade.grey(0.11)
         card = shade.rgb(0.11, 0.11, 0.118)
         group = shade.rgb(0.17, 0.17, 0.18)

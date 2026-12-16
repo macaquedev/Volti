@@ -19,9 +19,14 @@ enum Motion {
     static let sidebarClose: Animation = .spring(response: 0.42, dampingFraction: 1)
     static let sidebarDock: Animation = sidebarOpen
 
-    // Search, Settings-style cards, Services and the metadata sheet rise from the bottom edge
+    // Search, Settings-style cards and Services rise from the bottom edge
     static let sheetOpen: Animation = .timingCurve(0.27, 1, 0.41, 0.98, duration: 0.45)
     static let sheetClose: Animation = .timingCurve(0.25, 0.1, 0.25, 1, duration: 0.32)
+
+    // Metadata enters more gradually than the smaller cards.
+    static let metadataOpen: Animation = .timingCurve(0.58, 0, 0.28, 1, duration: 0.47)
+    static let metadataClose: Animation = .timingCurve(0.42, 0, 0.25, 1, duration: 0.42)
+    static let coverReveal: Animation = .easeOut(duration: 0.2)
 
     // Display Options
     static let displayOptionsOpen: Animation = .easeOut(duration: 0.28)

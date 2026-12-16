@@ -5,27 +5,34 @@ struct ScoreRowView: View {
     let isEditing: Bool
     let isSelected: Bool
     var showsTempo = false
+    let onOpen: () -> Void
     let onInfo: () -> Void
 
     var body: some View {
         HStack(spacing: 0) {
-            if isEditing { SelectionCircle(isSelected: isSelected).padding(.trailing, 14) }
-            VStack(alignment: .leading, spacing: 0) {
-                Text(score.title)
-                    .font(.system(size: 17))
-                    .foregroundStyle(Theme.panel.primaryText)
-                    .fixedSize(horizontal: false, vertical: true)
-                if showsTempo, let tempo = score.tempo { TempoCaption(tempo: tempo) }
+            Button(action: onOpen) {
+                HStack(spacing: 0) {
+                    if isEditing { SelectionCircle(isSelected: isSelected).padding(.trailing, 14) }
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(score.title)
+                            .font(.system(size: 17))
+                            .foregroundStyle(Theme.panel.primaryText)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if showsTempo, let tempo = score.tempo { TempoCaption(tempo: tempo) }
+                    }
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    Spacer(minLength: 4)
+                }
+                .padding(.vertical, 6)
+                .frame(minHeight: 56)
+                .contentShape(Rectangle())
             }
-            .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
-            Spacer(minLength: 4)
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("menu.scores.row.\(score.title)")
             if !isEditing {
-                InfoButton(identifier: "menu.scores.properties", action: onInfo)
+                InfoButton(identifier: "menu.scores.properties.\(score.title)", action: onInfo)
             }
         }
-        .padding(.vertical, 6)
-        .frame(minHeight: 56)
-        .contentShape(Rectangle())
     }
 }
 
@@ -33,6 +40,7 @@ struct PageThumbnail: View {
     let score: Score
     var page: Int
     let size: CGSize
+    var revealOnPaper = false
     @Environment(AppModel.self) private var app
     @Environment(\.displayScale) private var displayScale
     @State private var image: UIImage?
@@ -42,8 +50,10 @@ struct PageThumbnail: View {
             .resizable()
             .scaledToFit()
             .frame(width: size.width, height: size.height)
-            .background(image == nil ? Theme.panel.thumbnailPlaceholder : Theme.page.paper)
-        .task(id: "\(score.sha256)-\(page)") { await load() }
+            .opacity(image == nil ? 0 : 1)
+            .animation(revealOnPaper ? Motion.coverReveal : nil, value: image != nil)
+            .background(image == nil && !revealOnPaper ? Theme.panel.thumbnailPlaceholder : Theme.page.paper)
+            .task(id: "\(score.sha256)-\(page)") { await load() }
     }
 
     private func load() async {
