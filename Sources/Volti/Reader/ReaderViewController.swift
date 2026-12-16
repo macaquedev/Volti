@@ -763,10 +763,12 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     private func handleDoubleTap(atFraction fraction: CGFloat) {
         pendingTap?.cancel()
-        suppressTapsUntil = ProcessInfo.processInfo.systemUptime + 0.05
+        let suppressSecondTap = { self.suppressTapsUntil = ProcessInfo.processInfo.systemUptime + 0.05 }
         if canvas?.isZoomed == true {
+            suppressSecondTap()
             canvas?.resetZoom()
         } else if TapZone(fraction: fraction) == .centre, UserDefaults.standard.string(forKey: SettingsKeys.gestureDoubleTap) != DoubleTapAction.off.rawValue {
+            suppressSecondTap()
             lastCentreToggle = -.infinity
             model.onShowDisplayOptions()
         }
