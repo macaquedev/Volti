@@ -202,10 +202,11 @@ private struct SearchResultsList: View {
                 }
             }
         }
-        if SearchCategory.setlists.isIncluded {
-            hits += library.setlists.filter { !$0.isFolder && matches($0.title) }.map { setlist in
-                SearchHit(id: "setlist-\(setlist.id ?? 0)", symbol: "music.note.list", title: setlist.title, subtitle: "Setlists") {
-                    showSetlist(setlist)
+        if SearchCategory.scores.isIncluded {
+            let scores = library.scoresByTitle.filter { filter.matches($0) && matches($0.title) }
+            hits += scores.map { score in
+                SearchHit(id: "score-\(score.id ?? 0)", symbol: "doc", title: score.title, subtitle: nil) {
+                    app.open(score, queue: FlipScope.browsingQueue(scores))
                 }
             }
         }
@@ -218,11 +219,10 @@ private struct SearchResultsList: View {
                 }
             }
         }
-        if SearchCategory.scores.isIncluded {
-            let scores = library.scoresByTitle.filter { filter.matches($0) && matches($0.title) }
-            hits += scores.map { score in
-                SearchHit(id: "score-\(score.id ?? 0)", symbol: "doc", title: score.title, subtitle: nil) {
-                    app.open(score, queue: FlipScope.browsingQueue(scores))
+        if SearchCategory.setlists.isIncluded {
+            hits += library.setlists.filter { !$0.isFolder && matches($0.title) }.map { setlist in
+                SearchHit(id: "setlist-\(setlist.id ?? 0)", symbol: "music.note.list", title: setlist.title, subtitle: "Setlists") {
+                    showSetlist(setlist)
                 }
             }
         }
