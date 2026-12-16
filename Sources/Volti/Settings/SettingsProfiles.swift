@@ -42,29 +42,6 @@ enum SettingsProfiles {
     }
 }
 
-extension ViewingSettings {
-    func reloadFromDefaults() {
-        let fresh = ViewingSettings()
-        displayMode = fresh.displayMode
-        landscapeScroll = fresh.landscapeScroll
-        twoUp = fresh.twoUp
-        halfPageTurns = fresh.halfPageTurns
-        sepia = fresh.sepia
-        performanceMode = fresh.performanceMode
-        pageTransition = fresh.pageTransition
-        flipBetweenScores = fresh.flipBetweenScores
-        upNext = fresh.upNext
-        keepAwake = fresh.keepAwake
-        showStatusBar = fresh.showStatusBar
-        keepSeekBarVisible = fresh.keepSeekBarVisible
-        showIndexStrip = fresh.showIndexStrip
-        showSectionHeaders = fresh.showSectionHeaders
-        interfaceStyle = fresh.interfaceStyle
-        pageDimming = fresh.pageDimming
-        showRecentItems = fresh.showRecentItems
-    }
-}
-
 struct ProfilesPage: View {
     @Environment(ViewingSettings.self) private var settings
     @State private var names = SettingsProfiles.names

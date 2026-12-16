@@ -56,6 +56,10 @@ final class ViewingSettings {
     func resetToDefaults() {
         let domain = Bundle.main.bundleIdentifier ?? ""
         defaults.removePersistentDomain(forName: domain)
+        reloadFromDefaults()
+    }
+
+    func reloadFromDefaults() {
         let fresh = ViewingSettings()
         displayMode = fresh.displayMode
         landscapeScroll = fresh.landscapeScroll
