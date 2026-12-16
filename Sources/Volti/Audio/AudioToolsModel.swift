@@ -76,6 +76,7 @@ final class AudioToolsModel {
     private(set) var tunerMessage: String?
     @ObservationIgnored private var listener: PitchListener?
     @ObservationIgnored private var smoothedMidi: Double?
+    @ObservationIgnored private var applyingScoreTempo = false
 
     init() {
         let defaults = UserDefaults.standard
@@ -121,8 +122,15 @@ final class AudioToolsModel {
     }
 
     private func tempoDidChange() {
-        defaults.set(tempo, forKey: "metronome.tempo")
+        if !applyingScoreTempo { defaults.set(tempo, forKey: "metronome.tempo") }
         syncClick()
+    }
+
+    func useScoreTempo(_ bpm: Int?) {
+        applyingScoreTempo = true
+        defer { applyingScoreTempo = false }
+        let target = bpm.map(Double.init) ?? (defaults.object(forKey: "metronome.tempo") as? Double ?? 92)
+        tempo = min(Self.tempoRange.upperBound, max(Self.tempoRange.lowerBound, target))
     }
 
     private func modeDidChange() {

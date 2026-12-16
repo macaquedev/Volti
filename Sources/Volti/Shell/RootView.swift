@@ -52,7 +52,10 @@ struct RootView: View {
             }
             refreshReaderState()
         }
-        .onChange(of: tabs.activeID) { refreshReaderState() }
+        .onChange(of: tabs.activeID) {
+            app.audio.useScoreTempo(tabs.active?.score.tempo)
+            refreshReaderState()
+        }
         .onChange(of: usage.hasConsent) { refreshReaderState() }
         .onChange(of: settings.keepAwake) { refreshReaderState() }
         .onChange(of: shell.menu) { _, menu in if menu == nil { tabs.active?.reclaimKeyboardFocus() } }
