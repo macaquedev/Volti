@@ -2,22 +2,9 @@
 # Build, stamp, install and reopen Volti on the iPad without touching it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-. ~/.local/share/swiftly/env.sh
-log=
-stamp=$(mktemp)
-trap 'rm -f "$stamp" "$log"' EXIT
-log=$(mktemp)
-if ! xtool dev build --ipa >"$log" 2>&1; then
-    grep -E 'error:' "$log" || tail -20 "$log"
-    echo "deploy: build failed, nothing installed" >&2
-    exit 1
-fi
-grep -E 'error:|Build complete' "$log" || true
-if [ ! xtool/Volti.ipa -nt "$stamp" ]; then
-    echo "deploy: no fresh IPA was built, nothing installed" >&2
-    exit 1
-fi
-scripts/stamp-sdk xtool/Volti.ipa >/dev/null
-scripts/close-app Volti
-timeout 300 xtool install --usb xtool/Volti.ipa 2>&1 | tail -1
+. scripts/install.sh
+flock -n 9 || { echo "Another Volti install is running" >&2; exit 1; }
+build_and_install debug
 scripts/switch-app volti
+scripts/osctl wait --timeout 15 >/dev/null
+echo "Volti debug server ready"

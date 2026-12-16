@@ -4,13 +4,9 @@
 # minute, so it runs at most once at a time and only when the last success is older than
 # VOLTI_REFRESH_AFTER_HOURS (default 72). Pass --force to refresh regardless.
 set -euo pipefail
-. "$HOME/.local/share/swiftly/env.sh"
 export PATH="$HOME/.local/bin:$PATH"
 cd "$(dirname "$0")/.."
-
-state="${XDG_STATE_HOME:-$HOME/.local/state}/volti"
-mkdir -p "$state"
-exec 9>"$state/refresh.lock"
+. scripts/install.sh
 flock -n 9 || { echo "refresh already running"; exit 0; }
 
 stamp="$state/last-refresh"
@@ -21,9 +17,6 @@ if [[ "${1:-}" != --force && -f "$stamp" ]] && (( $(date +%s) - $(stat -c %Y "$s
 fi
 
 sleep 5
-xtool dev build -c release --ipa
-scripts/stamp-sdk xtool/Volti.ipa
-scripts/close-app || true
-timeout 600 xtool install --usb xtool/Volti.ipa
+build_and_install release
 touch "$stamp"
 notify-send "Volti" "Re-signed and installed on iPad" 2>/dev/null || true

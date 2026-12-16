@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# Close the other reader and open this one through Spotlight (needs ipad-hid; see ~/apps/ipad-hid).
-case "$1" in
-  forscore|forScore) open=forScore; close=Volti ;;
-  volti|Volti) open=Volti; close=forScore ;;
+# Ask iPadOS to foreground the installed reader, keeping both apps alive.
+set -euo pipefail
+case "${1:-}" in
+  forscore|forScore) app=forScore ;;
+  volti|Volti) app=Volti ;;
   *) echo "usage: switch-app forscore|volti" >&2; exit 2 ;;
 esac
-"$(dirname "$0")/close-app" "$close" || exit 1
-sleep 1
-ipadctl --wait key esc >/dev/null
-ipadctl --wait key cmd+space >/dev/null; sleep 0.8
-ipadctl --wait type "$open" >/dev/null; sleep 1.8
-ipadctl --wait key return >/dev/null; sleep 3
+bundle=$(timeout 20 pymobiledevice3 apps list --type User | python3 -c '
+import json, sys
+app = sys.argv[1]
+matches = [key for key, info in json.load(sys.stdin).items() if info.get("CFBundleExecutable") == app]
+if len(matches) != 1:
+    sys.exit(f"switch-app: expected one installed {app}, found {len(matches)}")
+print(matches[0])
+' "$app")
+timeout 30 pymobiledevice3 developer dvt launch --no-kill-existing --tunnel '' "$bundle"
