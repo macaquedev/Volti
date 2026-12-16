@@ -259,6 +259,8 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         TurnProfiler.shared.begin("\(options.pageTransition) \(position.page + 1)→\(requested.page + 1)")
         #endif
         let target = rules.normalized(requested)
+        if let annotations, annotations.isEditing,
+           !annotations.moveEditing(to: renderer.physical(of: target.page)) { return }
         position = target
 
         let spread = geometry(for: target, anchor: anchor)
@@ -345,7 +347,14 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             overlay.image = annotations.overlayImage(frame: frame, size: overlay.bounds.size, scale: scale, ink: .withoutHighlighter, editorShown: editorShown)
             target.highlightSlots[index].image = annotations.overlayImage(frame: frame, size: overlay.bounds.size, scale: scale, ink: .highlighterOnly, editorShown: editorShown)
         }
-        editor?.reloadImage()
+        if let editor {
+            let hidden = annotations.activeLayer?.isVisible == false
+            editor.isHidden = hidden
+            (editor.superview as? EditingClip)?.setHiddenLayer(hidden) { [weak annotations] in
+                annotations?.hiddenLayerWarning = true
+            }
+            editor.reloadImage()
+        }
     }
 
     private func syncAnnotationSession() {
@@ -370,11 +379,6 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     private func editingPageDidAppear() {
         guard let annotations, annotations.isEditing else { return }
-        let physical = renderer.physical(of: position.page)
-        if annotations.editingPage != physical {
-            annotations.moveEditing(to: physical)
-            return
-        }
         rebuildEditor()
     }
 
@@ -404,6 +408,13 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         }
         canvas.addEditingOverlay(editor, onSlot: slot)
         self.editor = editor
+        if annotations.isEditingPDFLayer {
+            Task { [weak editor, renderer] in
+                if let image = await renderer.originalPageImage(physical: frame.physical, width: 2700) {
+                    editor?.setPageImage(image)
+                }
+            }
+        }
         refreshAnnotations()
     }
 
@@ -625,6 +636,15 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     func turn(_ direction: TurnDirection) {
         guard let canvas else { return }
+        if let annotations, annotations.isEditing {
+            let page = position.page + (direction == .next ? 1 : -1)
+            if (0..<renderer.pageCount).contains(page) {
+                show(ReadingPosition(page: page), direction: direction)
+            } else {
+                annotations.finishEditing(saving: true)
+            }
+            return
+        }
         let scrolls = layout(half: false).scrollsPages
         switch direction {
         case .next:

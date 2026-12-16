@@ -1,9 +1,9 @@
 import SwiftUI
 
 enum AnnotationToolbarMetrics {
-    static let titleRowHeight: CGFloat = 60
-    static let toolRowHeight: CGFloat = 43
-    static let height: CGFloat = titleRowHeight + toolRowHeight
+    static let titleRowHeight: CGFloat = 53
+    static let toolRowHeight: CGFloat = 42
+    static let height: CGFloat = titleRowHeight + toolRowHeight + 1
     static let presetWidth: CGFloat = 44.5
     static let toolWidth: CGFloat = 44
 }
@@ -12,7 +12,6 @@ struct AnnotationToolbar: View {
     let reader: ReaderModel
     let annotations: AnnotationModel
     @State private var gripTranslation: CGFloat = 0
-    @State private var confirmingCancel = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -33,10 +32,6 @@ struct AnnotationToolbar: View {
         }
         .annotationBarSurface()
         .offset(y: gripTranslation)
-        .alert("Are you sure?", isPresented: $confirmingCancel) {
-            Button("Keep Working", role: .cancel) {}
-            Button("Do Not Save", role: .destructive) { annotations.finishEditing(saving: false) }
-        }
     }
 
     private var hairline: some View {
@@ -51,14 +46,19 @@ struct AnnotationToolbar: View {
     private var titleRow: some View {
         ZStack {
             Text(title)
-                .font(.system(size: 18, weight: .medium))
+                .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Theme.annotationBar.icon)
                 .lineLimit(1)
                 .accessibilityIdentifier("annotation.title")
             HStack(spacing: 0) {
                 grip
                 barButton("xmark", label: "Cancel", identifier: "annotation.cancel") {
-                    if annotations.hasSessionEdits { confirmingCancel = true } else { annotations.finishEditing(saving: false) }
+                    if !UserDefaults.standard.bool(forKey: AnnotationDiscardPrompt.preference),
+                       annotations.needsDiscardConfirmation() {
+                        annotations.showsDiscardPrompt = true
+                    } else {
+                        annotations.finishEditing(saving: false)
+                    }
                 }
                 Spacer()
                 if UserDefaults.standard.bool(forKey: SettingsKeys.preventFingerDrawing) {
@@ -74,6 +74,7 @@ struct AnnotationToolbar: View {
                 grip
             }
         }
+        .offset(y: -1)
         .frame(height: AnnotationToolbarMetrics.titleRowHeight)
         .background(Theme.annotationBar.background)
     }
@@ -82,7 +83,7 @@ struct AnnotationToolbar: View {
         Image(systemName: "line.3.horizontal")
             .font(.system(size: 22, weight: .light))
             .foregroundStyle(Theme.annotationBar.grip)
-            .frame(width: 54, height: AnnotationToolbarMetrics.titleRowHeight)
+            .frame(width: 46, height: AnnotationToolbarMetrics.titleRowHeight)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture()
@@ -155,7 +156,8 @@ struct AnnotationToolbar: View {
             .disabled(!annotations.canRedo)
             .frame(width: 53)
             divider
-            toolButton("square.3.layers.3d", label: "Layers", identifier: "annotation.layers", isSelected: annotations.showsLayers) {
+            toolButton("square.3.layers.3d", label: "Layers", identifier: "annotation.layers",
+                       isSelected: annotations.showsLayers, angle: .degrees(90)) {
                 withAnimation(Motion.layersPanel) { annotations.showsLayers.toggle() }
             }
         }
@@ -168,11 +170,13 @@ struct AnnotationToolbar: View {
     }
 
     private func toolButton(
-        _ symbol: String, label: String, identifier: String, isSelected: Bool, action: @escaping () -> Void
+        _ symbol: String, label: String, identifier: String, isSelected: Bool,
+        angle: Angle = .zero, action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 22, weight: .regular))
+                .rotationEffect(angle)
                 .foregroundStyle(Theme.annotationBar.accent)
                 .frame(width: AnnotationToolbarMetrics.toolWidth, height: AnnotationToolbarMetrics.toolRowHeight)
                 .background(isSelected ? Theme.annotationBar.selection : .clear)

@@ -1,16 +1,34 @@
 import SwiftUI
 
 private enum LayersMetrics {
-    static let width: CGFloat = 358
+    static let width: CGFloat = 360
     static let thumbnail = CGSize(width: 84, height: 108)
     static let rowPadding: CGFloat = 6
-    static let leading: CGFloat = 17
+    static let leading: CGFloat = 16
+    static let actionsWidth: CGFloat = 130
+}
+
+private struct LayerAction {
+    enum Kind: String {
+        case merge = "Merge"
+        case clear = "Clear"
+        case delete = "Delete"
+    }
+
+    let kind: Kind
+    let layer: AnnotationLayer
+
+    var title: String {
+        kind == .merge ? "Merge Layers" : "\(kind.rawValue) “\(layer.name)”"
+    }
 }
 
 struct LayersPanel: View {
     let reader: ReaderModel
     let annotations: AnnotationModel
     @State private var editMode: EditMode = .inactive
+    @State private var revealedID: Int64?
+    @State private var pending: LayerAction?
 
     var body: some View {
         HStack(spacing: 0) {
@@ -26,6 +44,25 @@ struct LayersPanel: View {
         }
         .ignoresSafeArea(edges: .horizontal)
         .panelSurface()
+        .overlay {
+            if pending != nil {
+                Theme.panel.lightScrim.opacity(0.85).ignoresSafeArea()
+            }
+        }
+        .background {
+            let showing = Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })
+            PanelPrompt(isPresented: showing, title: pending?.title ?? "",
+                        message: "Are you sure? This action cannot be undone.",
+                        action: pending?.kind.rawValue ?? "", destructive: true) { [pending] _ in
+                guard let pending else { return }
+                switch pending.kind {
+                case .merge: annotations.merge(pending.layer)
+                case .clear: annotations.clearLayer(pending.layer)
+                case .delete: annotations.delete(pending.layer)
+                }
+            }
+            .frame(width: 0, height: 0)
+        }
     }
 
     private func close() {
@@ -34,45 +71,42 @@ struct LayersPanel: View {
 
     private var panel: some View {
         VStack(spacing: 0) {
-            ZStack {
-                Text("Layers").font(.system(size: 18, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
-                HStack {
-                    Spacer()
-                    Button(editMode.isEditing ? "Done" : "Edit") {
-                        withAnimation(Motion.editToggle) { editMode = editMode.isEditing ? .inactive : .active }
+            Text("Layers")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.panel.primaryText)
+                .frame(maxWidth: .infinity)
+                .frame(height: 53)
+                .overlay(alignment: .trailing) {
+                    Button {
+                        withAnimation(Motion.editToggle) {
+                            revealedID = nil
+                            editMode = editMode.isEditing ? .inactive : .active
+                        }
+                    } label: {
+                        if editMode.isEditing {
+                            Image(systemName: "checkmark")
+                                .font(.system(size: 22, weight: .medium))
+                                .foregroundStyle(.white)
+                                .frame(width: 44, height: 44)
+                                .background(Theme.status.destructive, in: Circle())
+                        } else {
+                            Text("Edit")
+                                .font(.system(size: 17))
+                                .foregroundStyle(Theme.panel.primaryText)
+                                .frame(width: 62, height: 44)
+                                .background(Theme.panel.toolsSidebar, in: Capsule())
+                        }
                     }
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(Theme.panel.primaryText)
-                    .padding(.horizontal, 14)
-                    .frame(height: 40)
-                    .background(Theme.panel.toolsSidebar, in: Capsule())
                     .buttonStyle(.plain)
+                    .accessibilityLabel(editMode.isEditing ? "Done" : "Edit")
                     .accessibilityIdentifier("annotation.layers.edit")
+                    .padding(.trailing, 10)
                 }
-                .padding(.trailing, 8)
-            }
-            .frame(height: 56)
             Rectangle().fill(Theme.panel.hairline).frame(height: 0.5)
             List {
                 pdfRow
-                Section {
-                    ForEach(annotations.scoreLayers) { layer in layerRow(layer) }
-                        .onMove { annotations.reorder(scoreWide: true, from: $0, to: $1) }
-                        .onDelete { offsets in offsets.map { annotations.scoreLayers[$0] }.forEach(annotations.delete) }
-                    addRow(scoreWide: true)
-                } header: {
-                    sectionHeader("Score Layers")
-                }
-                Section {
-                    ForEach(annotations.pageLayers(annotations.editingPage)) { layer in layerRow(layer) }
-                        .onMove { annotations.reorder(scoreWide: false, from: $0, to: $1) }
-                        .onDelete { offsets in
-                            offsets.map { annotations.pageLayers(annotations.editingPage)[$0] }.forEach(annotations.delete)
-                        }
-                    addRow(scoreWide: false)
-                } header: {
-                    sectionHeader("Page Layers")
-                }
+                layerSection(annotations.scoreLayers, scoreWide: true)
+                layerSection(annotations.pageLayers(annotations.editingPage), scoreWide: false)
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
@@ -80,9 +114,34 @@ struct LayersPanel: View {
         }
     }
 
+    private func layerSection(_ layers: [AnnotationLayer], scoreWide: Bool) -> some View {
+        Section {
+            ForEach(layers) { layer in
+                let isActive = layer.id == annotations.activeLayerID
+                LayerRow(layer: layer, annotations: annotations, isActive: isActive,
+                         canMerge: !scoreWide && layer.id != layers.first?.id,
+                         editing: editMode.isEditing, revealedID: $revealedID) { kind in
+                    revealedID = nil
+                    pending = LayerAction(kind: kind, layer: layer)
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(isActive ? Theme.panel.control : Theme.panel.sidebar)
+                .listRowSeparatorTint(Theme.panel.hairline)
+                .moveDisabled(layer.id == revealedID)
+            }
+            .onMove { from, to in
+                revealedID = nil
+                annotations.reorder(scoreWide: scoreWide, from: from, to: to)
+            }
+            addRow(scoreWide: scoreWide)
+        } header: {
+            sectionHeader(scoreWide ? "Score Layers" : "Page Layers")
+        }
+    }
+
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
-            .font(.system(size: 18, weight: .regular))
+            .font(.system(size: 17, weight: .medium))
             .foregroundStyle(Theme.panel.sectionCaption)
             .textCase(nil)
             .padding(.top, 4)
@@ -92,52 +151,51 @@ struct LayersPanel: View {
     }
 
     private var pdfRow: some View {
-        HStack(spacing: 20) {
-            LayerPageThumbnail(reader: reader, page: annotations.editingPage)
-            Text("PDF").font(.system(size: 18, weight: .medium)).foregroundStyle(Theme.panel.primaryText)
-            Spacer()
-            Button { annotations.hidesPDF.toggle() } label: {
-                Image(systemName: annotations.hidesPDF ? "eye.slash" : "eye")
-                    .font(.system(size: 19))
+        let hidden = annotations.pdfLayer?.isVisible == false
+        let selected = annotations.isEditingPDFLayer
+        return HStack(spacing: 12) {
+            Button {
+                revealedID = nil
+                annotations.selectPDFLayer()
+            } label: {
+                HStack(spacing: 12) {
+                    LayerThumbnail(layer: annotations.pdfLayer, annotations: annotations,
+                                   isActive: selected, renderer: reader.renderer)
+                    Text("PDF").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("PDF")
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier("annotation.layers.pdf")
+            Button { annotations.togglePDFVisibility() } label: {
+                Image(systemName: hidden ? "eye.slash" : "eye")
+                    .font(.system(size: 17))
                     .foregroundStyle(Theme.panel.annotationAccent)
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(annotations.hidesPDF ? "Show PDF" : "Hide PDF")
+            .accessibilityLabel(hidden ? "Show PDF" : "Hide PDF")
             .accessibilityIdentifier("annotation.layers.pdf.visibility")
         }
         .padding(.vertical, LayersMetrics.rowPadding)
-        .listRowInsets(EdgeInsets(top: 0, leading: LayersMetrics.leading, bottom: 0, trailing: 14))
-        .listRowBackground(Theme.panel.sidebar)
+        .listRowInsets(EdgeInsets(top: 0, leading: LayersMetrics.leading, bottom: 0, trailing: LayersMetrics.leading))
+        .listRowBackground(selected ? Theme.panel.control : Theme.panel.sidebar)
         .listRowSeparatorTint(Theme.panel.hairline)
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
         .moveDisabled(true)
         .deleteDisabled(true)
     }
 
-    private func layerRow(_ layer: AnnotationLayer) -> some View {
-        let isActive = layer.id == annotations.activeLayerID
-        return LayerRow(layer: layer, annotations: annotations, isActive: isActive)
-            .listRowInsets(EdgeInsets(top: 0, leading: LayersMetrics.leading, bottom: 0, trailing: 14))
-            .contextMenu {
-                Button("Copy", systemImage: "doc.on.doc") { annotations.copyLayer(layer) }
-                if annotations.canPasteLayer {
-                    Button("Paste on Top", systemImage: "doc.on.clipboard") { annotations.pasteLayer(layer, replacing: false) }
-                    Button("Replace", systemImage: "arrow.triangle.2.circlepath") { annotations.pasteLayer(layer, replacing: true) }
-                }
-                Button("Clear Page", systemImage: "eraser", role: .destructive) { annotations.clearLayer(layer) }
-                Menu("Delete Layer…", systemImage: "trash") {
-                    Button("Delete Layer", role: .destructive) { annotations.delete(layer) }
-                }
-            }
-            .listRowBackground(isActive ? Theme.panel.control : Theme.panel.sidebar)
-            .listRowSeparatorTint(Theme.panel.hairline)
-    }
-
     private func addRow(scoreWide: Bool) -> some View {
-        Button { annotations.addLayer(scoreWide: scoreWide) } label: {
+        Button {
+            revealedID = nil
+            annotations.addLayer(scoreWide: scoreWide)
+        } label: {
             Image(systemName: "plus")
-                .font(.system(size: 26, weight: .regular))
+                .font(.system(size: 21, weight: .regular))
                 .foregroundStyle(Theme.panel.annotationAccent)
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
@@ -158,56 +216,159 @@ private struct LayerRow: View {
     let layer: AnnotationLayer
     let annotations: AnnotationModel
     let isActive: Bool
+    let canMerge: Bool
+    let editing: Bool
+    @Binding var revealedID: Int64?
+    let request: (LayerAction.Kind) -> Void
     @State private var name = ""
     @FocusState private var isNaming: Bool
 
+    private var revealed: Bool { editing && layer.id == revealedID }
+
     var body: some View {
-        HStack(spacing: 20) {
-            LayerThumbnail(layer: layer, annotations: annotations, isActive: isActive)
-            TextField("Layer", text: $name)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundStyle(Theme.panel.primaryText)
-                .padding(.horizontal, 10)
-                .frame(height: 30)
-                .background(Theme.panel.inset, in: RoundedRectangle(cornerRadius: 5))
-                .focused($isNaming)
-                .submitLabel(.done)
-                .onSubmit { annotations.rename(layer, to: name) }
-                .onChange(of: isNaming) { _, focused in if !focused { annotations.rename(layer, to: name) } }
-                .accessibilityIdentifier("annotation.layers.name.\(layer.name)")
-            VStack(spacing: 12) {
-                iconButton(layer.isVisible ? "eye" : "eye.slash", tint: Theme.panel.annotationAccent, label: layer.isVisible ? "Hide" : "Show") {
-                    annotations.toggleVisibility(layer)
+        HStack(spacing: 12) {
+            if editing {
+                Button {
+                    isNaming = false
+                    withAnimation(Motion.editToggle) { revealedID = layer.id }
+                } label: {
+                    Image(systemName: "minus.circle.fill")
+                        .font(.system(size: 22))
+                        .foregroundStyle(.white, Theme.status.destructive)
+                        .frame(width: 28, height: 44)
+                        .contentShape(Rectangle())
                 }
-                .accessibilityIdentifier("annotation.layers.visibility.\(layer.name)")
-                iconButton("square.on.square", tint: Theme.panel.mutedIcon, label: layer.isScoreLayer ? "Move to page layers" : "Move to score layers") {
-                    annotations.toggleScope(layer)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Show actions for \(layer.name)")
+                .accessibilityIdentifier("annotation.layers.actions.\(layer.name)")
+            }
+            Button {
+                if revealedID != nil { revealedID = nil }
+                else { annotations.select(layer) }
+            } label: {
+                LayerThumbnail(layer: layer, annotations: annotations, isActive: isActive)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(layer.name)
+            .accessibilityAddTraits(isActive ? .isSelected : [])
+            .accessibilityIdentifier("annotation.layers.row.\(layer.name)")
+            nameField
+            if !editing { controls.padding(.leading, 4) }
+        }
+        .padding(.leading, LayersMetrics.leading)
+        .padding(.trailing, editing ? 18 : LayersMetrics.leading)
+        .frame(height: LayersMetrics.thumbnail.height + 2 * LayersMetrics.rowPadding)
+        .offset(x: revealed ? -LayersMetrics.actionsWidth : 0)
+        .overlay(alignment: .trailing) {
+            if revealed {
+                HStack(spacing: 10) {
+                    actionButton(.clear, symbol: "xmark.circle", color: Theme.panel.removeAction)
+                    actionButton(.delete, symbol: "trash", color: Theme.status.destructive)
                 }
-                .accessibilityIdentifier("annotation.layers.move.\(layer.name)")
-                iconButton("plus.square.on.square", tint: Theme.panel.annotationAccent, label: "Duplicate") {
-                    annotations.duplicate(layer)
-                }
-                .accessibilityIdentifier("annotation.layers.duplicate.\(layer.name)")
+                .frame(width: LayersMetrics.actionsWidth)
+                .frame(maxHeight: .infinity)
+                .background(Theme.panel.sidebar)
+                .transition(.move(edge: .trailing))
             }
         }
-        .padding(.vertical, LayersMetrics.rowPadding)
-        .contentShape(Rectangle())
-        .rowAction { annotations.select(layer) }
-        .onAppear { name = layer.name }
-        .onChange(of: layer.name) { _, updated in name = updated }
-        .accessibilityIdentifier("annotation.layers.row.\(layer.name)")
+        .clipped()
+        .contextMenu {
+            Button("Copy", systemImage: "doc.on.doc") { annotations.copyLayer(layer) }
+            if annotations.canPasteLayer {
+                Button("Paste on Top", systemImage: "doc.on.clipboard") { annotations.pasteLayer(layer, replacing: false) }
+                Button("Replace", systemImage: "arrow.triangle.2.circlepath") { annotations.pasteLayer(layer, replacing: true) }
+            }
+            Button("Clear", systemImage: "xmark.square", role: .destructive) { request(.clear) }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if !editing {
+                Button("Delete", systemImage: "trash") { request(.delete) }.tint(Theme.status.destructive)
+                Button("Clear", systemImage: "xmark.circle") { request(.clear) }.tint(Theme.panel.removeAction)
+            }
+        }
     }
 
-    private func iconButton(_ symbol: String, tint: Color, label: String, action: @escaping () -> Void) -> some View {
+    private var nameField: some View {
+        TextField("Layer", text: $name)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(Theme.panel.primaryText)
+            .padding(.horizontal, 6)
+            .frame(height: 28)
+            .background(Theme.panel.inset, in: RoundedRectangle(cornerRadius: 5))
+            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Theme.panel.hairline, lineWidth: 0.5))
+            .focused($isNaming)
+            .submitLabel(.done)
+            .onSubmit { isNaming = false }
+            .onChange(of: isNaming) { _, focused in
+                if focused {
+                    revealedID = nil
+                    annotations.select(layer)
+                } else {
+                    commitName()
+                }
+            }
+            .onDisappear { if isNaming { commitName() } }
+            .onChange(of: editing) { _, _ in isNaming = false }
+            .onChange(of: layer.name, initial: true) { _, updated in name = updated }
+            .accessibilityIdentifier("annotation.layers.name.\(layer.name)")
+    }
+
+    private func commitName() {
+        name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { name = layer.name }
+        if name != layer.name { annotations.rename(layer, to: name) }
+    }
+
+    private var controls: some View {
+        VStack(spacing: 0) {
+            iconButton(layer.isVisible ? "eye" : "eye.slash", label: layer.isVisible ? "Hide" : "Show") {
+                annotations.toggleVisibility(layer)
+            }
+            .accessibilityIdentifier("annotation.layers.visibility.\(layer.name)")
+            if !layer.isScoreLayer {
+                iconButton("square.on.square.fill", label: "Merge", enabled: canMerge, badge: "arrow.up.left") { request(.merge) }
+                    .accessibilityIdentifier("annotation.layers.merge.\(layer.name)")
+                iconButton("plus.square.on.square.fill", label: "Duplicate") { annotations.duplicate(layer) }
+                    .accessibilityIdentifier("annotation.layers.duplicate.\(layer.name)")
+            }
+        }
+    }
+
+    private func iconButton(_ symbol: String, label: String, enabled: Bool = true,
+                            badge: String? = nil, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 19))
-                .foregroundStyle(tint)
-                .frame(width: 36, height: 26)
+                .font(.system(size: 17))
+                .overlay {
+                    if let badge {
+                        Image(systemName: badge).font(.system(size: 8, weight: .bold))
+                            .foregroundStyle(Theme.panel.sidebar).offset(x: 2, y: 2)
+                    }
+                }
+                .foregroundStyle(enabled ? Theme.panel.annotationAccent : Theme.panel.disabledText)
+                .frame(width: 44, height: 33)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
+        .disabled(!enabled)
         .accessibilityLabel(label)
+    }
+
+    private func actionButton(_ kind: LayerAction.Kind, symbol: String, color: Color) -> some View {
+        Button { request(kind) } label: {
+            VStack(spacing: 4) {
+                Image(systemName: symbol)
+                    .font(.system(size: 17))
+                    .foregroundStyle(.white)
+                    .frame(width: 50, height: 50)
+                    .background(color, in: Circle())
+                Text(kind.rawValue)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.panel.secondaryText)
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("annotation.layers.\(kind.rawValue.lowercased()).\(layer.name)")
     }
 }
 
@@ -227,43 +388,38 @@ private struct Checkerboard: View {
 }
 
 private struct LayerThumbnail: View {
-    let layer: AnnotationLayer
+    let layer: AnnotationLayer?
     let annotations: AnnotationModel
     let isActive: Bool
+    var renderer: PageRenderer? = nil
+    @State private var paper: UIImage?
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         let size = LayersMetrics.thumbnail
+        let page = annotations.editingPage
+        let imageSize = paper.map { size.fittingPage(aspect: $0.size.width / $0.size.height) } ?? size
         let _ = annotations.contentRevision
-        let image = AnnotationRenderer.image(
-            of: [annotations.content(of: layer, page: annotations.editingPage)], size: size, scale: displayScale)
-        ZStack {
-            Checkerboard()
-            if let image { Image(uiImage: image).resizable() }
+        ZStack(alignment: .top) {
+            if renderer != nil {
+                Theme.page.paper
+                if let paper { Image(uiImage: paper).resizable().scaledToFit() }
+            } else {
+                Checkerboard()
+            }
+            if let layer, let image = AnnotationRenderer.image(
+                of: [annotations.content(of: layer, page: page)], size: imageSize, scale: displayScale) {
+                Image(uiImage: image).resizable().frame(width: imageSize.width, height: imageSize.height)
+            }
         }
         .frame(width: size.width, height: size.height)
-        .overlay(Rectangle().strokeBorder(isActive ? Theme.panel.annotationAccent : Theme.panel.thumbnailOutline, lineWidth: isActive ? 2.5 : 0.5))
-    }
-}
-
-private struct LayerPageThumbnail: View {
-    let reader: ReaderModel
-    let page: Int
-    @State private var image: UIImage?
-
-    var body: some View {
-        ZStack {
-            Theme.page.paper
-            if let image { Image(uiImage: image).resizable().scaledToFit() }
-        }
-        .frame(width: LayersMetrics.thumbnail.width, height: LayersMetrics.thumbnail.height)
-        .overlay(Rectangle().strokeBorder(Theme.panel.thumbnailOutline, lineWidth: 0.5))
+        .clipShape(RoundedRectangle(cornerRadius: isActive ? 3 : 0))
+        .overlay(RoundedRectangle(cornerRadius: isActive ? 3 : 0)
+            .strokeBorder(isActive ? Theme.panel.annotationAccent : Theme.panel.thumbnailOutline, lineWidth: isActive ? 2 : 0.5))
         .task(id: page) {
-            guard let renderer = reader.renderer else { return }
-            let pixels = CGSize(width: LayersMetrics.thumbnail.width * 3, height: LayersMetrics.thumbnail.height * 3)
-            let shown = renderer.virtualPage(of: page)
-            image = renderer.cachedPreview(index: shown)
-            if let rendered = await renderer.preview(index: shown, pixelSize: pixels) { image = rendered }
+            guard let renderer else { return }
+            let rendered = await renderer.originalPageImage(physical: page, width: size.width * displayScale)
+            if !Task.isCancelled { paper = rendered }
         }
     }
 }

@@ -78,7 +78,7 @@ final class PageRenderer: @unchecked Sendable {
         if let page = metadata.page(at: physical) {
             var size = page.bounds(for: .cropBox).size
             if page.rotation % 180 != 0 { size = CGSize(width: size.height, height: size.width) }
-            if size.height > 0 { value = size.width / size.height }
+            if size.width > 0, size.height > 0 { value = size.width / size.height }
         }
         aspects[physical] = value
         return value
@@ -156,6 +156,15 @@ final class PageRenderer: @unchecked Sendable {
 
     func cachedPreview(index: Int) -> UIImage? {
         previews.object(forKey: NSNumber(value: index))
+    }
+
+    /// PDF layer selections and their thumbnail use the whole sheet, even if
+    /// the reader only shows a cropped or split portion of it.
+    func originalPageImage(physical: Int, width: CGFloat) async -> UIImage? {
+        let aspect = pageAspect(of: physical)
+        let size = CGSize(width: width, height: min(width / aspect, 4096)).fittingPage(aspect: aspect)
+        let frame = PageFrame(physical: physical, region: PageCrop.full, angle: 0, aspect: aspect, isSplit: false)
+        return await foreground.render(index: physical, size: size, frame: frame, token: nil)
     }
 
     func preview(index: Int, pixelSize: CGSize, token: RenderToken? = nil) async -> UIImage? {

@@ -187,7 +187,19 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
     }
 }
 
-final class EditingClip: UIView {}
+final class EditingClip: UIView {
+    private let blocked = UIControl()
+
+    func setHiddenLayer(_ hidden: Bool, warn: @escaping () -> Void) {
+        if blocked.superview == nil {
+            blocked.frame = bounds
+            blocked.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            blocked.addAction(UIAction { _ in warn() }, for: .touchDown)
+            addSubview(blocked)
+        }
+        blocked.isHidden = !hidden
+    }
+}
 
 struct MarkerActions {
     var follow: (PageLink) -> Void

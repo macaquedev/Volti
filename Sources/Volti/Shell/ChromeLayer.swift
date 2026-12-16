@@ -95,6 +95,24 @@ struct ChromeLayer: View {
                     LayersPanel(reader: reader, annotations: annotations)
                         .transition(.opacity)
                 }
+                if annotations.hiddenLayerWarning {
+                    Text("The current layer is hidden.")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8).padding(.vertical, 7)
+                        .background(Color.black.opacity(0.6), in: Capsule())
+                        .padding(.trailing, 10)
+                        .allowsHitTesting(false)
+                        .accessibilityIdentifier("annotation.hiddenLayerWarning")
+                        .task {
+                            try? await Task.sleep(for: .seconds(1.5))
+                            if !Task.isCancelled { annotations.hiddenLayerWarning = false }
+                        }
+                }
+                if annotations.showsDiscardPrompt {
+                    AnnotationDiscardPrompt(annotations: annotations)
+                        .transition(.opacity)
+                }
             }
             if showsUtilityPanel {
                 MetronomePanel()

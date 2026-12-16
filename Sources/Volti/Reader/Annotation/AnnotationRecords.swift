@@ -12,8 +12,16 @@ struct AnnotationLayer: Codable, Identifiable, Hashable, FetchableRecord, Mutabl
     var position: Int
     var isVisible: Bool
     var createdAt: Date
+    var isPDFLayer: Bool = false
 
     var isScoreLayer: Bool { page == nil }
+
+    /// Paint edits to the PDF first, beneath all ordinary score and page layers.
+    private var renderKey: (Int, Int, Int64) {
+        (isPDFLayer ? 0 : isScoreLayer ? 1 : 2, position, id ?? 0)
+    }
+
+    static func renderOrder(_ lhs: Self, _ rhs: Self) -> Bool { lhs.renderKey < rhs.renderKey }
 
     mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }
@@ -70,140 +78,126 @@ struct DrawingKey: Hashable, Sendable {
     let page: Int
 }
 
-struct AnnotationSnapshot: Sendable {
+struct AnnotationSnapshot: Equatable, Sendable {
     var layers: [AnnotationLayer] = []
     var drawings: [DrawingKey: Data] = [:]
     var images: [DrawingKey: Data] = [:]
     var marks: [AnnotationMark] = []
 }
 
+private protocol AnnotationRow: MutablePersistableRecord, Equatable {
+    var id: Int64? { get set }
+}
+
+extension AnnotationLayer: AnnotationRow {}
+extension AnnotationMark: AnnotationRow {}
+
 struct AnnotationStore: Sendable {
     let dbQueue: DatabaseQueue
 
+    enum CommitError: LocalizedError {
+        case stale, invalid
+
+        var errorDescription: String? {
+            switch self {
+            case .stale: "The annotations for this score have changed since you opened them."
+            case .invalid: "These annotations contain invalid layer or mark references."
+            }
+        }
+    }
+
     func load(scoreID: Int64) async throws -> AnnotationSnapshot {
-        try await dbQueue.read { db in
-            let layers = try AnnotationLayer
-                .filter(Column("scoreID") == scoreID)
-                .order(Column("position"), Column("id"))
-                .fetchAll(db)
-            let ids = layers.compactMap(\.id)
-            let drawings = try AnnotationDrawingRecord.filter(ids.contains(Column("layerID"))).fetchAll(db)
-            let images = try AnnotationImageRecord.filter(ids.contains(Column("layerID"))).fetchAll(db)
-            let marks = try AnnotationMark.filter(ids.contains(Column("layerID"))).fetchAll(db)
-            var drawingMap: [DrawingKey: Data] = [:]
-            for drawing in drawings { drawingMap[DrawingKey(layerID: drawing.layerID, page: drawing.page)] = drawing.data }
-            var imageMap: [DrawingKey: Data] = [:]
-            for image in images { imageMap[DrawingKey(layerID: image.layerID, page: image.page)] = image.data }
-            return AnnotationSnapshot(layers: layers, drawings: drawingMap, images: imageMap, marks: marks)
-        }
+        try await dbQueue.read { try Self.snapshot($0, scoreID: scoreID) }
     }
 
-    func insert(_ layer: AnnotationLayer) throws -> AnnotationLayer {
+    func loadCurrent(scoreID: Int64) throws -> AnnotationSnapshot {
+        try dbQueue.read { try Self.snapshot($0, scoreID: scoreID) }
+    }
+
+    private static func snapshot(_ db: Database, scoreID: Int64) throws -> AnnotationSnapshot {
+        let layers = try AnnotationLayer.filter(Column("scoreID") == scoreID)
+            .fetchAll(db).sorted(by: AnnotationLayer.renderOrder)
+        let belongsToScore = layers.compactMap(\.id).contains(Column("layerID"))
+        let drawings = try AnnotationDrawingRecord.filter(belongsToScore).fetchAll(db)
+        let images = try AnnotationImageRecord.filter(belongsToScore).fetchAll(db)
+        let marks = try AnnotationMark.filter(belongsToScore).order(Column("id")).fetchAll(db)
+        return AnnotationSnapshot(
+            layers: layers,
+            drawings: Dictionary(uniqueKeysWithValues: drawings.map { (DrawingKey(layerID: $0.layerID, page: $0.page), $0.data) }),
+            images: Dictionary(uniqueKeysWithValues: images.map { (DrawingKey(layerID: $0.layerID, page: $0.page), $0.data) }),
+            marks: marks)
+    }
+
+    /// Compare and apply the whole session under the same write lock. Positive IDs
+    /// must belong to this score. Negative IDs exist only in the editing session.
+    func commit(scoreID: Int64, replacing baseline: AnnotationSnapshot, with edited: AnnotationSnapshot)
+        throws -> (snapshot: AnnotationSnapshot, layerIDs: [Int64: Int64])
+    {
         try dbQueue.write { db in
-            var layer = layer
-            try layer.insert(db)
-            return layer
-        }
-    }
+            let current = try Self.snapshot(db, scoreID: scoreID)
+            guard current == baseline else { throw CommitError.stale }
+            guard current != edited else { return (current, [:]) }
 
-    func update(_ layers: [AnnotationLayer]) throws {
-        try dbQueue.write { db in for layer in layers { try layer.update(db) } }
-    }
-
-    func deleteLayer(id: Int64) throws {
-        _ = try dbQueue.write { db in try AnnotationLayer.deleteOne(db, key: id) }
-    }
-
-    func saveDrawing(_ data: Data?, key: DrawingKey) throws {
-        try dbQueue.write { db in
-            if let data {
-                try AnnotationDrawingRecord(layerID: key.layerID, page: key.page, data: data).save(db)
-            } else {
-                try db.execute(
-                    sql: "DELETE FROM annotationDrawing WHERE layerID = ? AND page = ?",
-                    arguments: [key.layerID, key.page])
+            guard edited.layers.allSatisfy({ $0.scoreID == scoreID }) else { throw CommitError.invalid }
+            let layers = try Self.persist(db, current.layers, edited.layers)
+            let layerIDs = Set(edited.layers.compactMap(\.id))
+            let pdfPages = Dictionary(uniqueKeysWithValues: edited.layers.compactMap { layer -> (Int64, Int)? in
+                guard layer.isPDFLayer, let id = layer.id, let page = layer.page else { return nil }
+                return (id, page)
+            })
+            func resolve(_ id: Int64, _ page: Int) throws -> Int64 {
+                guard layerIDs.contains(id), pdfPages[id] == nil || pdfPages[id] == page else { throw CommitError.invalid }
+                return layers.inserted[id] ?? id
             }
-        }
-    }
 
-    func moveDrawing(from source: DrawingKey, to target: DrawingKey) throws {
-        try dbQueue.write { db in
-            try db.execute(
-                sql: "UPDATE annotationDrawing SET layerID = ?, page = ? WHERE layerID = ? AND page = ?",
-                arguments: [target.layerID, target.page, source.layerID, source.page])
-        }
-    }
-
-    func saveImage(_ data: Data?, key: DrawingKey) throws {
-        try dbQueue.write { db in
-            if let data {
-                try AnnotationImageRecord(layerID: key.layerID, page: key.page, data: data).save(db)
-            } else {
-                try db.execute(
-                    sql: "DELETE FROM annotationImage WHERE layerID = ? AND page = ?",
-                    arguments: [key.layerID, key.page])
-            }
-        }
-    }
-
-    func moveImage(from source: DrawingKey, to target: DrawingKey) throws {
-        try dbQueue.write { db in
-            try db.execute(
-                sql: "UPDATE annotationImage SET layerID = ?, page = ? WHERE layerID = ? AND page = ?",
-                arguments: [target.layerID, target.page, source.layerID, source.page])
-        }
-    }
-
-    func insert(_ mark: AnnotationMark) throws -> AnnotationMark {
-        try dbQueue.write { db in
-            var mark = mark
-            try mark.insert(db)
-            return mark
-        }
-    }
-
-    func update(_ mark: AnnotationMark) throws {
-        try dbQueue.write { db in try mark.update(db) }
-    }
-
-    func deleteMark(id: Int64) throws {
-        _ = try dbQueue.write { db in try AnnotationMark.deleteOne(db, key: id) }
-    }
-
-    func replaceMarks(on page: Int, layerIDs: [Int64], with marks: [AnnotationMark]) throws -> [AnnotationMark] {
-        try dbQueue.write { db in
-            try AnnotationMark
-                .filter(layerIDs.contains(Column("layerID")) && Column("page") == page)
-                .deleteAll(db)
-            return try marks.map { mark in
+            try Self.syncPages(db, current.drawings, edited.drawings, resolve, AnnotationDrawingRecord.init(layerID:page:data:))
+            try Self.syncPages(db, current.images, edited.images, resolve, AnnotationImageRecord.init(layerID:page:data:))
+            let marks = try Self.persist(db, current.marks, edited.marks.map { mark in
                 var copy = mark
-                copy.id = nil
-                try copy.insert(db)
+                copy.layerID = try resolve(mark.layerID, mark.page)
                 return copy
-            }
+            })
+
+            // Move surviving marks before cascading deletion of their old layers.
+            try AnnotationMark.deleteAll(db, keys: marks.deleted)
+            try AnnotationLayer.deleteAll(db, keys: layers.deleted)
+            return (try Self.snapshot(db, scoreID: scoreID), layers.inserted)
         }
     }
 
-    /// Replace a single page atomically. Pasted marks arrive without IDs. Restored
-    /// marks keep theirs so earlier undo actions continue to address the same marks.
-    func writeLayerPage(_ key: DrawingKey, drawing: Data?, image: Data?, marks: [AnnotationMark]) throws -> [AnnotationMark] {
-        try dbQueue.write { db in
-            try AnnotationDrawingRecord.filter(Column("layerID") == key.layerID && Column("page") == key.page).deleteAll(db)
-            try AnnotationImageRecord.filter(Column("layerID") == key.layerID && Column("page") == key.page).deleteAll(db)
-            try AnnotationMark.filter(Column("layerID") == key.layerID && Column("page") == key.page).deleteAll(db)
-            if let drawing { try AnnotationDrawingRecord(layerID: key.layerID, page: key.page, data: drawing).insert(db) }
-            if let image { try AnnotationImageRecord(layerID: key.layerID, page: key.page, data: image).insert(db) }
-            return try marks.map { mark in
-                var updated = mark
-                updated.layerID = key.layerID
-                updated.page = key.page
-                try updated.insert(db)
-                return updated
+    /// Only update rows fetched for this score. Replacing a layer would cascade
+    /// to its children and erase its forScore import mapping.
+    private static func persist<Row: AnnotationRow>(_ db: Database, _ current: [Row], _ edited: [Row])
+        throws -> (inserted: [Int64: Int64], deleted: [Int64])
+    {
+        var remaining = Dictionary(uniqueKeysWithValues: current.map { ($0.id, $0) })
+        var inserted: [Int64: Int64] = [:]
+        for var row in edited {
+            guard let id = row.id else { throw CommitError.invalid }
+            if id < 0 {
+                guard inserted[id] == nil else { throw CommitError.invalid }
+                row.id = nil
+                try row.insert(db)
+                guard let assigned = row.id else { throw CommitError.invalid }
+                inserted[id] = assigned
+            } else {
+                guard id > 0, let old = remaining.removeValue(forKey: id) else { throw CommitError.invalid }
+                if old != row { try row.update(db) }
             }
         }
+        return (inserted, remaining.keys.compactMap { $0 })
     }
 
-    func deleteAll(scoreID: Int64) throws {
-        _ = try dbQueue.write { db in try AnnotationLayer.filter(Column("scoreID") == scoreID).deleteAll(db) }
+    private static func syncPages<Record: PersistableRecord>(
+        _ db: Database, _ current: [DrawingKey: Data], _ edited: [DrawingKey: Data],
+        _ resolve: (Int64, Int) throws -> Int64, _ record: (Int64, Int, Data) -> Record
+    ) throws {
+        for key in current.keys where edited[key] == nil {
+            try Record.deleteOne(db, key: ["layerID": key.layerID, "page": key.page])
+        }
+        for (key, data) in edited {
+            let id = try resolve(key.layerID, key.page)
+            if current[key] != data { try record(id, key.page, data).save(db) }
+        }
     }
 }

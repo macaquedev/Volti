@@ -1,11 +1,13 @@
 import SwiftUI
 
 /// UIKit lets the panel use its own appearance and reject invalid keystrokes before they appear.
-struct PanelTextPrompt: UIViewControllerRepresentable {
+struct PanelPrompt: UIViewControllerRepresentable {
     @Binding var isPresented: Bool
     let title: String
-    let initialValue: String
+    var message: String?
+    var initialValue: String?
     let action: String
+    var destructive = false
     var keyboard: UIKeyboardType = .default
     var allowedCharacters: CharacterSet?
     let submit: (String) -> Void
@@ -14,20 +16,22 @@ struct PanelTextPrompt: UIViewControllerRepresentable {
 
     func updateUIViewController(_ presenter: Presenter, context: Context) {
         guard isPresented, presenter.presentedViewController == nil else { return }
-        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.overrideUserInterfaceStyle = Theme.panelScheme == .dark ? .dark : .light
         alert.view.tintColor = .label
-        presenter.allowedCharacters = allowedCharacters
-        alert.addTextField { field in
-            field.text = initialValue
-            field.keyboardType = keyboard
-            field.autocorrectionType = .no
-            field.smartDashesType = .no
-            field.delegate = presenter
-            field.tintColor = .systemBlue
+        if let initialValue {
+            presenter.allowedCharacters = allowedCharacters
+            alert.addTextField { field in
+                field.text = initialValue
+                field.keyboardType = keyboard
+                field.autocorrectionType = .no
+                field.smartDashesType = .no
+                field.delegate = presenter
+                field.tintColor = .systemBlue
+            }
         }
         alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in isPresented = false })
-        alert.addAction(UIAlertAction(title: action, style: .default) { [weak alert] _ in
+        alert.addAction(UIAlertAction(title: action, style: destructive ? .destructive : .default) { [weak alert] _ in
             isPresented = false
             submit(alert?.textFields?.first?.text ?? "")
         })

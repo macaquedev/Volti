@@ -90,6 +90,7 @@ struct RootView: View {
                 Task { await app.rescan() }
                 app.dropbox.appDidBecomeActive()
             } else {
+                if phase == .background { tabs.active?.annotations?.finishEditing(saving: true) }
                 tabs.flushPositions()
                 app.dropbox.appDidResignActive()
             }

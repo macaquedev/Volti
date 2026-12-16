@@ -234,7 +234,7 @@ enum AnnotationAppearance {
             context.cgContext.translateBy(x: -bounds.minX, y: -bounds.minY)
             AnnotationRenderer.draw(mark, transform: .identity)
         }
-        guard let cgImage = image.cgImage, let encoded = AnnotationImageEncoder.encode(cgImage) else { return nil }
+        guard let cgImage = image.cgImage, let encoded = try? AnnotationImageEncoder.encode(cgImage) else { return nil }
         let scale = bounds.width / CGFloat(cgImage.width)
         let placed = CGRect(
             x: bounds.minX + CGFloat(encoded.crop.minX) * scale, y: bounds.minY + CGFloat(encoded.crop.minY) * scale,
@@ -311,14 +311,16 @@ enum AnnotationImageEncoder {
         var crop: CGRect
     }
 
-    static func encode(_ image: CGImage) -> Encoded? {
+    /// A nil result represents a fully transparent layer. Encoding failures
+    /// must abort export so the user never gets an incomplete score.
+    static func encode(_ image: CGImage) throws -> Encoded? {
         let width = image.width, height = image.height
         guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
                 data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let data = context.data
-        else { return nil }
+        else { throw PDFError("Could not allocate the annotation image.") }
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         let pixels = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
         let words = UnsafeRawPointer(data).bindMemory(to: UInt32.self, capacity: width * height)

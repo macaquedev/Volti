@@ -23,6 +23,10 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     private let liftedStrokesLayer = CALayer()
     private let lassoOutline = CAShapeLayer()
     private var lassoPopup: LassoPopupView?
+    private let pasteOutline = CAShapeLayer()
+    private let floatingCopyUndoTarget = NSObject()
+    private var pageImage: UIImage?
+    private var pendingPDFAction: LassoPopupView.Action?
 
     private let touchLayer = UIView()
     private lazy var pointerInk = UIPanGestureRecognizer(target: self, action: #selector(handlePointerInk(_:)))
@@ -51,10 +55,11 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     private var toView: CGAffineTransform { AnnotationRenderer.pageToView(bounds.size) }
     private var toPage: CGAffineTransform { toView.inverted() }
 
-    init(frame: CGRect, model: AnnotationModel, page: Int, layerID: Int64) {
+    init(frame: CGRect, model: AnnotationModel, page: Int, layerID: Int64, pageImage: UIImage? = nil) {
         self.model = model
         self.page = page
         self.layerID = layerID
+        self.pageImage = pageImage
         super.init(frame: frame)
         backgroundColor = .clear
 
@@ -77,7 +82,11 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         touchLayer.frame = bounds
         touchLayer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         touchLayer.backgroundColor = .clear
-        touchLayer.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleTap(_:))))
+        let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
+        let press = UILongPressGestureRecognizer(target: self, action: #selector(handlePastePress(_:)))
+        tap.require(toFail: press)
+        touchLayer.addGestureRecognizer(tap)
+        touchLayer.addGestureRecognizer(press)
         let pan = UIPanGestureRecognizer(target: self, action: #selector(handlePan(_:)))
         pan.maximumNumberOfTouches = 1
         touchLayer.addGestureRecognizer(pan)
@@ -101,10 +110,14 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         arcPreview.lineCap = .round
         touchLayer.layer.addSublayer(arcPreview)
 
+        pasteOutline.fillColor = nil
+        pasteOutline.strokeColor = UIColor.black.withAlphaComponent(0.32).cgColor
+        pasteOutline.lineWidth = 2.5
+        touchLayer.layer.addSublayer(pasteOutline)
         lassoOutline.fillColor = nil
         lassoOutline.strokeColor = UIColor.systemGray.cgColor
-        lassoOutline.lineWidth = 1.5
-        lassoOutline.lineDashPattern = [6, 4]
+        lassoOutline.lineWidth = 2
+        lassoOutline.lineDashPattern = [5, 9]
         liftedPixelsLayer.contentsGravity = .resize
         selectionLayer.addSublayer(liftedPixelsLayer)
         selectionLayer.addSublayer(liftedStrokesLayer)
@@ -130,6 +143,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
+            finishInlineEdit()
             commitSelection()
             undoObservers.forEach(NotificationCenter.default.removeObserver)
             undoObservers = []
@@ -140,7 +154,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         model.reloadLiveDrawing = { [weak self] in self?.loadDrawing() }
         model.commitLiveEdits = { [weak self] in
             self?.finishInlineEdit()
-            self?.commitSelection()
+            return self?.commitSelection() ?? true
         }
         let names: [Notification.Name] = [.NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange]
         undoObservers = names.map { name in
@@ -150,7 +164,10 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         }
         undoObservers += [Notification.Name.NSUndoManagerWillUndoChange, .NSUndoManagerWillRedoChange].map { name in
             NotificationCenter.default.addObserver(forName: name, object: canvas.undoManager, queue: nil) { [weak self] _ in
-                MainActor.assumeIsolated { self?.cancelSelection() }
+                MainActor.assumeIsolated {
+                    // Floating copies have their own undo action, including a redo at the last drag position.
+                    if self?.selection?.isCopy != true { self?.cancelSelection() }
+                }
             }
         }
         refreshUndoState()
@@ -159,6 +176,14 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     private func refreshUndoState() {
         model.canUndo = canvas.undoManager?.canUndo ?? false
         model.canRedo = canvas.undoManager?.canRedo ?? false
+    }
+
+    func setPageImage(_ image: UIImage) {
+        pageImage = image
+        if let action = pendingPDFAction {
+            pendingPDFAction = nil
+            lassoAction(action)
+        }
     }
 
     func loadDrawing() {
@@ -188,7 +213,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     }
 
     private var usesCustomLasso: Bool {
-        model.lassoClipboard != nil || model.lassoShape == .rectangle || model.hasImage(layerID: layerID, page: page)
+        model.isEditingPDFLayer || model.lassoClipboard != nil || model.lassoShape == .rectangle || model.hasImage(layerID: layerID, page: page)
     }
 
     private var lassoOutlinePoints: [CGPoint] {
@@ -197,13 +222,15 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     }
 
     func applyTool() {
-        commitSelection()
+        removeLassoPopup()
+        guard commitSelection() else { return }
         canvas.isRulerActive = model.isRulerActive
         canvas.drawingPolicy = model.pencilOnly ? .pencilOnly : .anyInput
         let pencil = NSNumber(value: UITouch.TouchType.pencil.rawValue)
         let all = [pencil, NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
         eraseTracker.allowedTouchTypes = model.pencilOnly ? [pencil] : all
         for gesture in touchLayer.gestureRecognizers ?? [] {
+            if gesture is UILongPressGestureRecognizer { gesture.isEnabled = model.tool == .lasso }
             gesture.allowedTouchTypes = model.pencilOnly && model.selectedPreset != nil ? [pencil] : all
         }
         let usesTouchLayer: Bool
@@ -366,7 +393,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-        guard !isLoading else { return }
+        guard !isLoading, selection == nil, model.isEditing, model.editingPage == page, model.activeLayerID == layerID else { return }
         var drawing = canvasView.drawing
         // Monoline is reserved for highlighters in the stored drawing. Keep the
         // fixed width samples of the new pen stroke while restoring its ink type.
@@ -383,7 +410,10 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
 
     private func replaceDrawing(_ drawing: PKDrawing, undoingTo original: PKDrawing? = nil) {
         let previous = original ?? canvas.drawing
-        canvas.drawing = drawing
+        // A cut may already be visible on the lifted canvas. Assigning the
+        // same drawing need not trigger PencilKit's change callback.
+        setDrawingSilently(drawing)
+        canvasViewDrawingDidChange(canvas)
         canvas.undoManager?.registerUndo(withTarget: self) { target in
             MainActor.assumeIsolated { target.replaceDrawing(previous) }
         }
@@ -403,28 +433,26 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         switch recognizer.state {
         case .began:
             let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
-            lassoPopup?.removeFromSuperview()
-            lassoPopup = nil
+            removeLassoPopup()
             if let selection, selectionContains(start) {
                 dragStartOffset = selection.offset
                 moveSelection(by: translation)
             } else {
-                commitSelection()
+                guard commitSelection() else { return }
                 lassoPoints = [start, location]
                 drawLassoTrail()
             }
         case .changed:
             if dragStartOffset != nil {
                 moveSelection(by: translation)
-            } else {
+            } else if !lassoPoints.isEmpty {
                 lassoPoints.append(location)
                 drawLassoTrail()
             }
         case .ended:
             if dragStartOffset != nil {
                 dragStartOffset = nil
-                showLassoPopup()
-            } else {
+            } else if !lassoPoints.isEmpty {
                 liftSelection()
             }
         default:
@@ -456,6 +484,11 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         guard let start = dragStartOffset, selection != nil else { return }
         let offset = CGPoint(x: start.x + translation.x, y: start.y + translation.y)
         selection?.offset = offset
+        for mark in selection?.marks ?? [] {
+            let origin = CGPoint(x: mark.x, y: mark.y)
+            let delta = offset.applying(toPage)
+            model.previewMove(mark, to: CGPoint(x: origin.x + delta.x, y: origin.y + delta.y))
+        }
         withoutAnimation { selectionLayer.setAffineTransform(CGAffineTransform(translationX: offset.x, y: offset.y)) }
     }
 
@@ -473,12 +506,21 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         let outline = CGMutablePath()
         outline.addLines(between: points)
         outline.closeSubpath()
+        guard !outline.boundingBoxOfPath.intersection(bounds).isEmpty else { return }
+        liftSelection(in: outline)
+        showLassoPopup()
+    }
 
+    private func liftSelection(in outline: CGPath) {
         let original = canvas.drawing
         let selected = original.strokes.map { Self.stroke($0, isInside: outline) }
         let strokes = zip(original.strokes, selected).filter(\.1).map(\.0)
 
         if shownImage == nil { show(model.decodedImage(layerID: layerID, page: page)) }
+        guard shownImage != nil || !model.hasImage(layerID: layerID, page: page) else {
+            model.onError("Couldn’t read the current layer’s image.")
+            return
+        }
         var pixels: CGImage?
         var pixelOutline: CGPath?
         var pixelRect = CGRect.null
@@ -486,14 +528,22 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
             let scale = CGFloat(image.width) / bounds.width
             var toPixels = CGAffineTransform(scaleX: scale, y: scale)
             if let path = outline.copy(using: &toPixels),
-               let rect = RasterImage.pixelRect(path.boundingBoxOfPath, in: image),
-               let patch = RasterImage.patch(of: image, in: rect, clip: path), !RasterImage.isTransparent(patch) {
-                pixels = patch
-                pixelOutline = path
-                pixelRect = rect
+               let rect = RasterImage.pixelRect(path.boundingBoxOfPath, in: image) {
+                guard let patch = RasterImage.patch(of: image, in: rect, clip: path) else {
+                    model.onError("Couldn’t select the layer’s image.")
+                    return
+                }
+                if !RasterImage.isTransparent(patch) {
+                    pixels = patch
+                    pixelOutline = path
+                    pixelRect = rect
+                }
             }
         }
-        guard pixels != nil || !strokes.isEmpty else { return }
+        guard model.isEditingPDFLayer || pixels != nil || !strokes.isEmpty else { return }
+        let marks = model.isEditingPDFLayer ? model.marks(layerID: layerID, page: page).filter {
+            outline.contains(CGPoint(x: $0.x, y: $0.y).applying(toView))
+        } : []
 
         if !strokes.isEmpty {
             var remaining = original
@@ -501,12 +551,11 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
             setDrawingSilently(remaining)
         }
         let lifted = LiftedSelection(
-            outline: outline, originalDrawing: original, strokes: strokes,
+            pageWidth: bounds.width, outline: outline, originalDrawing: original, strokes: strokes,
             pixels: pixels, pixelOutline: pixelOutline, pixelRect: pixelRect,
-            pixelsPerPoint: CGFloat(shownImage?.width ?? 1) / max(1, bounds.width))
+            pixelsPerPoint: CGFloat(shownImage?.width ?? 1) / max(1, bounds.width), marks: marks)
         selection = lifted
         showSelection(lifted)
-        showLassoPopup()
     }
 
     private func showSelection(_ lifted: LiftedSelection) {
@@ -543,13 +592,15 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     }
 
     private func removeLassoPopup() {
+        pendingPDFAction = nil
         lassoPopup?.removeFromSuperview()
         lassoPopup = nil
+        withoutAnimation { pasteOutline.path = nil }
     }
 
     private func placePopup(_ popup: LassoPopupView, below rect: CGRect) {
-        var y = rect.maxY + 12
-        if y + popup.bounds.height > bounds.maxY - 60 { y = rect.minY - popup.bounds.height - 12 }
+        var y = rect.maxY + 18
+        if y + popup.bounds.height > bounds.maxY - 60 { y = rect.minY - popup.bounds.height - 18 }
         let x = min(max(8, rect.midX - popup.bounds.width / 2), bounds.maxX - popup.bounds.width - 8)
         popup.frame.origin = CGPoint(x: x, y: max(8, y))
         addSubview(popup)
@@ -569,39 +620,122 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         placePopup(popup, below: lifted.bounds)
     }
 
-    private func showPastePopup(at point: CGPoint) {
+    @objc private func handlePastePress(_ press: UILongPressGestureRecognizer) {
+        let point = press.location(in: self)
+        guard press.state == .began, model.tool == .lasso, !selectionContains(point),
+              let clip = model.lassoClipboard else { return }
+        guard var preview = clip.clipboardCopy(for: bounds.width) else {
+            model.onError("Couldn’t prepare the copied selection.")
+            return
+        }
+        guard commitSelection() else { return }
         removeLassoPopup()
+        let original = preview.offset
+        let rect = preview.outline.boundingBoxOfPath
+        preview.offset = CGPoint(x: point.x - rect.midX, y: point.y - rect.midY)
         let popup = LassoPopupView(pasteOnly: true)
-        popup.onAction = { [weak self] action in self?.paste(at: action == .pasteInPlace ? nil : point) }
-        placePopup(popup, below: CGRect(x: point.x, y: point.y, width: 0, height: 0))
+        popup.onAction = { [weak self, weak popup] action in
+            guard let self, let popup else { return }
+            switch action {
+            case .returnToOrigin:
+                preview.offset = original
+                showPasteOutline(preview.bounds, popup: popup)
+            case .paste:
+                removeLassoPopup()
+                beginCopy(preview)
+            default: break
+            }
+        }
+        showPasteOutline(preview.bounds, popup: popup)
+    }
+
+    private func showPasteOutline(_ rect: CGRect, popup: LassoPopupView) {
+        withoutAnimation { pasteOutline.path = CGPath(rect: rect, transform: nil) }
+        placePopup(popup, below: rect)
     }
 
     private func lassoAction(_ action: LassoPopupView.Action) {
         guard let lifted = selection else { return }
         switch action {
-        case .copy:
-            model.lassoClipboard = lifted
-            removeLassoPopup()
-        case .duplicate:
-            let copy = lifted.copied(offset: CGPoint(x: lifted.offset.x + 24, y: lifted.offset.y + 24), drawing: lifted.originalDrawing)
-            commitSelection()
-            beginCopy(copy)
-        case .cut:
-            model.lassoClipboard = lifted
-            clearSelection()
+        case .copy, .cut, .duplicate:
+            if model.isEditingPDFLayer {
+                capturePDF(lifted, action: action)
+            } else if action == .duplicate {
+                duplicate(lifted)
+            } else {
+                let clip = lifted.copied(offset: lifted.offset, drawing: PKDrawing())
+                if action == .cut, !clearSelection() { return }
+                model.lassoClipboard = clip
+                removeLassoPopup()
+            }
         case .clear:
             clearSelection()
-        case .paste, .pasteInPlace:
-            break
+        case .adjust, .paste, .returnToOrigin:
+            pendingPDFAction = nil
         }
     }
 
+    private func duplicate(_ lifted: LiftedSelection) {
+        let offset = CGPoint(x: lifted.offset.x + 20, y: lifted.offset.y + 20)
+        guard commitSelection() else { return }
+        beginCopy(lifted.copied(offset: offset, drawing: canvas.drawing))
+    }
+
+    private func capturePDF(_ lifted: LiftedSelection, action: LassoPopupView.Action) {
+        guard let pageImage else {
+            // The full-resolution raster may still be loading on a newly opened page.
+            // Dismissing the popup or moving the selection cancels this request.
+            pendingPDFAction = action
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak popup = lassoPopup] in
+                guard let self, let popup, popup === lassoPopup, pendingPDFAction != nil else { return }
+                pendingPDFAction = nil
+                model.onError("Couldn’t load the PDF page. Try copying the selection again.")
+            }
+            return
+        }
+        var offset = CGAffineTransform(translationX: lifted.offset.x, y: lifted.offset.y)
+        guard let outline = lifted.outline.copy(using: &offset) else {
+            model.onError("Couldn’t read the selection.")
+            return
+        }
+        // If the user moved or adjusted the markings, sample their new location.
+        if lifted.hasChanges {
+            guard commitSelection() else { return }
+            liftSelection(in: outline)
+        }
+        guard let selection else { return }
+        let pdf = LassoPDFClip(pageImage: pageImage, bounds: bounds, outline: outline)
+        let marks = model.marks(layerID: layerID, page: page)
+        guard let clip = pdf.capture(image: shownImage, drawing: selection.originalDrawing, marks: marks) else {
+            model.onError("Couldn’t copy this part of the PDF.")
+            return
+        }
+        if action == .duplicate {
+            duplicate(clip)
+            return
+        }
+        if action == .cut {
+            guard let edited = pdf.cover(image: shownImage, model: model, layerID: layerID, page: page) else {
+                model.onError("Couldn’t cut this part of the PDF.")
+                return
+            }
+            self.selection = nil
+            if let clipped = pdf.cutting(selection.originalDrawing) {
+                replaceDrawing(clipped, undoingTo: selection.originalDrawing)
+            } else if !selection.strokes.isEmpty {
+                setDrawingSilently(selection.originalDrawing)
+            }
+            hideSelection()
+            show(edited)
+        }
+        model.lassoClipboard = clip
+        removeLassoPopup()
+    }
+
     /// Drops the lifted strokes and pixels for good, as one undo step.
-    private func clearSelection() {
-        guard let lifted = selection else { return }
-        selection = nil
-        dragStartOffset = nil
-        if !lifted.strokes.isEmpty, !lifted.isCopy { replaceDrawing(canvas.drawing, undoingTo: lifted.originalDrawing) }
+    @discardableResult
+    private func clearSelection() -> Bool {
+        guard let lifted = selection else { return false }
         var edited: CGImage?
         if !lifted.isCopy, let pixelOutline = lifted.pixelOutline {
             edited = model.editImage(layerID: layerID, page: page, region: lifted.pixelRect) { context in
@@ -609,16 +743,21 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
                 context.addPath(pixelOutline)
                 context.fillPath()
             }
+            guard edited != nil else {
+                model.onError("Couldn’t clear the selection.")
+                return false
+            }
+        }
+        selection = nil
+        dragStartOffset = nil
+        if !lifted.strokes.isEmpty, !lifted.isCopy { replaceDrawing(canvas.drawing, undoingTo: lifted.originalDrawing) }
+        for mark in lifted.marks {
+            model.previewMove(mark, to: CGPoint(x: mark.x, y: mark.y))
+            model.deleteMark(mark)
         }
         hideSelection()
         if let edited { show(edited) }
-    }
-
-    private func paste(at point: CGPoint?) {
-        guard let clip = model.lassoClipboard else { return }
-        let centre = CGPoint(x: clip.outline.boundingBoxOfPath.midX, y: clip.outline.boundingBoxOfPath.midY)
-        let offset = point.map { CGPoint(x: $0.x - centre.x, y: $0.y - centre.y) } ?? clip.offset
-        beginCopy(clip.copied(offset: offset, drawing: canvas.drawing))
+        return true
     }
 
     private func beginCopy(_ copy: LiftedSelection) {
@@ -627,12 +766,20 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         if shownImage == nil { show(model.decodedImage(layerID: layerID, page: page)) }
         selection = copy
         showSelection(copy)
-        showLassoPopup()
+        // Until the first drop no pixels have changed. Undo must dismiss just
+        // this copy, never the edit preceding the paste.
+        canvas.undoManager?.registerUndo(withTarget: floatingCopyUndoTarget) { [weak self] _ in
+            guard let self, let floating = selection, floating.isCopy else { return }
+            cancelSelection()
+            canvas.undoManager?.registerUndo(withTarget: self) { $0.beginCopy(floating) }
+        }
     }
 
     private func hideSelection() {
-        lassoPopup?.removeFromSuperview()
-        lassoPopup = nil
+        if let manager = canvas.undoManager, !manager.isUndoing, !manager.isRedoing {
+            manager.removeAllActions(withTarget: floatingCopyUndoTarget)
+        }
+        removeLassoPopup()
         withoutAnimation {
             lassoOutline.path = nil
             liftedPixelsLayer.contents = nil
@@ -644,12 +791,42 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     }
 
     /// Drops the selection where it was moved to, as one undo step for its strokes and pixels.
-    private func commitSelection() {
-        guard let lifted = selection else { return }
+    @discardableResult
+    private func commitSelection() -> Bool {
+        guard let lifted = selection else { return true }
+        let offset = lifted.offset
+        let moved = lifted.hasChanges
+        var edited: CGImage?
+        if moved, let pixels = lifted.shownPixels, let pixelOutline = lifted.pixelOutline {
+            let scale = shownImage.map { CGFloat($0.width) / bounds.width } ?? lifted.pixelsPerPoint
+            let ratio = scale / lifted.pixelsPerPoint
+            let source = lifted.pixelRect.applying(CGAffineTransform(scaleX: ratio, y: ratio))
+            let destination = source.offsetBy(dx: (offset.x * scale).rounded(), dy: (offset.y * scale).rounded())
+            let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+            edited = model.editImage(layerID: layerID, page: page, region: lifted.isCopy ? destination : source.union(destination), creatingIfMissing: size) { context in
+                if !lifted.isCopy {
+                    context.setBlendMode(.clear)
+                    context.addPath(pixelOutline)
+                    context.fillPath()
+                    context.setBlendMode(.normal)
+                }
+                if ratio != 1 { context.interpolationQuality = .high }
+                context.drawUpright(pixels, in: destination)
+            }
+            guard edited != nil else {
+                model.onError("Couldn’t place the selection on this page.")
+                return false
+            }
+        }
         selection = nil
         dragStartOffset = nil
-        let offset = lifted.offset
-        let moved = hypot(offset.x, offset.y) >= 0.5 || !lifted.adjustment.isIdentity || lifted.isCopy
+        if offset != .zero {
+            for mark in lifted.marks {
+                let origin = CGPoint(x: mark.x, y: mark.y)
+                let delta = offset.applying(toPage)
+                model.moveMark(mark, from: origin, to: CGPoint(x: origin.x + delta.x, y: origin.y + delta.y))
+            }
+        }
         if !lifted.strokes.isEmpty {
             if moved {
                 let shift = CGAffineTransform(translationX: offset.x, y: offset.y)
@@ -664,33 +841,19 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
                 setDrawingSilently(lifted.originalDrawing)
             }
         }
-        var edited: CGImage?
-        if moved, let pixels = lifted.shownPixels, let pixelOutline = lifted.pixelOutline {
-            let scale = shownImage.map { CGFloat($0.width) / bounds.width } ?? lifted.pixelsPerPoint
-            let ratio = scale / lifted.pixelsPerPoint
-            let source = lifted.pixelRect.applying(CGAffineTransform(scaleX: ratio, y: ratio))
-            let destination = source.offsetBy(dx: (offset.x * scale).rounded(), dy: (offset.y * scale).rounded())
-            let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
-            edited = model.editImage(layerID: layerID, page: page, region: source.union(destination), creatingIfMissing: size) { context in
-                if !lifted.isCopy {
-                    context.setBlendMode(.clear)
-                    context.addPath(pixelOutline)
-                    context.fillPath()
-                    context.setBlendMode(.normal)
-                }
-                context.drawUpright(pixels, in: destination)
-            }
-        }
         hideSelection()
         if let edited { show(edited) }
+        return true
     }
 
     /// Puts lifted strokes back untouched, before an undo or redo changes what they were lifted from.
     private func cancelSelection() {
+        removeLassoPopup()
         guard let lifted = selection else { return }
         selection = nil
         dragStartOffset = nil
         if !lifted.strokes.isEmpty { setDrawingSilently(lifted.originalDrawing) }
+        for mark in lifted.marks { model.previewMove(mark, to: CGPoint(x: mark.x, y: mark.y)) }
         hideSelection()
     }
 
@@ -938,11 +1101,8 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
             if selectionContains(location) {
                 if lassoPopup == nil { showLassoPopup() } else { removeLassoPopup() }
             } else {
-                let hadSelection = selection != nil
-                let hadPopup = lassoPopup != nil
-                commitSelection()
+                guard commitSelection() else { return }
                 removeLassoPopup()
-                if !hadSelection, !hadPopup, model.lassoClipboard != nil { showPastePopup(at: location) }
             }
             return
         }

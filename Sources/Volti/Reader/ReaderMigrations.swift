@@ -92,5 +92,14 @@ enum ReaderMigrations {
         migrator.registerMigration("reader-last-half") { db in
             try db.alter(table: "score") { t in t.add(column: "lastHalf", .integer).notNull().defaults(to: 0) }
         }
+        migrator.registerMigration("reader-pdf-layer") { db in
+            // Imported and user-named layers keep their original roles, including ones named "PDF".
+            try db.execute(sql: """
+                ALTER TABLE annotationLayer ADD COLUMN isPDFLayer BOOLEAN NOT NULL DEFAULT 0
+                    CHECK (isPDFLayer = 0 OR (isPDFLayer = 1 AND page IS NOT NULL AND page >= 0));
+                CREATE UNIQUE INDEX annotationLayer_pdfPage ON annotationLayer(scoreID, page)
+                    WHERE isPDFLayer = 1;
+                """)
+        }
     }
 }

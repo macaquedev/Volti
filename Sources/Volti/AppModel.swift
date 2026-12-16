@@ -37,6 +37,7 @@ final class AppModel {
         usage = UsageTracker(store: UsageStore(dbQueue: queue))
         ShortcutCenter.shared.shellHandler = { [weak self] action in self?.perform(action) }
         tabs.onPageTurn = { [weak usage] in usage?.pageTurned() }
+        tabs.onAnnotationError = { [weak self] in self?.errorMessage = $0 }
         faceEngine.onTurn = { [weak tabs] direction in tabs?.active?.turn(direction) }
         tabs.runExternalButton = { [audio] button in
             switch button.action {
@@ -69,7 +70,8 @@ final class AppModel {
         case .filters: shell.present(.filters)
         case .refresh: Task { await rescan() }
         case .importScores: shell.showingImporter = true
-        case .share: if let active { shell.present(.share(active.score)) }
+        case .share:
+            if let active, active.annotations?.finishEditing(saving: true) != false { shell.present(.share(active.score)) }
         case .showInLibrary:
             shell.scoresMenu.segment = .allScores
             shell.scoresMenu.path = NavigationPath()

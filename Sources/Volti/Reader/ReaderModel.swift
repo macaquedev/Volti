@@ -69,8 +69,6 @@ final class ReaderModel: Identifiable {
         annotations.beginEditing(page: physicalPage)
     }
 
-    func deleteAllAnnotations() { annotations?.deleteAll() }
-
     func attach(storage: ReaderStorage) {
         self.storage = storage
         guard let scoreID = score.id else { return }

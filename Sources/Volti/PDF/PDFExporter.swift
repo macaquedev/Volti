@@ -87,9 +87,7 @@ extension ScoreStore {
 
 private extension PDFAnnotationExport {
     static func drafts(from snapshot: AnnotationSnapshot, pages: Range<Int>, start: Int) async throws -> Self {
-        let layers = snapshot.layers.sorted {
-            ($0.isScoreLayer ? 0 : 1, $0.position, $0.id ?? 0) < ($1.isScoreLayer ? 0 : 1, $1.position, $1.id ?? 0)
-        }
+        let layers = snapshot.layers
         let marks = Dictionary(grouping: snapshot.marks) { DrawingKey(layerID: $0.layerID, page: $0.page) }
         var export = Self()
         export.layers = layers.compactMap { layer in
@@ -105,7 +103,7 @@ private extension PDFAnnotationExport {
                 try Task.checkCancellation()
                 if let data = snapshot.images[key] {
                     guard let image = RasterImage.decode(data) else { throw PDFError("Could not read an annotation image.") }
-                    if let encoded = AnnotationImageEncoder.encode(image) {
+                    if let encoded = try AnnotationImageEncoder.encode(image) {
                         let scale = AnnotationSpace.width / CGFloat(image.width)
                         let rect = encoded.crop.applying(CGAffineTransform(scaleX: scale, y: scale))
                         var draft = await AnnotationAppearance.imageDraft(encoded.image, in: rect)
@@ -129,6 +127,9 @@ private extension PDFAnnotationExport {
                         }
                     }
                     for mark in marks[key] ?? [] {
+                        if mark.kind == .text, mark.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            continue
+                        }
                         guard let draft = AnnotationAppearance.mark(mark, layerID: id, page: destination) else {
                             throw PDFError("Could not export a mark on page \(page + 1).")
                         }

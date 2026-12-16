@@ -246,6 +246,7 @@ struct SettingsTints: Sendable {
 
 struct StatusColours: Sendable {
     let destructive = Color.red
+    let destructiveText = Color(red: 0.95, green: 0.63, blue: 0.63)
     let synced = Color.green
     let outOfSync = Color.orange
     let recording = Color.red

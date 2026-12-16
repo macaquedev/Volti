@@ -220,9 +220,9 @@ private struct PropertiesPane: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .background {
-            PanelTextPrompt(isPresented: $showingOffset, title: "Page number offset",
-                            initialValue: String(editor.scores.first?.numbering.first ?? 1), action: "Set",
-                            keyboard: .numbersAndPunctuation, allowedCharacters: CharacterSet(charactersIn: "-0123456789")) { value in
+            PanelPrompt(isPresented: $showingOffset, title: "Page number offset",
+                        initialValue: String(editor.scores.first?.numbering.first ?? 1), action: "Set",
+                        keyboard: .numbersAndPunctuation, allowedCharacters: CharacterSet(charactersIn: "-0123456789")) { value in
                 Task {
                     do { try await editor.setPageNumber(value, store: app.store) }
                     catch { app.errorMessage = error.localizedDescription }

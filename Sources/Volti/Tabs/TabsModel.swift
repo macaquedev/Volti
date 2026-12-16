@@ -29,6 +29,7 @@ final class TabsModel {
     func showPlaceholder(_ title: String) { placeholderTitle = title }
 
     func open(_ score: Score, queue items: [Score] = [], position: Int? = nil, inNewTab: Bool = false, startPage: Int? = nil) {
+        guard active?.annotations?.finishEditing(saving: true) != false else { return }
         placeholderTitle = nil
         let queue = PlaybackQueue(items, playing: score, at: position)
         if !inNewTab, let existing = tabs.first(where: { $0.score.id == score.id }), startPage == nil {
@@ -51,6 +52,7 @@ final class TabsModel {
     }
 
     func goBack() {
+        guard !history.isEmpty, active?.annotations?.finishEditing(saving: true) != false else { return }
         placeholderTitle = nil
         guard let previous = history.popLast() else { return }
         let model = makeModel(previous.score, queue: previous.queue, startPage: nil)
@@ -63,6 +65,8 @@ final class TabsModel {
     }
 
     func activate(_ id: ReaderModel.ID) {
+        guard id != activeID, tabs.contains(where: { $0.id == id }),
+              active?.annotations?.finishEditing(saving: true) != false else { return }
         placeholderTitle = nil
         activeID = id
     }
@@ -73,6 +77,7 @@ final class TabsModel {
 
     func close(_ id: ReaderModel.ID) {
         guard let index = tabs.firstIndex(where: { $0.id == id }) else { return }
+        guard tabs[index].annotations?.finishEditing(saving: true) != false else { return }
         tabs[index].pageSaver?.flush()
         tabs.remove(at: index)
         if activeID == id { activeID = tabs.indices.contains(index) ? tabs[index].id : tabs.last?.id }
@@ -83,7 +88,7 @@ final class TabsModel {
     }
 
     private func flip(_ direction: TurnDirection, snapshot: CGImage?, from model: ReaderModel) -> Bool {
-        guard !shell.audioFlipLocked else { return false }
+        guard !shell.audioFlipLocked, model.annotations?.isEditing != true else { return false }
         guard !flippingFrom.contains(model.id),
               let queue = model.queue.moved(by: direction == .next ? 1 : -1),
               let target = queue.current,
@@ -97,7 +102,8 @@ final class TabsModel {
             await flipped.loaded()
             _ = await flipped.renderer?.preview(index: startPage, pixelSize: Self.previewWarmSize)
             flippingFrom.remove(model.id)
-            guard let index = tabs.firstIndex(where: { $0.id == model.id }) else { return }
+            guard model.annotations?.isEditing != true,
+                  let index = tabs.firstIndex(where: { $0.id == model.id }) else { return }
             placeholderTitle = nil
             tabs[index] = flipped
             if activeID == model.id { activeID = flipped.id }
@@ -137,6 +143,7 @@ final class TabsModel {
     }
 
     @ObservationIgnored var onPageTurn: () -> Void = {}
+    @ObservationIgnored var onAnnotationError: (String) -> Void = { _ in }
     @ObservationIgnored var runExternalButton: (PageButton) -> Void = { _ in }
 
     private func makeModel(_ score: Score, queue: PlaybackQueue<Score>, startPage: Int?) -> ReaderModel {
@@ -153,6 +160,13 @@ final class TabsModel {
             }
         }
         model.attach(storage: ReaderStorage(dbQueue: store.dbQueue))
+        model.annotations?.onError = onAnnotationError
+        model.annotations?.onCommit = { [weak self, weak model] snapshot in
+            guard let self, let model else { return }
+            for tab in tabs where tab !== model && tab.score.id == model.score.id {
+                tab.annotations?.refresh(snapshot)
+            }
+        }
         model.onToggleControls = { [shell] in shell.toggleControls() }
         model.onShowDisplayOptions = { [shell] in shell.showDisplayOptionsFromPage() }
         model.onAnnotate = { [shell] in shell.dismissMenu() }
