@@ -26,7 +26,11 @@ enum ShellSheet: Identifiable {
 @Observable
 final class ShellModel {
     var controlsVisible = true
-    var audioFlipLocked = false
+    weak var linkedTrack: LinkedTrack?
+    var audioFlipLocked: Bool {
+        guard let linkedTrack else { return false }
+        return linkedTrack.playing && linkedTrack.settings.locked
+    }
     var searchQuery = ""
     private var lastSearchClose: Date?
     var menu: ToolbarMenu? {

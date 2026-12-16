@@ -77,7 +77,17 @@ final class AppModel {
             shell.scoresMenu.segment = .allScores
             shell.scoresMenu.path = NavigationPath()
             shell.present(.scores)
-        case .closeScore, .closeTab: if let active { tabs.close(active.id) }
+        case .closeScore, .closeTab:
+            // Escape belongs to the frontmost surface. Never close the reader under a draft.
+            guard shell.panels.panel == nil, shell.sheet == nil, !shell.showingImporter,
+                  active?.annotations?.isEditing != true else { return }
+            if shell.showsDisplayOptions { shell.showsDisplayOptions = false }
+            else if shell.menu != nil || shell.showsScoreOptions { shell.dismissMenu() }
+            else if let active { tabs.close(active.id) }
+        case .nowPlaying: shell.sheet = .nowPlaying
+        case .playAudio: shell.linkedTrack?.play()
+        case .pauseAudio: shell.linkedTrack?.pause()
+        case .rewindAudio: shell.linkedTrack?.seek(0)
         case .metadata: if let active { shell.showMetadata(for: [active.score]) }
         case .annotate where active != nil: shell.request(.annotate)
         case .newBookmark:

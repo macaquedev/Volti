@@ -27,9 +27,6 @@ struct MediaBox: View {
                 .padding(.horizontal, 18).padding(.bottom, collapsed ? 0 : 10)
                 .frame(maxWidth: collapsed ? 104 : 520)
                 .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
-                .onChange(of: player.playing && player.settings.locked, initial: true) {
-                    shell.audioFlipLocked = player.playing && player.settings.locked
-                }
                 .onChange(of: reader.physicalPage) {
                     if player.playing && player.recordingTurns {
                         player.settings.record(page: reader.physicalPage, at: player.time)
@@ -47,12 +44,15 @@ struct MediaBox: View {
         }
         .frame(maxWidth: .infinity)
         .onAppear {
-            do { player = try LinkedTrack(scoreID: scoreID, name: name) }
+            do {
+                player = try LinkedTrack(scoreID: scoreID, name: name)
+                shell.linkedTrack = player
+            }
             catch { loadError = error.localizedDescription }
         }
         .onDisappear {
             player?.pause()
-            shell.audioFlipLocked = false
+            if shell.linkedTrack === player { shell.linkedTrack = nil }
         }
     }
 }

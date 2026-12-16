@@ -47,6 +47,7 @@ final class LinkedTrack {
     }
 
     func play() {
+        guard !playing else { return }
         AudioSessionMode.activate(.playback)
         do {
             if !engine.isRunning { try engine.start() }

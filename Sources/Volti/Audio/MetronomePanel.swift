@@ -26,6 +26,7 @@ struct MetronomePanel: View {
         .shadow(color: Theme.shadow.opacity(0.3), radius: 18, y: 6)
         .foregroundStyle(Theme.utility.text)
         .panelSurface()
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("menu.metronome.panel")
     }
 }
@@ -53,6 +54,7 @@ private struct UtilityTabs: View {
         .padding(2)
         .background(Theme.utility.switcherBackground, in: Capsule())
         .overlay(Capsule().strokeBorder(Theme.utility.switcherOutline, lineWidth: 1))
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("menu.metronome.tabs")
     }
 }
