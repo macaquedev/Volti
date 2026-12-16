@@ -20,6 +20,11 @@ struct PDFLayoutChecks {
                 bounds: CGRect(x: 140, y: 240, width: 270, height: 140),
                 appearance: PDFAppearanceDraft(content: Data(path.utf8)),
                 colour: [1, 0, 0], inkList: [points], lineWidth: 14))
+            export.annotations.append(PDFAnnotationDraft(
+                subtype: .freeText, name: "volti:42:\(page):text", layerID: 42, page: page,
+                bounds: CGRect(x: 110, y: 125, width: 320, height: 64),
+                appearance: PDFAppearanceDraft(content: Data("110 125 320 64 re S".utf8)),
+                contents: "Tempo", fontSize: 20))
         }
         for (index, aspect) in [PDFExportAspect.standard, .original].enumerated() {
             export.aspect = aspect

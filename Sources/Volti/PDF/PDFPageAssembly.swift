@@ -24,16 +24,38 @@ struct PDFPageAssembly {
         placeholderPages.insert(page)
     }
 
-    mutating func append(file: PDFFile, pages selection: Range<Int>? = nil) throws {
-        if let error = file.encryptionProblem { throw PDFError(error) }
-        if let security = file.security, security.permissions & 16 == 0 {
-            throw PDFError("This document does not permit copying pages.")
+    /// Parse the page tree once even when the same document feeds several sections.
+    struct Source {
+        let file: PDFFile
+        let pages: [PDFPageEntry]
+
+        init(_ file: PDFFile) throws {
+            if let error = file.encryptionProblem { throw PDFError(error) }
+            if let security = file.security, security.permissions & 16 == 0 {
+                throw PDFError("This document does not permit copying pages.")
+            }
+            self.file = file
+            pages = try file.pages()
         }
-        let all = try file.pages()
-        let range = selection ?? all.indices
-        guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= all.count else {
+    }
+
+    mutating func append(file: PDFFile, pages selection: Range<Int>? = nil) throws {
+        let source = try Source(file)
+        let range = selection ?? source.pages.indices
+        guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= source.pages.count else {
             throw PDFError("Select a valid page range.")
         }
+        try append(source, selecting: range.map { ($0, 0) })
+    }
+
+    /// Each occurrence gets a separate object graph for independently editable
+    /// embedded annotations. Internal links prefer the matching occurrence of the
+    /// target page, falling back to its first copy when only one was selected.
+    mutating func append(_ source: Source, selecting selection: [(page: Int, rotation: Int)]) throws {
+        let file = source.file
+        guard !selection.isEmpty, selection.allSatisfy({
+            source.pages.indices.contains($0.page) && $0.rotation.isMultiple(of: 90)
+        }) else { throw PDFError("Invalid page or rotation.") }
         if pages.isEmpty {
             var attributes = PDFDictionary()
             for (key, value) in file.info.entries {
@@ -43,15 +65,30 @@ struct PDFPageAssembly {
         } else {
             info = nil
         }
-
-        let excluded = Set(all.indices.filter { !range.contains($0) }.map { all[$0].reference })
-        // Reserve all selected pages first, so links to later pages can be remapped.
-        var references: [PDFReference: PDFReference] = [:]
-        for page in all[range] {
-            let new = output.reserve()
-            references[page.reference] = new
-            pages.append(.reference(new))
+        var first: [PDFReference: PDFReference] = [:]
+        var counts: [Int: Int] = [:]
+        var occurrences: [[(PDFPageEntry, PDFReference, Int)]] = []
+        for (index, rotation) in selection {
+            let page = source.pages[index]
+            let target = output.reserve()
+            pages.append(.reference(target))
+            let occurrence = counts[index, default: 0]
+            counts[index] = occurrence + 1
+            if occurrence == 0 { first[page.reference] = target }
+            if occurrences.count == occurrence { occurrences.append([]) }
+            occurrences[occurrence].append((page, target, rotation))
         }
+        let excluded = Set(source.pages.map(\.reference)).subtracting(first.keys)
+        for group in occurrences {
+            try Task.checkCancellation()
+            try appendGroup(group, file: file, first: first, excluded: excluded)
+        }
+    }
+
+    private mutating func appendGroup(_ group: [(PDFPageEntry, PDFReference, Int)], file: PDFFile,
+                                      first: [PDFReference: PDFReference], excluded: Set<PDFReference>) throws {
+        var references = first
+        for (page, target, _) in group { references[page.reference] = target }
 
         // Indirect references form a graph. Queue each object once, including
         // shared fonts, photos, cyclic annotations and their appearance streams.
@@ -80,10 +117,13 @@ struct PDFPageAssembly {
             }
         }
 
-        for page in all[range] {
+        for (page, target, rotation) in group {
             var leaf = page.dictionary
             leaf["Parent"] = nil
-            guard var mapped = copy(.dictionary(leaf)).dictionary, let target = references[page.reference] else {
+            if rotation % 360 != 0 {
+                leaf["Rotate"] = .integer((page.geometry.rotation + rotation % 360 + 360) % 360)
+            }
+            guard var mapped = copy(.dictionary(leaf)).dictionary else {
                 throw PDFError("Could not copy a PDF page.")
             }
             mapped["Parent"] = .reference(root)
@@ -97,13 +137,13 @@ struct PDFPageAssembly {
         let off = Set((file.resolve(config?["OFF"]).array ?? []).compactMap(\.reference))
         while let item = pending.popLast() {
             try Task.checkCancellation()
-            if let stream = file.stream(item.source) {
+            let (value, stream) = try file.fetch(item.source, includingStream: true)
+            if let stream {
                 var dictionary = stream.dictionary
                 dictionary["Length"] = nil
                 let mapped = copy(.dictionary(dictionary)).dictionary ?? PDFDictionary()
                 output.writeStream(item.target, dictionary: mapped, data: stream.data)
             } else {
-                let value = file.object(item.source)
                 let type = value.dictionary?["Type"]?.name
                 if type == "OCG" {
                     groups.append(.reference(item.target))
@@ -117,11 +157,22 @@ struct PDFPageAssembly {
         }
     }
 
-    func document() throws -> Data {
+    /// Rearrangement copies each source graph together, then interleaves
+    /// the resulting pages without duplicating any of their shared resources.
+    func document(pageOrder: [Int]? = nil, includeSourceInfo: Bool = true) throws -> Data {
         guard !pages.isEmpty else { throw PDFError("Select at least one page.") }
+        let ordered: [PDFValue]
+        if let pageOrder {
+            guard pageOrder.count == pages.count, Set(pageOrder) == Set(pages.indices) else {
+                throw PDFError("Invalid PDF page order.")
+            }
+            ordered = pageOrder.map { pages[$0] }
+        } else {
+            ordered = pages
+        }
         var writer = output
         writer.replace(root, with: .dictionary(PDFDictionary([
-            "Type": .name("Pages"), "Count": .integer(pages.count), "Kids": .array(pages),
+            "Type": .name("Pages"), "Count": .integer(pages.count), "Kids": .array(ordered),
         ])))
         var catalog = PDFDictionary(["Type": .name("Catalog"), "Pages": .reference(root)])
         if !groups.isEmpty {
@@ -129,7 +180,7 @@ struct PDFPageAssembly {
             catalog["OCProperties"] = .dictionary(PDFDictionary(["OCGs": .array(groups), "D": .dictionary(config)]))
         }
         var trailer = PDFDictionary(["Root": .reference(writer.add(.dictionary(catalog)))])
-        if let info, !info.keys.isEmpty { trailer["Info"] = .reference(writer.add(.dictionary(info))) }
+        if includeSourceInfo, let info, !info.keys.isEmpty { trailer["Info"] = .reference(writer.add(.dictionary(info))) }
         return writer.serialized(trailer: trailer)
     }
 }

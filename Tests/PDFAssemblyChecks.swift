@@ -24,6 +24,11 @@ struct PDFAssemblyChecks {
         try output.append(file: second, pages: 2..<3)
         try output.append(file: first, pages: 1..<3)
         try output.document().write(to: urls[3], options: .withoutOverwriting)
+        var reordered = PDFPageAssembly()
+        let input = try PDFPageAssembly.Source(first)
+        try reordered.append(input, selecting: [(1, 90), (2, -90), (1, -90), (2, 180)])
+        rejects { _ = try reordered.document(pageOrder: [0, 1, 1, 2]) }
+        try reordered.document(pageOrder: [1, 0, 2, 3], includeSourceInfo: false).write(to: urls[7], options: .withoutOverwriting)
         try checkPlaceholders(score: first, label: Data(contentsOf: urls[4]), standalone: urls[5], mixed: urls[6])
         precondition(first.bytes == originals[0] && second.bytes == originals[1])
     }

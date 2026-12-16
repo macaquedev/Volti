@@ -196,7 +196,7 @@ final class PDFFile {
     // MARK: Objects
 
     func object(_ reference: PDFReference) -> PDFValue {
-        (try? fetch(reference.number))?.value ?? .null
+        (try? fetch(reference))?.value ?? .null
     }
 
     func resolve(_ value: PDFValue?) -> PDFValue {
@@ -205,25 +205,26 @@ final class PDFFile {
         return value
     }
 
-    func stream(_ reference: PDFReference) -> PDFStream? {
-        guard case .offset(let offset, _)? = entries[reference.number], offset > 0 else { return nil }
-        return try? streamObject(at: offset)
-    }
-
-    private func fetch(_ number: Int) throws -> (value: PDFValue, offset: Int?) {
+    /// Copy a reachable object only after verifying its identity. Reading a
+    /// stream directly at a stale offset could include an excluded page instead.
+    func fetch(_ reference: PDFReference, includingStream: Bool = false) throws -> (value: PDFValue, stream: PDFStream?) {
+        let number = reference.number
         guard resolving.insert(number).inserted else { throw PDFError("reference cycle at object \(number)") }
         defer { resolving.remove(number) }
         switch entries[number] {
-        case .offset(let offset, let generation)? where offset > 0 && generation >= 0:
+        case .offset(let offset, let generation)? where offset > 0 && generation == reference.generation:
             var lexer = PDFLexer(bytes: bytes, position: offset)
-            if let header = try? lexer.parseObjectHeader(), header.number == number {
-                return (decrypted(try lexer.parseValue(), header), offset)
+            if offset >= bytes.count || (try? lexer.parseObjectHeader()) != reference {
+                guard let repaired = reconstructedOffsets[number] else { throw PDFError("xref offset for \(number) is wrong") }
+                lexer.position = repaired
+                guard try lexer.parseObjectHeader() == reference else { throw PDFError("wrong object at repaired offset") }
             }
-            guard let repaired = reconstructedOffsets[number] else { throw PDFError("xref offset for \(number) is wrong") }
-            lexer.position = repaired
-            let header = try lexer.parseObjectHeader()
-            return (decrypted(try lexer.parseValue(), header), repaired)
-        case .compressed(let stream, let index)?:
+            let value = decrypted(try lexer.parseValue(), reference)
+            guard includingStream, let dictionary = value.dictionary, let start = lexer.streamDataStart() else {
+                return (value, nil)
+            }
+            return (value, try streamData(at: start, dictionary: dictionary, header: reference))
+        case .compressed(let stream, let index)? where reference.generation == 0:
             return (try compressedObject(number, in: stream, index: index), nil)
         default:
             return (.null, nil)
@@ -260,9 +261,13 @@ final class PDFFile {
         guard case .dictionary(let raw) = try lexer.parseValue() else { throw PDFError("stream without dictionary") }
         let dictionary = decrypted(.dictionary(raw), header).dictionary ?? raw
         guard let start = lexer.streamDataStart() else { throw PDFError("missing stream keyword") }
+        return try streamData(at: start, dictionary: dictionary, header: header)
+    }
+
+    private func streamData(at start: Int, dictionary: PDFDictionary, header: PDFReference) throws -> PDFStream {
         var length = resolve(dictionary["Length"]).integer ?? -1
         if length < 0 || length > bytes.count - start || !endsStream(at: start + length) {
-            guard let end = lexer.find(Array("endstream".utf8), from: start) else { throw PDFError("unterminated stream") }
+            guard let end = PDFLexer(bytes: bytes).find(Array("endstream".utf8), from: start) else { throw PDFError("unterminated stream") }
             length = end - start
             while length > 0, PDFLexer.isWhitespace(bytes[start + length - 1]) { length -= 1 }
         }
@@ -281,8 +286,9 @@ final class PDFFile {
 
     private func compressedObject(_ number: Int, in streamNumber: Int, index: Int) throws -> PDFValue {
         if objectStreams[streamNumber] == nil {
-            guard case .offset(let offset, _)? = entries[streamNumber], offset > 0 else { throw PDFError("missing object stream") }
-            let stream = try streamObject(at: offset)
+            guard case .offset(_, let generation)? = entries[streamNumber],
+                  let stream = try fetch(PDFReference(number: streamNumber, generation: generation), includingStream: true).stream
+            else { throw PDFError("missing object stream") }
             let data = [UInt8](try decode(stream))
             guard let count = stream.dictionary["N"]?.integer, let first = stream.dictionary["First"]?.integer,
                   count >= 0, first >= 0, first <= data.count else { throw PDFError("bad object stream") }

@@ -51,12 +51,14 @@ def source(path, name):
         subprocess.run(["qpdf", "--object-streams=generate", "--replace-input", path], check=True)
 
 
-def check(path, expected):
+def check(path, expected, links=None, rotations=None):
     subprocess.run(["qpdf", "--check", path], check=True, stdout=subprocess.DEVNULL)
     raw = path.read_bytes()
     assert raw.count(b"%%EOF") == 1 and b"ObsoleteTitle" not in raw
     with pdf.open(path) as doc:
         assert not doc.is_repaired and len(doc) == len(expected)
+        if rotations:
+            assert not doc.metadata.get("author") and not doc.metadata.get("title")
         if len(expected) == 2:
             assert doc.metadata["title"] == "A" and doc.metadata["author"] == "Assembly tests"
         # Count even unreachable page objects and inspect all decoded streams.
@@ -69,10 +71,13 @@ def check(path, expected):
         layers = doc.get_ocgs()
         ink_refs = set()
         for page, before in zip(doc, expected, strict=True):
+            if rotations:
+                before.set_rotation(rotations[page.number])
             assert page.get_text().strip() == before.get_text().strip() != ""
             assert (page.rotation, page.cropbox, page.mediabox) == (before.rotation, before.cropbox, before.mediabox)
             targets = [link.get("page") for link in page.get_links()]
-            assert targets == ([page.number + 1] if before.number == 1 else []), (page.number, targets)
+            destinations = links[page.number] if links else ([page.number + 1] if before.number == 1 else [])
+            assert targets == destinations, (page.number, targets)
             assert page.get_pixmap().samples == before.get_pixmap().samples
             ink, = page.annots()
             original, = before.annots()
@@ -142,13 +147,35 @@ def main():
         originals = [a.read_bytes(), b.read_bytes()]
         label, standalone, repeated = [root / f"{name}.pdf" for name in ("label", "standalone", "repeated")]
         placeholder(label)
-        subprocess.run([binary, a, b, subset, mixed, label, standalone, repeated], check=True)
+        reordered = root / "reordered.pdf"
+        subprocess.run([binary, a, b, subset, mixed, label, standalone, repeated, reordered], check=True)
         check_placeholders(standalone, repeated)
+        # A bad xref offset for A1 points directly at A0's content stream.
+        # Recovery must match the requested object, never copy the excluded one.
+        with pdf.open(a) as doc:
+            selected, excluded = [doc[index].get_contents()[0] for index in (1, 0)]
+        broken = bytearray(a.read_bytes())
+        start = broken.index(b"0000000000 65535 f")
+        target = start + selected * 20
+        wrong = start + excluded * 20
+        assert broken[int(broken[target:target+10]):].startswith(f"{selected} 0 obj".encode())
+        for defect, offset in [("wrong", broken[wrong:wrong+10]), ("past-end", b"9999999999")]:
+            broken[target:target+10] = offset
+            damaged = root / f"{defect}.pdf"
+            damaged.write_bytes(broken)
+            outputs = [root / f"{defect}-{i}.pdf" for i in range(5)]
+            subprocess.run([binary, damaged, b, *outputs[:2], label, *outputs[2:]], check=True)
+            with pdf.open(a) as first:
+                check(outputs[0], [first[1], first[2]])
+        print("PASS: stale cross-reference offsets cannot substitute an excluded page")
         print("PASS: standalone and interleaved cues, fixed page size and independently editable repeated ranges")
         assert originals == [a.read_bytes(), b.read_bytes()]
         with pdf.open(a) as first, pdf.open(b) as second:
             check(subset, [first[1], first[2]])
             check(mixed, [first[1], first[2], second[2], first[1], first[2]])
+            check(reordered, [first[2], first[1], first[1], first[2]],
+                  links=[[], [0], [3], []], rotations=[90, 180, 0, 0])
+        print("PASS: reordered duplicate pages, independent link targets, rotation, cropping and editable ink")
         print("PASS: range validation, isolated subsets, repeated scores, inherited resources and editable layered ink")
 
 

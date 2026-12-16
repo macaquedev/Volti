@@ -1,5 +1,11 @@
 import Foundation
 
+extension PDFSerializer {
+    static func matrix(_ values: [Double]) -> String {
+        values.map { format(($0 * 1_000_000).rounded() / 1_000_000) }.joined(separator: " ")
+    }
+}
+
 /// An annotation to write, in Volti page space (`AnnotationSpace.width` wide, y down).
 struct PDFAnnotationDraft: Sendable {
     enum Subtype: String, Sendable {
@@ -21,6 +27,7 @@ struct PDFAnnotationDraft: Sendable {
     var fontSize: Double?
     var fontFamily: String?
     var stampName: String?
+    var clockwiseRotation = 0
 }
 
 /// A content stream in page space. With `opacity` below 1 or `multiply`, it is painted as a
@@ -121,7 +128,7 @@ enum PDFAnnotationWriter {
                 page = source
             }
             var annotations = file.resolve(page.dictionary["Annots"]).array ?? []
-            var names = Set(annotations.compactMap { file.resolve($0).dictionary?["NM"]?.text })
+            var names = Set(annotations.compactMap { file.resolve(file.resolve($0).dictionary?["NM"]).text })
             for var draft in drafts {
                 if !names.insert(draft.name).inserted {
                     draft.name += ":" + UUID().uuidString
@@ -207,6 +214,10 @@ enum PDFAnnotationWriter {
             default: "Helv"
             }
             annotation["DA"] = .text("\(colour) rg /\(font) \(size) Tf")
+            // Editors rebuild FreeText in unrotated user space. Counteract
+            // the page turn even for horizontal text written after rotation.
+            let rotation = (geometry.rotation - draft.clockwiseRotation + 360) % 360
+            if rotation != 0 { annotation["Rotate"] = .integer(rotation) }
             annotation["Q"] = .integer(0)
             annotation["BS"] = .dictionary(PDFDictionary(["W": .integer(0)]))
         case .stamp:
@@ -226,7 +237,7 @@ enum PDFAnnotationWriter {
         for (name, image) in draft.images.sorted(by: { $0.key < $1.key }) {
             images[name] = .reference(add(image, to: &update, compress: compress))
         }
-        let toUser = geometry.matrix.map { PDFSerializer.format(($0 * 1_000_000).rounded() / 1_000_000) }.joined(separator: " ")
+        let toUser = PDFSerializer.matrix(geometry.matrix)
         var resources = PDFDictionary()
         var content: Data
         if draft.opacity < 1 || draft.multiply {

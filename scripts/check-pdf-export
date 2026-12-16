@@ -12,12 +12,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SWIFT = ROOT / "Sources/Volti"
 
 
-def build(binary, test="PDFExportChecks.swift"):
+def build(binary, test="PDFExportChecks.swift", extra=()):
     files = [SWIFT / f"PDF/PDF{name}.swift" for name in
              ("AnnotationWriter", "ExportLayout", "File", "Lexer", "Object", "PageAssembly", "Security", "Update")]
     files += [SWIFT / name for name in ("Reader/PageNumbering.swift", "Reader/Annotation/AnnotationSpace.swift",
                                         "Import/BinaryPlist.swift", "Import/Inflate.swift")]
-    subprocess.run(["swiftc", *files, ROOT / "Tests" / test, "-o", binary], check=True)
+    subprocess.run(["swiftc", *files, *extra, ROOT / "Tests" / test, "-o", binary], check=True)
 
 
 def fixture(path):
@@ -36,7 +36,10 @@ def fixture(path):
         doc.xref_set_key(note.xref, "NM", "(third-party)")
         stroke = page.add_ink_annot([[(90, 560), (120, 580)]])
         stroke.set_oc(legacy)
-        doc.xref_set_key(stroke.xref, "NM", "(volti:7:0:ink)")
+        # Names can be indirect objects, including in object streams.
+        name = doc.get_new_xref()
+        doc.update_object(name, "(volti:7:0:ink)")
+        doc.xref_set_key(stroke.xref, "NM", f"{name} 0 R")
         doc.xref_set_key(doc.pdf_catalog(), "VoltiAnnotations", "1")
         doc.save(path)
 
