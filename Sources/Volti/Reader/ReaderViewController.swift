@@ -123,12 +123,14 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     private var safeAreaInsets: UIEdgeInsets { view.window?.safeAreaInsets ?? view.safeAreaInsets }
 
+    private var pageScrollsVertically: Bool { canvas?.geometry.scrollsVertically == true }
+
     private var contentInsets: UIEdgeInsets {
         if let annotations, annotations.isEditing {
             let bar = AnnotationToolbarMetrics.height
             return annotations.barAtBottom
                 ? UIEdgeInsets(top: 0, left: 0, bottom: safeAreaInsets.bottom + bar, right: 0)
-                : UIEdgeInsets(top: safeAreaInsets.top + bar, left: 0, bottom: 0, right: 0)
+                : UIEdgeInsets(top: pageScrollsVertically ? 0 : safeAreaInsets.top + bar, left: 0, bottom: 0, right: 0)
         }
         guard reservesTitleBar else { return .zero }
         let padsPageTop = view.bounds.width > view.bounds.height && (options.landscapeScroll || options.twoUp)
@@ -141,7 +143,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         guard frame.size != laidOutSize || host.frame != frame, frame.width > 0, frame.height > 0 else { return }
         let old = canvas
         let oldFrame = host.frame
-        let wasAtBottom = old?.isAtBottom == true && old?.geometry.scrollsVertically == true
+        let wasAtBottom = old?.isAtBottom == true && old?.geometry.scrollsVertically == true && (old?.maxOffsetY ?? 0) > 1
         host.frame = frame
         laidOutSize = frame.size
         show(position, direction: nil, anchor: wasAtBottom ? .bottom : .top)

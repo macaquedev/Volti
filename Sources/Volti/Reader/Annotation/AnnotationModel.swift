@@ -188,8 +188,24 @@ final class AnnotationModel {
         onContentChange()
     }
 
+    /// True only when the content now differs from how it was on entry, so undoing every edit counts as clean.
     var hasSessionEdits: Bool {
-        !sessionTouchedDrawings.isEmpty || !sessionTouchedImages.isEmpty || !sessionTouchedMarkPages.isEmpty
+        sessionTouchedDrawings.contains { Self.inkData(drawings[$0]) != Self.inkData(sessionDrawings[$0]) }
+            || sessionTouchedImages.contains { imageData[$0] != sessionImageData[$0] }
+            || sessionTouchedMarkPages.contains { Self.markShapes(marks, page: $0) != Self.markShapes(sessionMarks, page: $0) }
+    }
+
+    private static func inkData(_ drawing: PKDrawing?) -> Data? {
+        guard let drawing, !drawing.strokes.isEmpty else { return nil }
+        return drawing.dataRepresentation()
+    }
+
+    private static func markShapes(_ marks: [AnnotationMark], page: Int) -> Set<AnnotationMark> {
+        Set(marks.filter { $0.page == page }.map { mark in
+            var shape = mark
+            shape.id = nil
+            return shape
+        })
     }
 
     func finishEditing(saving: Bool) {
