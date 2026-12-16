@@ -19,14 +19,14 @@ final class ThumbnailCache: @unchecked Sendable {
         cache.object(forKey: Self.cacheKey(key, size))
     }
 
-    func thumbnail(for url: URL, key: String, size: CGSize, page: Int = 0) async -> UIImage? {
+    func thumbnail(for source: PDFSource, key: String, size: CGSize, page: Int = 0) async -> UIImage? {
         let cacheKey = Self.cacheKey(key, size)
         if let hit = cache.object(forKey: cacheKey) { return hit }
         let token = RenderToken()
         let image: UIImage? = await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 queue.addOperation {
-                    guard !token.isCancelled, let document = PDFDocument(url: url),
+                    guard !token.isCancelled, let document = try? source.document(),
                           !token.isCancelled else {
                         continuation.resume(returning: nil)
                         return

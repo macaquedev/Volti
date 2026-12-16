@@ -1,8 +1,8 @@
 import Foundation
 import GRDB
 
-/// Writes `Documents/Volti Library.json`: what the PDFs themselves cannot carry, so the
-/// library survives being copied elsewhere. Scores are keyed by filename; pages are 1-based.
+/// Writes a portable catalog to `Documents/Volti Library.json`. Scores use filenames
+/// and pages are 1-based. The native annotation model stays in the library database.
 ///
 /// ```
 /// {
@@ -14,7 +14,6 @@ import GRDB
 ///              "bookmarks": [{"title": "Nunc", "page": 5, "endPage": 8}]}}
 /// }
 /// ```
-/// Title, composer, tags and genres are in each PDF's metadata, annotations in its annotations.
 actor LibrarySidecar {
     static let filename = "Volti Library.json"
 
@@ -89,7 +88,11 @@ actor LibrarySidecar {
 
         var scoreEntries: [String: Any] = [:]
         for score in scores {
-            var entry: [String: Any] = [:]
+            var entry: [String: Any] = ["title": score.title]
+            if !score.composerList.isEmpty { entry["composers"] = score.composerList }
+            if !score.genreList.isEmpty { entry["genres"] = score.genreList }
+            if !score.tagList.isEmpty { entry["tags"] = score.tagList }
+            if let first = score.firstPageNumber { entry["firstPageNumber"] = first }
             if score.rating != 0 { entry["rating"] = score.rating }
             if score.difficulty != 0 { entry["difficulty"] = score.difficulty }
             if let key = score.musicalKey, !key.isEmpty { entry["key"] = key }
@@ -103,7 +106,7 @@ actor LibrarySidecar {
                 return mark
             }
             if !marks.isEmpty { entry["bookmarks"] = marks }
-            if !entry.isEmpty { scoreEntries[score.filename] = entry }
+            scoreEntries[score.filename] = entry
         }
 
         let document: [String: Any] = [

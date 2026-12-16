@@ -20,20 +20,11 @@ extension ScoreStore {
         try dbQueue.read { db in try Score.filter(Column("dropboxFileID") == nil).fetchAll(db) }
     }
 
-    /// Size of the file before Volti appended its annotations, when it did: Dropbox may hold that original.
-    func originalLength(of score: Score) throws -> Int64? {
-        guard let id = score.id else { return nil }
-        let length = try dbQueue.read { db in
-            try Int64.fetchOne(db, sql: "SELECT baseLength FROM pdfExportState WHERE scoreID = ?", arguments: [id])
-        }
-        return length.flatMap { $0 < score.fileSize ? $0 : nil }
-    }
-
     /// Dropbox content hashes this score's file may match remotely: as it is, and as it was before annotations were written.
     func contentHashes(of score: Score) throws -> [String] {
         let url = fileURL(for: score)
         var hashes = [try DropboxContentHash.of(url)]
-        if let original = try originalLength(of: score) { hashes.append(try DropboxContentHash.of(url, length: original)) }
+        if let original = score.legacyPDFLength { hashes.append(try DropboxContentHash.of(url, length: original)) }
         return hashes
     }
 

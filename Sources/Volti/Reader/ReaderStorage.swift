@@ -3,7 +3,6 @@ import GRDB
 
 struct ReaderStorage: Sendable {
     let dbQueue: DatabaseQueue
-    let pdfSync: PDFAnnotationSync
 
     func flaggedPages(scoreID: Int64) async throws -> Set<Int> {
         try await dbQueue.read { db in

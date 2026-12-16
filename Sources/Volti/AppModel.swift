@@ -54,10 +54,7 @@ final class AppModel {
             }
         }
         audio.onAutoturn = { [weak tabs] event in tabs?.active?.autoturn(event) }
-        Task { [store, sidecar] in
-            await store.pdfSync.start()
-            await sidecar.start()
-        }
+        Task { [sidecar] in await sidecar.start() }
     }
 
     func perform(_ action: ShortcutAction) {

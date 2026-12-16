@@ -239,11 +239,11 @@ final class RemoteRouter {
         case "setAngle": try setAngle(args.first)
         case "skewSelfTest": detail = try await skewSelfTest(args.first as? NSNumber)
         case "addTestImageLayer": detail = try addTestImageLayer()
-        case "writeAnnotations": detail = try await writeAnnotations(args.map { "\($0)" }.joined(separator: " "))
-        case "writeAllAnnotations":
-            let sync = app.store.pdfSync
-            Task { await sync.writeAll() }
-            detail = ["status": "started"]
+        case "exportPDF", "exportPlainPDF":
+            let title = args.map { "\($0)" }.joined(separator: " ")
+            let score = try score(matching: title)
+            let copy = try await app.store.exportPDF([score], named: score.title, annotated: name == "exportPDF")
+            detail = ["path": copy.url.path, "annotationCount": copy.annotationCount]
         default: throw CommandError(message: "unknown action \"\(name)\"")
         }
         await settle()
@@ -265,22 +265,6 @@ final class RemoteRouter {
         let encoded = try JSONEncoder().encode(summary)
         let json = try JSONSerialization.jsonObject(with: encoded)
         return ["summary": json, "text": summary.text]
-    }
-
-    /// Writes the score's annotations into its PDF now, bypassing the debounce.
-    private func writeAnnotations(_ title: String) async throws -> Reply {
-        guard !title.isEmpty else { throw CommandError(message: "writeAnnotations needs a title") }
-        let score = try score(matching: title)
-        guard let id = score.id else { throw CommandError(message: "score has no id") }
-        do {
-            let report = try await app.store.pdfSync.writeNow(scoreID: id)
-            return [
-                "path": report.path, "annotationCount": report.annotationCount,
-                "bytesBefore": report.bytesBefore, "bytesAfter": report.bytesAfter,
-            ]
-        } catch {
-            throw CommandError(message: "writeAnnotations failed: \(error.localizedDescription)")
-        }
     }
 
     private func score(matching title: String) throws -> Score {

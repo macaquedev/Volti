@@ -35,13 +35,13 @@ final class PageRenderer: @unchecked Sendable {
     private let generationLock = NSLock()
     private var prefetchGeneration = 0
 
-    static func load(url: URL) async -> PageRenderer? {
-        await Task.detached(priority: .userInitiated) { PageRenderer(url: url) }.value
+    static func load(source: PDFSource) async -> PageRenderer? {
+        await Task.detached(priority: .userInitiated) { PageRenderer(source: source) }.value
     }
 
-    init?(url: URL) {
-        guard let first = PDFDocument(url: url), first.pageCount > 0,
-              let second = PDFDocument(url: url), let third = PDFDocument(url: url) else { return nil }
+    init?(source: PDFSource) {
+        guard let open = try? source.opener(), let first = open(), first.pageCount > 0,
+              let second = open(), let third = open() else { return nil }
         physicalCount = first.pageCount
         metadata = third
         foreground = RenderLane(document: first, label: "volti.render.foreground", qos: .userInteractive)
@@ -245,11 +245,8 @@ private final class RenderLane: @unchecked Sendable {
         }
     }
 
-    /// Other apps' annotations draw with the page; Volti's own, written into the file for
-    /// other readers, are left to the annotation overlay.
     static func draw(_ document: PDFDocument, index: Int, size: CGSize, frame: PageFrame) -> UIImage? {
         guard let page = document.page(at: frame.physical) else { return nil }
-        for annotation in page.annotations where isVolti(annotation) { page.removeAnnotation(annotation) }
         let crop = frame.region
         guard !PageCrop.isFull(crop) || frame.angle != 0 else { return page.thumbnail(of: size, for: .cropBox) }
         let whole = CGSize(width: (size.width / crop.width).rounded(), height: (size.height / crop.height).rounded())
@@ -277,7 +274,4 @@ private final class RenderLane: @unchecked Sendable {
         return context.makeImage()
     }
 
-    private static func isVolti(_ annotation: PDFAnnotation) -> Bool {
-        (annotation.value(forAnnotationKey: .name) as? String)?.hasPrefix(PDFAnnotationWriter.namePrefix) ?? false
-    }
 }

@@ -6,7 +6,7 @@ struct SetlistShareSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var annotated = false
-    @State private var prepared: URL?
+    @State private var prepared: ExportedPDF?
     @State private var preparing = false
     @State private var failure: String?
 
@@ -22,9 +22,9 @@ struct SetlistShareSheet: View {
                 Section {
                     Toggle("Include Annotations", isOn: $annotated)
                         .disabled(preparing)
-                        .onChange(of: annotated) { prepared = nil; failure = nil }
+                        .onChange(of: annotated) { prepared?.discard(); prepared = nil; failure = nil }
                     if let prepared {
-                        ShareLink(item: prepared) { Label("Share PDF", systemImage: "square.and.arrow.up") }
+                        ShareLink(item: prepared.url) { Label("Share PDF", systemImage: "square.and.arrow.up") }
                     } else if preparing {
                         ProgressView("Preparing PDF")
                     } else {
@@ -41,17 +41,17 @@ struct SetlistShareSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
         .presentationDetents([.medium])
+        .onDisappear { prepared?.discard() }
     }
 
     private func prepare(_ scores: [Score]) {
-        let files = scores.map { app.store.fileURL(for: $0) }
         let name = setlist.title
-        let burnIn = annotated
+        let includeAnnotations = annotated
         preparing = true
         Task {
             defer { preparing = false }
             do {
-                prepared = try await PDFExport.make(files, named: name, annotated: burnIn)
+                prepared = try await app.store.exportPDF(scores, named: name, annotated: includeAnnotations)
             } catch { failure = error.localizedDescription }
         }
     }

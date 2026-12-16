@@ -1,11 +1,6 @@
 import Foundation
 import GRDB
 
-/// Annotation geometry is stored in page space: the page is `width` units wide, whatever its rendered size.
-enum AnnotationSpace {
-    static let width: CGFloat = 1000
-}
-
 struct AnnotationLayer: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistableRecord {
     static let databaseTableName = "annotationLayer"
 

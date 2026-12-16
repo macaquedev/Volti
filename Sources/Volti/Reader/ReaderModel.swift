@@ -47,7 +47,7 @@ final class ReaderModel: Identifiable {
     @ObservationIgnored var onPageChange: (LastPosition) -> Void = { _ in }
     @ObservationIgnored private var restoredHalf: Int
 
-    init(score: Score, url: URL, queue: PlaybackQueue<Score>, startPage: Int? = nil, renderer preloaded: PageRenderer? = nil) {
+    init(score: Score, source: PDFSource, queue: PlaybackQueue<Score>, startPage: Int? = nil, renderer preloaded: PageRenderer? = nil) {
         self.score = score
         self.queue = queue
         currentPage = startPage ?? score.lastPage
@@ -55,7 +55,7 @@ final class ReaderModel: Identifiable {
         if let preloaded {
             adopt(preloaded)
         } else {
-            loadTask = Task { await load(url: url) }
+            loadTask = Task { await load(source: source) }
         }
     }
 
@@ -75,8 +75,6 @@ final class ReaderModel: Identifiable {
         self.storage = storage
         guard let scoreID = score.id else { return }
         let annotations = AnnotationModel(scoreID: scoreID, store: AnnotationStore(dbQueue: storage.dbQueue))
-        let sync = storage.pdfSync
-        annotations.onEditingChange = { isEditing in Task { await sync.setEditing(scoreID, isEditing) } }
         self.annotations = annotations
         Task { flaggedPages = (try? await storage.flaggedPages(scoreID: scoreID)) ?? [] }
         Task { await reloadLinks() }
@@ -224,8 +222,8 @@ final class ReaderModel: Identifiable {
     }
 
 
-    private func load(url: URL) async {
-        adopt(await PageRenderer.load(url: url))
+    private func load(source: PDFSource) async {
+        adopt(await PageRenderer.load(source: source))
     }
 
     private func adopt(_ loaded: PageRenderer?) {

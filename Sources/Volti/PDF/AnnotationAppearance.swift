@@ -9,11 +9,6 @@ enum AnnotationAppearance {
         "\(PDFAnnotationWriter.namePrefix)\(layerID):\(page):\(kind)"
     }
 
-    static func fingerprint(_ stroke: PKStroke) -> String {
-        let first = stroke.path.first?.location ?? .zero
-        return String(format: "ink:%.6f:%d:%.3f:%.3f", stroke.path.creationDate.timeIntervalSinceReferenceDate, stroke.path.count, first.x, first.y)
-    }
-
     // MARK: Ink
 
     static func ink(_ stroke: PKStroke, layerID: Int64, page: Int, index: Int) -> PDFAnnotationDraft? {

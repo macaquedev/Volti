@@ -5,19 +5,6 @@ import UniformTypeIdentifiers
 import UIKit
 import VisionKit
 
-enum GeneratedPDF {
-    static func temporaryURL(named name: String) -> URL {
-        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder.appendingPathComponent("\(name).pdf")
-    }
-
-    static var timestamp: String {
-        Date().formatted(.dateTime.year().month(.twoDigits).day(.twoDigits).hour().minute())
-            .replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: ".")
-    }
-}
-
 // MARK: Scan
 
 struct ScanTool: View {

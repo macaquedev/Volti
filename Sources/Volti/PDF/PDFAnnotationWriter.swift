@@ -78,22 +78,11 @@ enum PDFAnnotationWriter {
     static let layerKey = "VoltiLayer"
     static let markerKey = "VoltiAnnotations"
 
-    static func isOurs(_ annotation: PDFDictionary) -> Bool {
-        annotation["NM"]?.text?.hasPrefix(namePrefix) ?? false
-    }
-
-    struct Result {
-        var data: Data
-        var annotationCount: Int
-        var skippedPages: Int
-    }
-
-    /// Builds an incremental update that replaces Volti's annotations, layers and metadata
-    /// in `file` (whose bytes are the first `baseLength` bytes of the output) and keeps
-    /// everything else, including other apps' annotations.
+    /// Only add to the source document. Its existing annotations and optional content
+    /// belong to the source, even when a different Volti library created them.
     static func update(
         for file: PDFFile, export: PDFAnnotationExport, date: Date = Date(), compress: (Data) -> Data?
-    ) throws -> Result {
+    ) throws -> Data {
         if let problem = file.encryptionProblem { throw PDFError(problem) }
         guard let catalogReference = file.catalogReference else { throw PDFError("no catalog") }
         let pages = try file.pages()
@@ -111,32 +100,34 @@ enum PDFAnnotationWriter {
         }
 
         let draftsByPage = Dictionary(grouping: export.annotations, by: \.page)
-        var written = 0
+        guard draftsByPage.keys.allSatisfy(pages.indices.contains) else {
+            throw PDFError("an annotation refers to a page outside the exported range")
+        }
         for (index, page) in pages.enumerated() {
-            let drafts = draftsByPage[index] ?? []
-            let existing = file.resolve(page.dictionary["Annots"]).array ?? []
-            let kept = existing.filter { entry in
-                guard let annotation = file.resolve(entry).dictionary else { return true }
-                return !isOurs(annotation)
-            }
-            guard !drafts.isEmpty || kept.count != existing.count else { continue }
-            var annotations = kept
-            for draft in drafts {
+            guard let drafts = draftsByPage[index] else { continue }
+            var annotations = file.resolve(page.dictionary["Annots"]).array ?? []
+            var names = Set(annotations.compactMap { file.resolve($0).dictionary?["NM"]?.text })
+            for var draft in drafts {
+                if !names.insert(draft.name).inserted {
+                    draft.name += ":" + UUID().uuidString
+                    names.insert(draft.name)
+                }
                 let reference = add(
                     draft, page: page, layer: layerReferences[draft.layerID], layerName: layerNames[draft.layerID],
                     date: dateValue, to: &update, compress: compress)
                 annotations.append(.reference(reference))
-                written += 1
             }
             var dictionary = page.dictionary
-            dictionary["Annots"] = annotations.isEmpty ? nil : .array(annotations)
+            dictionary["Annots"] = .array(annotations)
             update.replace(page.reference, with: .dictionary(dictionary))
         }
 
         var catalog = file.catalog
         if let labels = export.metadata?.pageLabels { catalog["PageLabels"] = labels }
-        catalog["OCProperties"] = optionalContent(file: file, layers: export.layers, references: layerReferences)
-        catalog[markerKey] = .integer(written)
+        if !layerReferences.isEmpty {
+            catalog["OCProperties"] = optionalContent(file: file, layers: export.layers, references: layerReferences)
+        }
+        catalog[markerKey] = .integer((catalog[markerKey]?.integer ?? 0) + export.annotations.count)
         if file.version < 1.5 { catalog["Version"] = .name("1.5") }
         update.replace(catalogReference, with: .dictionary(catalog))
 
@@ -153,9 +144,7 @@ enum PDFAnnotationWriter {
                 trailer["Info"] = .reference(update.add(.dictionary(info)))
             }
         }
-        let skipped = Set(export.annotations.map(\.page)).filter { $0 >= pages.count }.count
-        let data = update.serialized(file: file, baseLength: file.bytes.count, trailer: trailer)
-        return Result(data: data, annotationCount: written, skippedPages: skipped)
+        return update.serialized(file: file, baseLength: file.bytes.count, trailer: trailer)
     }
 
     private static func add(
@@ -182,7 +171,9 @@ enum PDFAnnotationWriter {
                 })
             })
             if let width = draft.lineWidth {
-                annotation["BS"] = .dictionary(PDFDictionary(["Type": .name("Border"), "W": .rounded(.real(width * scale)), "S": .name("S")]))
+                // Okular edits /Border. An existing /BS takes precedence over those edits
+                // on reopen, so use one width that both Okular and MuPDF can update.
+                annotation["Border"] = .array([.integer(0), .integer(0), .rounded(.real(width * scale))])
             }
         case .freeText:
             let colour = (draft.colour ?? [0, 0, 0]).map { PDFSerializer.format($0) }.joined(separator: " ")
@@ -275,37 +266,21 @@ enum PDFAnnotationWriter {
         return update.addStream(colour.filter, data: colour.data)
     }
 
-    private static func optionalContent(file: PDFFile, layers: [PDFLayerDraft], references: [Int64: PDFReference]) -> PDFValue? {
+    private static func optionalContent(file: PDFFile, layers: [PDFLayerDraft], references: [Int64: PDFReference]) -> PDFValue {
         var properties = file.resolve(file.catalog["OCProperties"]).dictionary ?? PDFDictionary()
         let previous = file.resolve(properties["OCGs"]).array ?? []
-        let ours = Set(previous.compactMap { entry -> PDFReference? in
-            guard let reference = entry.reference, file.object(reference).dictionary?[layerKey] != nil else { return nil }
-            return reference
-        })
-        func strip(_ values: [PDFValue]) -> [PDFValue] {
-            values.compactMap { value in
-                if let reference = value.reference, ours.contains(reference) { return nil }
-                if case .array(let nested) = file.resolve(value) {
-                    let remaining = strip(nested)
-                    if remaining.isEmpty || remaining.allSatisfy({ $0.stringData != nil }) { return nil }
-                    return .array(remaining)
-                }
-                return value
-            }
-        }
         let added = layers.compactMap { layer in references[layer.id].map { (layer, $0) } }
-        let groups = strip(previous) + added.map { .reference($0.1) }
-        guard !groups.isEmpty else { return nil }
+        let groups = previous + added.map { .reference($0.1) }
         properties["OCGs"] = .array(groups)
         var defaults = file.resolve(properties["D"]).dictionary ?? PDFDictionary()
-        var on = strip(file.resolve(defaults["ON"]).array ?? [])
-        var off = strip(file.resolve(defaults["OFF"]).array ?? [])
+        var on = file.resolve(defaults["ON"]).array ?? []
+        var off = file.resolve(defaults["OFF"]).array ?? []
         for (layer, reference) in added {
             if layer.isVisible { on.append(.reference(reference)) } else { off.append(.reference(reference)) }
         }
         defaults["ON"] = on.isEmpty ? nil : .array(on)
         defaults["OFF"] = off.isEmpty ? nil : .array(off)
-        var order = strip(file.resolve(defaults["Order"]).array ?? [])
+        var order = file.resolve(defaults["Order"]).array ?? []
         if !added.isEmpty { order.append(.array([.text("Volti")] + added.map { .reference($0.1) })) }
         defaults["Order"] = order.isEmpty ? nil : .array(order)
         if defaults["Name"] == nil { defaults["Name"] = .text("Default") }
@@ -319,63 +294,5 @@ enum PDFAnnotationWriter {
         formatter.timeZone = TimeZone(identifier: "UTC")
         formatter.dateFormat = "yyyyMMddHHmmss"
         return "D:\(formatter.string(from: date))Z"
-    }
-}
-
-/// What a file says about annotations, for reading other apps' changes back.
-struct PDFAnnotationScan: Sendable {
-    struct Annotation: Sendable {
-        var page: Int
-        var subtype: String
-        var name: String?
-        var isOurs: Bool
-        var isHidden: Bool
-        var layerID: Int64?
-        var rect: CGRect?
-        var hasAppearance: Bool
-    }
-
-    var annotations: [Annotation] = []
-    var hasMarker = false
-    var layerVisibility: [Int64: Bool] = [:]
-
-    var ourNames: Set<String> { Set(annotations.filter(\.isOurs).compactMap(\.name)) }
-
-    init(file: PDFFile) throws {
-        let catalog = file.catalog
-        hasMarker = catalog[PDFAnnotationWriter.markerKey] != nil
-        var layersByReference: [PDFReference: Int64] = [:]
-        if let properties = file.resolve(catalog["OCProperties"]).dictionary {
-            for entry in file.resolve(properties["OCGs"]).array ?? [] {
-                guard let reference = entry.reference,
-                      let id = file.object(reference).dictionary?[PDFAnnotationWriter.layerKey]?.integer else { continue }
-                layersByReference[reference] = Int64(id)
-            }
-            let defaults = file.resolve(properties["D"]).dictionary ?? PDFDictionary()
-            let baseOn = defaults["BaseState"]?.name != "OFF"
-            let on = Set((file.resolve(defaults["ON"]).array ?? []).compactMap(\.reference))
-            let off = Set((file.resolve(defaults["OFF"]).array ?? []).compactMap(\.reference))
-            for (reference, id) in layersByReference {
-                layerVisibility[id] = off.contains(reference) ? false : on.contains(reference) ? true : baseOn
-            }
-        }
-        for (index, page) in try file.pages().enumerated() {
-            for entry in file.resolve(page.dictionary["Annots"]).array ?? [] {
-                guard let annotation = file.resolve(entry).dictionary else { continue }
-                let numbers = file.resolve(annotation["Rect"]).array?.compactMap { file.resolve($0).double } ?? []
-                annotations.append(Annotation(
-                    page: index,
-                    subtype: annotation["Subtype"]?.name ?? "",
-                    name: annotation["NM"]?.text,
-                    isOurs: PDFAnnotationWriter.isOurs(annotation),
-                    isHidden: (annotation["F"]?.integer ?? 0) & 2 != 0,
-                    layerID: annotation["OC"]?.reference.flatMap { layersByReference[$0] },
-                    rect: numbers.count == 4
-                        ? CGRect(x: min(numbers[0], numbers[2]), y: min(numbers[1], numbers[3]),
-                                 width: abs(numbers[2] - numbers[0]), height: abs(numbers[3] - numbers[1]))
-                        : nil,
-                    hasAppearance: file.resolve(annotation["AP"]).dictionary?["N"] != nil))
-            }
-        }
     }
 }

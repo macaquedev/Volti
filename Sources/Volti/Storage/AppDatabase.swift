@@ -92,6 +92,7 @@ enum AppDatabase {
                 """)
         }
 
+        PDFExportMigrations.detachAnnotations(in: &migrator)
         return migrator
     }
 }

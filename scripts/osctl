@@ -177,7 +177,7 @@ def build_parser():
     key = sub.add_parser("key", help="send a pedal/keyboard command")
     key.add_argument("name", choices=["next", "prev"])
 
-    action = sub.add_parser("action", help="app-level hook: openMenu, dismissMenu, openScore, goToPage, resetUI, listScores, addTestImageLayer, writeAnnotations, writeAllAnnotations")
+    action = sub.add_parser("action", help="app-level hook: openMenu, dismissMenu, openScore, goToPage, resetUI, listScores, addTestImageLayer, exportPDF, exportPlainPDF")
     action.add_argument("name")
     action.add_argument("args", nargs="*")
     action.set_defaults(run=cmd_action)

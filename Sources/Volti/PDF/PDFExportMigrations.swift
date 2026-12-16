@@ -1,8 +1,7 @@
 import Foundation
 import GRDB
 
-/// Triggers queue a score whenever its annotations or PDF-visible metadata change, whoever
-/// changes them (editor, importer, read-back), so the PDF writer never misses an edit.
+/// Preserve the original migration for installed libraries.
 enum PDFExportMigrations {
     static func register(in migrator: inout DatabaseMigrator) {
         migrator.registerMigration("pdf-annotation-export") { db in
@@ -41,36 +40,26 @@ enum PDFExportMigrations {
                 """)
         }
     }
-}
-
-struct PDFExportState: Codable, FetchableRecord, PersistableRecord, Sendable {
-    static let databaseTableName = "pdfExportState"
-
-    var scoreID: Int64
-    /// Bytes of the file before Volti's update section: the part a rewrite keeps.
-    var baseLength: Int64
-    var writtenSHA: String
-    /// `/NM` of each written annotation → a fingerprint of the content it came from (JSON).
-    var fingerprints: String
-    /// Layer ID → visibility as written (JSON).
-    var layerVisibility: String
-    var writtenAt: Date
-
-    var fingerprintMap: [String: String] {
-        (try? JSONDecoder().decode([String: String].self, from: Data(fingerprints.utf8))) ?? [:]
-    }
-
-    var visibilityMap: [Int64: Bool] {
-        let decoded = (try? JSONDecoder().decode([String: Bool].self, from: Data(layerVisibility.utf8))) ?? [:]
-        return Dictionary(uniqueKeysWithValues: decoded.compactMap { key, value in Int64(key).map { ($0, value) } })
-    }
-
-    static func json(_ fingerprints: [String: String]) -> String {
-        (try? JSONEncoder().encode(fingerprints)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-    }
-
-    static func json(_ visibility: [Int64: Bool]) -> String {
-        let keyed = Dictionary(uniqueKeysWithValues: visibility.map { (String($0.key), $0.value) })
-        return (try? JSONEncoder().encode(keyed)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    /// Retain only verified source boundaries from the old write-back feature.
+    /// Never rewrite a library file during migration, even if a clean prefix exists.
+    static func detachAnnotations(in migrator: inout DatabaseMigrator) {
+        migrator.registerMigration("separate-pdf-annotations") { db in
+            let triggers = try String.fetchAll(db, sql: """
+                SELECT name FROM sqlite_master WHERE type = 'trigger' AND name GLOB 'pdfExport_*'
+                """)
+            for trigger in triggers {
+                try db.execute(sql: "DROP TRIGGER \(trigger.quotedDatabaseIdentifier)")
+            }
+            try db.drop(table: "pdfExportQueue")
+            try db.alter(table: "score") { $0.add(column: "legacyPDFLength", .integer) }
+            try db.execute(sql: """
+                UPDATE score SET legacyPDFLength = (
+                    SELECT baseLength FROM pdfExportState
+                    WHERE scoreID = score.id AND writtenSHA = score.sha256
+                        AND baseLength > 0 AND baseLength < score.fileSize
+                )
+                """)
+            try db.drop(table: "pdfExportState")
+        }
     }
 }

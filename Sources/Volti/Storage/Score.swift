@@ -14,6 +14,8 @@ struct Score: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistab
     var lastPage: Int
     var lastHalf: Int = 0
     var sha256: String
+    /// End of the original bytes in a file previously updated in place by Volti.
+    var legacyPDFLength: Int64?
     var fileSize: Int64
     var modifiedAt: Date
     var dropboxAccountID: String? = nil

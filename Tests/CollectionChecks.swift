@@ -96,3 +96,5 @@ precondition(entries.label(at: 5) == "Movement")
 precondition(entries.label(at: 6) == "Coda · Ending")
 precondition(entries.label(at: 7) == nil)
 print("PASS: seek labels include range ends, overlapping sections and matching starts")
+
+try checkPDFMigrations()

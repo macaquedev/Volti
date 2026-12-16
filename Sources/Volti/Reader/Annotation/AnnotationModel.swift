@@ -90,7 +90,6 @@ final class AnnotationModel {
     @ObservationIgnored var onContentChange: () -> Void = {}
     @ObservationIgnored var onSessionChange: () -> Void = {}
     @ObservationIgnored var onToolChange: () -> Void = {}
-    @ObservationIgnored var onEditingChange: (Bool) -> Void = { _ in }
     @ObservationIgnored weak var undoManager: UndoManager?
     @ObservationIgnored var clearCanvas: () -> Void = {}
     @ObservationIgnored var reloadLiveDrawing: () -> Void = {}
@@ -199,7 +198,6 @@ final class AnnotationModel {
         sessionTouchedImages = []
         sessionTouchedMarkPages = []
         isEditing = true
-        onEditingChange(true)
         prepare(page: page)
         onSessionChange()
     }
@@ -251,7 +249,6 @@ final class AnnotationModel {
         if saving { persistDrawings() } else { revertSession() }
         discardEmptyAutoLayers()
         isEditing = false
-        onEditingChange(false)
         showsLayers = false
         showsStampPanel = false
         isRulerActive = false

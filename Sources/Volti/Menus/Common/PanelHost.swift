@@ -3,6 +3,7 @@ import SwiftUI
 struct PanelHost: View {
     @Environment(ShellModel.self) private var shell
     @Environment(LibraryModel.self) private var library
+    @State private var delivery: PDFDelivery?
 
     var body: some View {
         ZStack {
@@ -23,6 +24,7 @@ struct PanelHost: View {
                     .transition(.move(edge: .bottom))
             }
         }
+        .background(PDFDeliveryPresenter(delivery: $delivery))
     }
 
     @ViewBuilder
@@ -55,7 +57,7 @@ struct PanelHost: View {
             DashboardScreen()
                 .panelSurface()
         case .share(let score):
-            ShareSheetFrame { ShareSheet(score: score) }
+            ShareSheetFrame { ShareSheet(score: score, delivery: $delivery) }
         case .tool(.piano):
             PianoTool()
                 .panelSurface()
@@ -87,10 +89,10 @@ struct ShareSheetFrame<Content: View>: View {
         GeometryReader { proxy in
             content()
                 .frame(maxWidth: .infinity)
-                .frame(height: proxy.size.height * 0.54)
+                .frame(height: proxy.size.height * 0.54 + 20)
                 .background(Theme.panel.card, in: RoundedRectangle(cornerRadius: 36, style: .continuous))
                 .padding(.horizontal, 44)
-                .padding(.bottom, 20)
+                .padding(.bottom, 10)
                 .frame(maxHeight: .infinity, alignment: .bottom)
         }
         .panelSurface()

@@ -208,7 +208,7 @@ struct CropScreen: View {
         let pixels = CGSize(width: 1500, height: (1500 / renderer.pageAspect(of: page)).rounded())
         let requested = page
         let loaded = await ThumbnailCache.shared.thumbnail(
-            for: app.store.fileURL(for: score), key: "\(score.sha256)-p\(page)", size: pixels, page: page)
+            for: app.store.pdfSource(for: score), key: "\(score.sha256)-p\(page)", size: pixels, page: page)
         guard requested == page, !Task.isCancelled else { return }
         image = loaded
         if !locked { autoCrop() }
@@ -265,11 +265,11 @@ struct CropScreen: View {
         guard let renderer = reader.renderer else { return }
         batchRunning = true
         defer { batchRunning = false }
-        let score = reader.score, url = app.store.fileURL(for: score)
+        let score = reader.score, source = app.store.pdfSource(for: score)
         for index in 0..<reader.physicalPageCount where !staged.isCropped(index) {
             let pixels = CGSize(width: 1500, height: (1500 / renderer.pageAspect(of: index)).rounded())
             guard let rendered = await ThumbnailCache.shared.thumbnail(
-                for: url, key: "\(score.sha256)-p\(index)", size: pixels, page: index),
+                for: source, key: "\(score.sha256)-p\(index)", size: pixels, page: index),
                 let found = CropDetector.contentRect(of: rendered, sensitivity: 0.5) else { continue }
             staged.crops[index] = found
         }

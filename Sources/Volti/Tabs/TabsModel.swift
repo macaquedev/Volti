@@ -127,7 +127,7 @@ final class TabsModel {
         preloadTask = Task { [weak self] in
             for target in wanted {
                 guard let id = target.id, self?.preloaded[id] == nil else { continue }
-                guard let renderer = await PageRenderer.load(url: store.fileURL(for: target)) else { continue }
+                guard let renderer = await PageRenderer.load(source: store.pdfSource(for: target)) else { continue }
                 guard !Task.isCancelled, let self else { return }
                 preloaded[id] = renderer
                 _ = await renderer.preview(index: 0, pixelSize: Self.previewWarmSize)
@@ -141,7 +141,7 @@ final class TabsModel {
 
     private func makeModel(_ score: Score, queue: PlaybackQueue<Score>, startPage: Int?) -> ReaderModel {
         let model = ReaderModel(
-            score: score, url: store.fileURL(for: score), queue: queue, startPage: startPage,
+            score: score, source: store.pdfSource(for: score), queue: queue, startPage: startPage,
             renderer: score.id.flatMap { preloaded[$0] })
         preload(queue)
         if let id = score.id {
@@ -152,7 +152,7 @@ final class TabsModel {
                 self?.onPageTurn()
             }
         }
-        model.attach(storage: ReaderStorage(dbQueue: store.dbQueue, pdfSync: store.pdfSync))
+        model.attach(storage: ReaderStorage(dbQueue: store.dbQueue))
         model.onToggleControls = { [shell] in shell.toggleControls() }
         model.onShowDisplayOptions = { [shell] in shell.showDisplayOptionsFromPage() }
         model.onAnnotate = { [shell] in shell.dismissMenu() }

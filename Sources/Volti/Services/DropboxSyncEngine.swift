@@ -102,8 +102,7 @@ struct DropboxSyncEngine: Sendable {
     private func adoptMatchingLocalFile(_ remote: DropboxEntry) async throws -> Bool {
         guard let remoteHash = remote.contentHash else { return false }
         for score in try await store.scoresWithoutOrigin() {
-            let original = try await store.originalLength(of: score)
-            guard score.fileSize == remote.size || original == remote.size,
+            guard score.fileSize == remote.size || score.legacyPDFLength == remote.size,
                   let hashes = try? await store.contentHashes(of: score), hashes.contains(remoteHash), let id = score.id
             else { continue }
             try await store.linkOrigin(scoreID: id, accountID: accountID, remote: remote)
