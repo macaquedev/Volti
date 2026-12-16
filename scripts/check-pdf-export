@@ -170,6 +170,30 @@ def edit(path):
         assert doc[0].get_pixmap().pixel(100, 100) == (255, 255, 255)
 
 
+def edit_reimport(path):
+    """A previous Volti export and this library's overlay are independent."""
+    with pdf.open(path) as doc:
+        page = doc[0]
+        before = objects(doc)
+        layers = doc.get_ocgs()
+        ink = [a for a in page.annots() if a.type[1] == "Ink" and layers[a.get_oc()]["name"] == "Fresh ink"]
+        assert len(ink) == 4 and ink[0].get_oc() != ink[2].get_oc()
+        original, sibling, new, other = ink
+        assert original.vertices == new.vertices and sibling.vertices == other.vertices
+        changed, removed = original.info["id"], new.info["id"]
+        original.set_colors(stroke=(0, 1, 0))
+        original.update()
+        page.delete_annot(new)
+        doc.saveIncr()
+    validate(path)
+    with pdf.open(path) as doc:
+        after = objects(doc)
+        assert set(before) - set(after) == {removed}
+        assert {name for name in after if before[name] != after[name]} == {changed}
+        page = doc[0]
+        assert page.load_annot(changed).colors["stroke"] == [0, 1, 0]
+
+
 def edit_like_okular(path):
     """Okular replaces /Border and discards /AP, leaving any /BS intact."""
     with pdf.open(path) as doc:
@@ -200,7 +224,9 @@ def main():
                 source = root / "compressed.pdf"
             output = root / f"export-{compressed}.pdf"
             export(binary, source, output)
-            export(binary, output, root / f"repeat-{compressed}.pdf")
+            repeated = root / f"repeat-{compressed}.pdf"
+            export(binary, output, repeated)
+            edit_reimport(repeated)
             check_visibility(output)
             editable = root / f"edit-{compressed}.pdf"
             shutil.copyfile(output, editable)

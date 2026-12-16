@@ -16,9 +16,16 @@ struct PDFSource: Sendable {
     let sha256: String
 
     func data() throws -> Data {
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
-        guard let length = legacyLength, length > 0, length < data.count,
-              SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == sha256 else { return data }
+        // File names can be reused between a scan and a share. Verify the
+        // snapshot we will actually send, without a mutable file mapping.
+        let data = try Data(contentsOf: url, options: .uncached)
+        guard SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == sha256 else {
+            throw CocoaError(.fileReadUnknown, userInfo: [
+                NSLocalizedDescriptionKey: "The score changed on disk. Rescan the library and try again."
+            ])
+        }
+        guard let length = legacyLength else { return data }
+        guard length > 0, length < data.count else { throw CocoaError(.fileReadCorruptFile) }
         return data.prefix(Int(length))
     }
 
