@@ -137,7 +137,11 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         }
         model.undoManager = canvas.undoManager
         model.clearCanvas = { [weak self] in self?.replaceDrawing(PKDrawing()) }
-        model.commitLiveEdits = { [weak self] in self?.commitSelection() }
+        model.reloadLiveDrawing = { [weak self] in self?.loadDrawing() }
+        model.commitLiveEdits = { [weak self] in
+            self?.finishInlineEdit()
+            self?.commitSelection()
+        }
         let names: [Notification.Name] = [.NSUndoManagerDidCloseUndoGroup, .NSUndoManagerDidUndoChange, .NSUndoManagerDidRedoChange]
         undoObservers = names.map { name in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
@@ -278,7 +282,8 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         }
         let path = PKStrokePath(controlPoints: controlPoints, creationDate: Date())
         var drawing = canvas.drawing
-        drawing.strokes.append(PKStroke(ink: tool.ink, path: path))
+        let ink = model.selectedPreset?.kind == .pen ? PKInk(.pen, color: tool.color) : tool.ink
+        drawing.strokes.append(PKStroke(ink: ink, path: path))
         replaceDrawing(drawing)
     }
 
@@ -352,9 +357,28 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
 
     // MARK: PKCanvasViewDelegate
 
+    private var fixedPenStart: Int?
+
+    func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
+        let ink = canvasView.tool as? PKInkingTool
+        fixedPenStart = model.selectedPreset?.kind == .pen && ink?.ink.inkType == .monoline
+            ? canvasView.drawing.strokes.count : nil
+    }
+
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         guard !isLoading else { return }
-        model.setDrawing(canvasView.drawing.transformed(using: toPage), layerID: layerID, page: page)
+        var drawing = canvasView.drawing
+        // Monoline is reserved for highlighters in the stored drawing. Keep the
+        // fixed width samples of the new pen stroke while restoring its ink type.
+        if let start = fixedPenStart, drawing.strokes.count > start {
+            fixedPenStart = nil
+            for index in start..<drawing.strokes.count {
+                let ink = drawing.strokes[index].ink
+                if ink.inkType == .monoline { drawing.strokes[index].ink = PKInk(.pen, color: ink.color) }
+            }
+            setDrawingSilently(drawing)
+        }
+        model.setDrawing(drawing.transformed(using: toPage), layerID: layerID, page: page)
     }
 
     private func replaceDrawing(_ drawing: PKDrawing, undoingTo original: PKDrawing? = nil) {

@@ -41,6 +41,13 @@ struct AnnotationImageRecord: Codable, FetchableRecord, PersistableRecord {
     var data: Data
 }
 
+/// forScore's text fonts: a family and one of its named styles.
+enum TextFont {
+    static let defaultFamily = "Helvetica"
+    static let defaultStyle = "Regular"
+
+}
+
 struct AnnotationMark: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistableRecord {
     static let databaseTableName = "annotationMark"
 
@@ -178,6 +185,25 @@ struct AnnotationStore: Sendable {
                 copy.id = nil
                 try copy.insert(db)
                 return copy
+            }
+        }
+    }
+
+    /// Replace a single page atomically. Pasted marks arrive without IDs. Restored
+    /// marks keep theirs so earlier undo actions continue to address the same marks.
+    func writeLayerPage(_ key: DrawingKey, drawing: Data?, image: Data?, marks: [AnnotationMark]) throws -> [AnnotationMark] {
+        try dbQueue.write { db in
+            try AnnotationDrawingRecord.filter(Column("layerID") == key.layerID && Column("page") == key.page).deleteAll(db)
+            try AnnotationImageRecord.filter(Column("layerID") == key.layerID && Column("page") == key.page).deleteAll(db)
+            try AnnotationMark.filter(Column("layerID") == key.layerID && Column("page") == key.page).deleteAll(db)
+            if let drawing { try AnnotationDrawingRecord(layerID: key.layerID, page: key.page, data: drawing).insert(db) }
+            if let image { try AnnotationImageRecord(layerID: key.layerID, page: key.page, data: image).insert(db) }
+            return try marks.map { mark in
+                var updated = mark
+                updated.layerID = key.layerID
+                updated.page = key.page
+                try updated.insert(db)
+                return updated
             }
         }
     }

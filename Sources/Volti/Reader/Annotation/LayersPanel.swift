@@ -119,6 +119,17 @@ struct LayersPanel: View {
         let isActive = layer.id == annotations.activeLayerID
         return LayerRow(layer: layer, annotations: annotations, isActive: isActive)
             .listRowInsets(EdgeInsets(top: 0, leading: LayersMetrics.leading, bottom: 0, trailing: 14))
+            .contextMenu {
+                Button("Copy", systemImage: "doc.on.doc") { annotations.copyLayer(layer) }
+                if annotations.canPasteLayer {
+                    Button("Paste on Top", systemImage: "doc.on.clipboard") { annotations.pasteLayer(layer, replacing: false) }
+                    Button("Replace", systemImage: "arrow.triangle.2.circlepath") { annotations.pasteLayer(layer, replacing: true) }
+                }
+                Button("Clear Page", systemImage: "eraser", role: .destructive) { annotations.clearLayer(layer) }
+                Menu("Delete Layer…", systemImage: "trash") {
+                    Button("Delete Layer", role: .destructive) { annotations.delete(layer) }
+                }
+            }
             .listRowBackground(isActive ? Theme.panel.control : Theme.panel.sidebar)
             .listRowSeparatorTint(Theme.panel.hairline)
     }

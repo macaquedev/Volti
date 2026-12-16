@@ -69,3 +69,5 @@ let month = UsageGoal.Period.month.interval(previous: false, now: now, calendar:
 precondition(lastMonth.end == month.start && lastMonth.duration == 29 * 86400)
 precondition(UsageGoal.Period.allTime.interval(previous: false) == nil)
 print("PASS: leap month boundaries and all-time usage beyond 90 days")
+
+try checkLayers()

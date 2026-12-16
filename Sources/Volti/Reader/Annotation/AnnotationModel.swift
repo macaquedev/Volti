@@ -93,6 +93,7 @@ final class AnnotationModel {
     @ObservationIgnored var onEditingChange: (Bool) -> Void = { _ in }
     @ObservationIgnored weak var undoManager: UndoManager?
     @ObservationIgnored var clearCanvas: () -> Void = {}
+    @ObservationIgnored var reloadLiveDrawing: () -> Void = {}
     @ObservationIgnored var commitLiveEdits: () -> Void = {}
 
     init(scoreID: Int64, store: AnnotationStore) {
@@ -646,6 +647,77 @@ final class AnnotationModel {
         layers[index].isVisible.toggle()
         save([layers[index]])
         onContentChange()
+    }
+
+    @Observable
+    private final class LayerClipboard {
+        var content: LayerContent?
+    }
+    private static let layerClipboard = LayerClipboard()
+    var canPasteLayer: Bool { Self.layerClipboard.content != nil }
+
+    private func currentContents(_ key: DrawingKey) -> LayerContent? {
+        let image = decodedImage(key)
+        guard image != nil || !hasImage(key) else { return nil }
+        return LayerContent(image: image, drawing: drawings[key], marks: marks(layerID: key.layerID, page: key.page))
+    }
+
+    func copyLayer(_ layer: AnnotationLayer) {
+        guard let id = layer.id else { return }
+        commitLiveEdits()
+        Self.layerClipboard.content = currentContents(DrawingKey(layerID: id, page: editingPage))
+    }
+
+    func pasteLayer(_ layer: AnnotationLayer, replacing: Bool) {
+        guard let id = layer.id, var pasted = Self.layerClipboard.content else { return }
+        let key = DrawingKey(layerID: id, page: editingPage)
+        commitLiveEdits()
+        for index in pasted.marks.indices { pasted.marks[index].id = nil }
+        if !replacing {
+            guard let existing = currentContents(key) else { return }
+            pasted.marks = existing.marks + pasted.marks
+            pasted.drawing = PKDrawing(strokes: (existing.drawing?.strokes ?? []) + (pasted.drawing?.strokes ?? []))
+            if let base = existing.image, let overlay = pasted.image {
+                guard let merged = RasterImage.edited(base, { context in
+                    context.drawUpright(overlay, in: AnnotationRenderer.imageRect(overlay, width: CGFloat(base.width)))
+                }) else { return }
+                pasted.image = merged
+            } else if pasted.image == nil {
+                pasted.image = existing.image
+            }
+        }
+        replaceContent(pasted, at: key)
+    }
+
+    func clearLayer(_ layer: AnnotationLayer) {
+        guard let id = layer.id else { return }
+        commitLiveEdits()
+        replaceContent(LayerContent(image: nil, drawing: nil, marks: []),
+                       at: DrawingKey(layerID: id, page: editingPage))
+    }
+
+    private func replaceContent(_ contents: LayerContent, at key: DrawingKey) {
+        guard layers.contains(where: { $0.id == key.layerID }), let previous = currentContents(key) else { return }
+        let png = contents.image.flatMap(RasterImage.encodePNG)
+        guard contents.image == nil || png != nil else { return }
+        do {
+            let inserted = try store.writeLayerPage(key, drawing: Self.inkData(contents.drawing),
+                                                    image: png, marks: contents.marks)
+            marks.removeAll { $0.layerID == key.layerID && $0.page == key.page }
+            marks.append(contentsOf: inserted)
+        } catch { report(error); return }
+        sessionTouchedMarkPages.insert(key.page)
+        sessionTouchedDrawings.insert(key)
+        sessionTouchedImages.insert(key)
+        unsavedImages.remove(key)
+        unsavedDrawings.remove(key)
+        drawings[key] = contents.drawing
+        invalidateImage(key)
+        imageData[key] = png
+        if let image = contents.image { cache(image, key: key) }
+        if activeLayerID == key.layerID && editingPage == key.page { reloadLiveDrawing() }
+        registerUndo { $0.replaceContent(previous, at: key) }
+        marksChanged()
     }
 
     func duplicate(_ layer: AnnotationLayer) {

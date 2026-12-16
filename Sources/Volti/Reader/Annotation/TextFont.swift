@@ -1,10 +1,6 @@
 import UIKit
 
-/// forScore's text fonts: a family and one of its named styles.
-enum TextFont {
-    static let defaultFamily = "Helvetica"
-    static let defaultStyle = "Regular"
-
+extension TextFont {
     static let families = [
         "American Typewriter", "Arial", "Arial Rounded MT Bold", "Baskerville", "Bodoni 72", "Bradley Hand",
         "Chalkboard SE", "Chalkduster", "Cochin", "Copperplate", "Courier", "Didot", "Euphemia UCAS", "Futura",
