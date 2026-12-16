@@ -16,6 +16,13 @@ struct ChromeLayer: View {
         return shell.controlsVisible && !settings.performanceMode
     }
 
+    /// forScore floats the next queued title top right on the last page while the controls are hidden.
+    private var upNextToast: String? {
+        guard !showsReadingChrome, !shell.showsDisplayOptions, editingAnnotations == nil, settings.upNext,
+              let model = tabs.active, model.currentPage >= model.pageCount - 1 else { return nil }
+        return model.nextInQueue?.title
+    }
+
     private var showsUtilityPanel: Bool { showsReadingChrome && shell.menu == .audio }
 
     private var state: ChromeState {
@@ -43,6 +50,17 @@ struct ChromeLayer: View {
                 if let model = tabs.active, showsReadingChrome || (settings.keepSeekBarVisible && !shell.showsDisplayOptions) {
                     SeekBar(model: model).transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+            }
+            if let title = upNextToast {
+                Text("Up next: \(title)")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16).padding(.vertical, 7)
+                    .background(Color.black.opacity(0.6), in: Capsule())
+                    .padding(.top, -2).padding(.trailing, 11)
+                    .allowsHitTesting(false)
+                    .transition(.opacity)
+                    .accessibilityIdentifier("toast.upNext")
             }
             if let annotations = editingAnnotations, let reader = tabs.active {
                 VStack(spacing: 0) {
