@@ -111,9 +111,16 @@ struct DockedSidebarInset: ViewModifier {
         }
     }
 
+    private var bottomInset: CGFloat {
+        if case .tool(.piano) = shell.panels.panel { return PianoTool.dockedHeight }
+        return 0
+    }
+
     func body(content: Content) -> some View {
         content
             .padding(.leading, inset)
+            .padding(.bottom, bottomInset)
             .animation(Motion.sidebar(opening: inset > 0), value: inset)
+            .animation(.easeInOut(duration: 0.25), value: bottomInset)
     }
 }

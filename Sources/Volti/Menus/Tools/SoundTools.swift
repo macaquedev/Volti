@@ -45,6 +45,7 @@ struct PianoTool: View {
     private static let visibleWhites = 20
     private static let stripHeight: CGFloat = 42
     private static let keysHeight: CGFloat = 258
+    static let dockedHeight = stripHeight + keysHeight
 
     var body: some View {
         VStack(spacing: 0) {
