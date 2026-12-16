@@ -27,7 +27,7 @@ struct ScoreListView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SidebarTopBar(identifier: "scores", onBack: onBack, isEditing: $isEditing) {
+            SidebarTopBar(identifier: "scores", onBack: onBack, isEditing: $isEditing, moreIsHighlighted: filter.isActive) {
                 if isEditing { editActions } else { viewActions }
             }
             if showsGrid { grid } else { list }
@@ -236,10 +236,16 @@ struct ScoreListView: View {
             }
         }
         Section("Filters") {
-            Button { shell.present(.filters) } label: {
-                Label(filter.isActive ? "Filters (On)" : "Filters", systemImage: "line.3.horizontal.decrease.circle")
+            if filter.isActive {
+                Button("Edit", systemImage: "ellipsis") { shell.present(.filters, keepingMenu: true) }
+                    .accessibilityIdentifier("menu.scores.filters")
+                Button("Reset", systemImage: "xmark.square", role: .destructive) { shell.panels.scoreFilter = ScoreFilter() }
+            } else {
+                Button("Filters", systemImage: "line.3.horizontal.decrease.circle") {
+                    shell.present(.filters, keepingMenu: true)
+                }
+                .accessibilityIdentifier("menu.scores.filters")
             }
-            .accessibilityIdentifier("menu.scores.filters")
         }
         LayoutMenuSection(selection: $state.layout)
     }

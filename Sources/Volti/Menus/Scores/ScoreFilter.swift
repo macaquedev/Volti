@@ -1,27 +1,14 @@
 import Foundation
 
+/// The Scores-menu and Search filter: forScore's include/exclude rules, plus a snapshot of which
+/// setlists each score is in so rules on the Setlists category can be evaluated per score.
 struct ScoreFilter: Equatable {
-    var composers: Set<String> = []
-    var genres: Set<String> = []
-    var tags: Set<String> = []
-    var labels: Set<String> = []
-    var minimumRating = 0
-    var difficulties: Set<Int> = []
-    var keys: Set<String> = []
+    var rules = SetlistContentFilter()
+    var setlistTitlesByScore: [Int64: [String]] = [:]
 
-    var isActive: Bool { self != ScoreFilter() }
+    var isActive: Bool { rules.isActive }
 
     func matches(_ score: Score) -> Bool {
-        Self.overlaps(composers, score.composerList)
-            && Self.overlaps(genres, score.genreList)
-            && Self.overlaps(tags, score.tagList)
-            && Self.overlaps(labels, score.labelList)
-            && score.rating >= minimumRating
-            && (difficulties.isEmpty || difficulties.contains(score.difficulty))
-            && (keys.isEmpty || score.musicalKey.map(keys.contains) == true)
-    }
-
-    private static func overlaps(_ wanted: Set<String>, _ values: [String]) -> Bool {
-        wanted.isEmpty || values.contains(where: wanted.contains)
+        !rules.isActive || rules.matches(score, setlistTitles: setlistTitlesByScore[score.id ?? 0] ?? [])
     }
 }

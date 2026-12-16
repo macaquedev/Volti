@@ -31,9 +31,9 @@ struct PanelHost: View {
         case .bookmark(let draft):
             CenteredCard(width: 580, height: 650) { BookmarkCard(draft: draft) }
         case .filters:
-            CenteredCard(width: 520, height: 700) { FiltersCard() }
+            CenteredCard(width: 580, height: 658) { SetlistFiltersCard(target: .scores) }
         case .setlistFilters:
-            CenteredCard(width: 580, height: 658) { SetlistFiltersCard() }
+            CenteredCard(width: 580, height: 658) { SetlistFiltersCard(target: .setlistContents) }
         case .tool(.rearrange):
             RearrangeScreen()
                 .panelSurface()

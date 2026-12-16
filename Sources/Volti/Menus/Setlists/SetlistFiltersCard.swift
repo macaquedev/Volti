@@ -2,6 +2,9 @@ import SwiftUI
 
 /// forScore's setlist Filters card: a list of rules, and a New Filter page that builds one.
 struct SetlistFiltersCard: View {
+    enum Target { case scores, setlistContents }
+
+    let target: Target
     @Environment(ShellModel.self) private var shell
     @Environment(LibraryModel.self) private var library
     @State private var draft = SetlistContentFilter()
@@ -15,7 +18,7 @@ struct SetlistFiltersCard: View {
             if building == nil { listPage } else { builderPage }
         }
         .cardPage()
-        .onAppear { draft = shell.setlistsMenu.contentFilter }
+        .onAppear { draft = target == .scores ? shell.panels.scoreFilter.rules : shell.setlistsMenu.contentFilter }
     }
 
     private var listPage: some View {
@@ -25,7 +28,12 @@ struct SetlistFiltersCard: View {
                     .accessibilityIdentifier("menu.setlistFilters.cancel")
             } trailing: {
                 FilledCheckButton(label: "Apply") {
-                    shell.setlistsMenu.contentFilter = draft
+                    switch target {
+                    case .scores:
+                        shell.panels.scoreFilter = ScoreFilter(rules: draft, setlistTitlesByScore: library.setlistTitlesByScore())
+                    case .setlistContents:
+                        shell.setlistsMenu.contentFilter = draft
+                    }
                     shell.dismissPanel()
                 }
                 .accessibilityIdentifier("menu.setlistFilters.apply")
