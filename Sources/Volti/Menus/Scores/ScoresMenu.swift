@@ -40,6 +40,8 @@ private struct CategoryListView: View {
     @Environment(ShellModel.self) private var shell
     @Environment(LibraryModel.self) private var library
     @State private var query = ""
+    @State private var isEditing = false
+    @State private var selection: Set<String> = []
 
     private var rows: [(name: String, count: Int)] {
         var counts: [String: Int] = [:]
@@ -56,8 +58,11 @@ private struct CategoryListView: View {
     var body: some View {
         @Bindable var state = shell.scoresMenu
         VStack(spacing: 0) {
-            SidebarTopBar(identifier: "scores", isEditing: nil) {
-                LayoutMenuSection(selection: $state.layout)
+            SidebarTopBar(identifier: "scores", isEditing: $isEditing, showsMoreWhenIdle: false) {
+                Section {
+                    Button("Select All", systemImage: "checkmark.circle") { selection = Set(rows.map(\.name)) }
+                    Button("Select None", systemImage: "circle") { selection = [] }
+                }
             }
             List {
                 VStack(alignment: .leading, spacing: 16) {
@@ -72,8 +77,15 @@ private struct CategoryListView: View {
                 .panelListRow(insetLeading: 20)
 
                 ForEach(rows, id: \.name) { row in
-                    Button { state.path.append(CategoryRoute(segment: segment, name: row.name)) } label: {
+                    Button {
+                        if isEditing {
+                            if !selection.insert(row.name).inserted { selection.remove(row.name) }
+                        } else {
+                            state.path.append(CategoryRoute(segment: segment, name: row.name))
+                        }
+                    } label: {
                         HStack {
+                            if isEditing { SelectionCircle(isSelected: selection.contains(row.name)).padding(.trailing, 14) }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(row.name).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
                                 Text(row.count == 1 ? "1 Item" : "\(row.count) Items")
@@ -81,9 +93,11 @@ private struct CategoryListView: View {
                             }
                             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                             Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(Theme.panel.tertiaryText)
+                            if !isEditing {
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 15, weight: .semibold))
+                                    .foregroundStyle(Theme.panel.tertiaryText)
+                            }
                         }
                         .padding(.vertical, 8)
                         .contentShape(Rectangle())
@@ -107,6 +121,8 @@ private struct CategoryListView: View {
         }
         .overlay(alignment: .bottom) { ScoresBottomBar() }
         .toolbar(.hidden, for: .navigationBar)
+        .onChange(of: isEditing) { if !isEditing { selection = [] } }
+        .onChange(of: segment) { isEditing = false }
     }
 
     private var emptyText: String {

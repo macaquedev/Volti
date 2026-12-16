@@ -5,7 +5,10 @@ struct SidebarTopBar<MoreMenu: View>: View {
     let identifier: String
     var onBack: (() -> Void)?
     var isEditing: Binding<Bool>?
+    var showsMoreWhenIdle = true
     @ViewBuilder let moreMenu: () -> MoreMenu
+
+    private var showsMore: Bool { showsMoreWhenIdle || isEditing?.wrappedValue == true }
 
     var body: some View {
         HStack {
@@ -15,19 +18,21 @@ struct SidebarTopBar<MoreMenu: View>: View {
             }
             Spacer()
             HStack(spacing: 0) {
-                Menu {
-                    moreMenu()
-                } label: {
-                    Image(systemName: isEditing?.wrappedValue == true ? "chevron.down.circle" : "ellipsis.circle")
-                        .font(.system(size: 22, weight: .regular))
-                        .foregroundStyle(Theme.panel.primaryText)
-                        .frame(width: 52, height: 44)
-                        .contentShape(Rectangle())
+                if showsMore {
+                    Menu {
+                        moreMenu()
+                    } label: {
+                        Image(systemName: isEditing?.wrappedValue == true ? "chevron.down.circle" : "ellipsis.circle")
+                            .font(.system(size: 22, weight: .regular))
+                            .foregroundStyle(Theme.panel.primaryText)
+                            .frame(width: 52, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .menuOrder(.fixed)
+                    .tint(Theme.panel.primaryText)
+                    .accessibilityLabel(isEditing?.wrappedValue == true ? "Actions" : "More")
+                    .accessibilityIdentifier("menu.\(identifier).more")
                 }
-                .menuOrder(.fixed)
-                .tint(Theme.panel.primaryText)
-                .accessibilityLabel(isEditing?.wrappedValue == true ? "Actions" : "More")
-                .accessibilityIdentifier("menu.\(identifier).more")
                 if let isEditing {
                     Button {
                         withAnimation(Motion.editToggle) { isEditing.wrappedValue.toggle() }
@@ -35,7 +40,7 @@ struct SidebarTopBar<MoreMenu: View>: View {
                         Image(systemName: "list.bullet")
                             .font(.system(size: 21, weight: .medium))
                             .foregroundStyle(isEditing.wrappedValue ? Theme.status.destructive : Theme.panel.primaryText)
-                            .frame(width: 52, height: 44)
+                            .frame(width: showsMore ? 52 : 44, height: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -43,7 +48,7 @@ struct SidebarTopBar<MoreMenu: View>: View {
                     .accessibilityIdentifier("menu.editMode")
                 }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, showsMore ? 6 : 0)
             .background(Theme.panel.floatingControl, in: Capsule())
         }
         .padding(.horizontal, 12)
@@ -83,8 +88,8 @@ struct SegmentItem<ID: Hashable>: Identifiable {
 extension Image {
     /// forScore's Tags glyph: two side-by-side rings that overlap, which SF Symbols lacks.
     static let overlappingRings: Image = {
-        let size = CGSize(width: 24, height: 16)
-        let lineWidth: CGFloat = 1.6
+        let size = CGSize(width: 18, height: 12)
+        let lineWidth: CGFloat = 1.3
         let diameter = size.height - lineWidth
         let rendered = UIGraphicsImageRenderer(size: size).image { _ in
             for x in [lineWidth / 2, size.width - lineWidth / 2 - diameter] {
@@ -136,10 +141,10 @@ struct SidebarBottomBar<Leading: View>: View {
 
     var body: some View {
         let panels = shell.panels
-        HStack(spacing: 14) {
+        HStack(spacing: 13) {
             Spacer(minLength: 0)
             leading()
-            HStack(spacing: 0) {
+            HStack(spacing: 17) {
                 Button {
                     withAnimation(Motion.sidebarDock) { panels.sidebarDocked.toggle() }
                 } label: {
@@ -153,10 +158,11 @@ struct SidebarBottomBar<Leading: View>: View {
                 .accessibilityIdentifier("menu.sidebarToggle")
                 ResizeGrip()
             }
-            .padding(.horizontal, 4)
+            .padding(.trailing, 5)
             .glassCapsule()
         }
         .padding(.leading, 12)
+        .padding(.trailing, 11)
         .padding(.bottom, 6)
         .panelSurface()
     }
