@@ -68,10 +68,10 @@ enum Inflate {
             isFinal = try reader.bits(1) == 1
             switch try reader.bits(2) {
             case 0: try stored(&reader, &output)
-            case 1: try block(&reader, &output, fixedLiterals, fixedDistances)
+            case 1: try block(&reader, &output, fixedLiterals, fixedDistances, expectedSize)
             case 2:
                 let (literals, distances) = try dynamicTables(&reader)
-                try block(&reader, &output, literals, distances)
+                try block(&reader, &output, literals, distances, expectedSize)
             default: throw PlistError(message: "bad deflate block")
             }
             guard output.count <= expectedSize else { throw PlistError(message: "deflate output exceeds declared size") }
@@ -128,10 +128,11 @@ enum Inflate {
         return (Huffman(lengths: Array(lengths[..<literalCount])), Huffman(lengths: Array(lengths[literalCount...])))
     }
 
-    private static func block(_ reader: inout Reader, _ output: inout [UInt8], _ literals: Huffman, _ distances: Huffman) throws {
+    private static func block(_ reader: inout Reader, _ output: inout [UInt8], _ literals: Huffman, _ distances: Huffman, _ limit: Int) throws {
         while true {
             let symbol = try reader.decode(literals)
             if symbol < 256 {
+                guard output.count < limit else { throw PlistError(message: "deflate literal exceeds size") }
                 output.append(UInt8(symbol))
             } else if symbol == 256 {
                 return
@@ -143,6 +144,7 @@ enum Inflate {
                 guard distanceIndex < distanceBase.count else { throw PlistError(message: "bad deflate distance") }
                 let distance = distanceBase[distanceIndex] + (try reader.bits(distanceExtra[distanceIndex]))
                 guard distance <= output.count else { throw PlistError(message: "deflate distance too far") }
+                guard length <= limit - output.count else { throw PlistError(message: "deflate run exceeds size") }
                 for _ in 0..<length { output.append(output[output.count - distance]) }
             }
         }

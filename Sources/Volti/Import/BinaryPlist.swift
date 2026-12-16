@@ -61,14 +61,23 @@ struct BinaryPlist {
     private let offsets: [Int]
     private var cache: [Int: PlistValue] = [:]
 
-    static func parse(_ data: Data) throws -> PlistValue {
-        var plist = try BinaryPlist(bytes: [UInt8](data))
+    // Bound both offset-table entries and decoded payloads. Multiple offsets may
+    // point into the same bytes, so the input length alone is insufficient.
+    private let maxStringBytes: Int
+    private var remainingBytes: Int
+    private var remainingReferences: Int
+
+    static func parse(_ data: Data, maxObjects: Int = .max, maxStringBytes: Int = .max) throws -> PlistValue {
+        var plist = try BinaryPlist(bytes: [UInt8](data), maxObjects: maxObjects, maxStringBytes: maxStringBytes)
         return try plist.object(at: plist.top, depth: 0)
     }
 
     private let top: Int
 
-    private init(bytes: [UInt8]) throws {
+    private init(bytes: [UInt8], maxObjects: Int, maxStringBytes: Int) throws {
+        self.maxStringBytes = maxStringBytes
+        remainingBytes = bytes.count
+        remainingReferences = min(bytes.count, maxObjects)
         guard bytes.count > Self.magic.count + 32, Array(bytes.prefix(Self.magic.count)) == Self.magic else {
             throw PlistError(message: "not a binary property list")
         }
@@ -80,7 +89,7 @@ struct BinaryPlist {
         let count = try Self.integer(bytes, at: trailer + 8, size: 8)
         top = try Self.integer(bytes, at: trailer + 16, size: 8)
         let tableStart = try Self.integer(bytes, at: trailer + 24, size: 8)
-        guard count > 0, count <= bytes.count, tableStart >= 0, tableStart + count * offsetSize <= trailer else {
+        guard count > 0, count <= maxObjects, count <= bytes.count, tableStart >= 0, tableStart + count * offsetSize <= trailer else {
             throw PlistError(message: "bad plist offset table")
         }
         let width = offsetSize
@@ -89,7 +98,7 @@ struct BinaryPlist {
     }
 
     private static func integer(_ bytes: [UInt8], at offset: Int, size: Int) throws -> Int {
-        guard offset >= 0, offset + size <= bytes.count else { throw PlistError(message: "plist read out of range") }
+        guard offset >= 0, size <= 8, offset + size <= bytes.count else { throw PlistError(message: "plist read out of range") }
         var value: UInt64 = 0
         for byte in bytes[offset..<offset + size] { value = value << 8 | UInt64(byte) }
         guard value <= UInt64(Int32.max) * 4 else { throw PlistError(message: "plist integer too large") }
@@ -105,8 +114,11 @@ struct BinaryPlist {
         return value
     }
 
-    private func slice(_ position: Int, _ count: Int) throws -> ArraySlice<UInt8> {
-        guard position >= 0, count >= 0, position + count <= bytes.count else { throw PlistError(message: "plist read out of range") }
+    private mutating func slice(_ position: Int, _ count: Int) throws -> ArraySlice<UInt8> {
+        guard position >= 0, count >= 0, count <= remainingBytes, position + count <= bytes.count else {
+            throw PlistError(message: "plist read out of range")
+        }
+        remainingBytes -= count
         return bytes[position..<position + count]
     }
 
@@ -148,14 +160,21 @@ struct BinaryPlist {
         case 0x4:
             let count = try length(nibble, at: &position)
             value = .data(Data(try slice(position, count)))
-        case 0x5:
+        case 0x5, 0x6:
+            // The share format limits UTF-8 bytes. A single accent can cause the
+            // plist writer to store an otherwise ASCII field entirely in UTF-16.
             let count = try length(nibble, at: &position)
-            value = .string(String(decoding: try slice(position, count), as: UTF8.self))
-        case 0x6:
-            let count = try length(nibble, at: &position)
-            let raw = try slice(position, count * 2)
-            let units = stride(from: raw.startIndex, to: raw.endIndex, by: 2).map { UInt16(raw[$0]) << 8 | UInt16(raw[$0 + 1]) }
-            value = .string(String(decoding: units, as: UTF16.self))
+            guard count <= maxStringBytes else { throw PlistError(message: "plist string too long") }
+            let text: String
+            if marker >> 4 == 0x5 {
+                text = String(decoding: try slice(position, count), as: UTF8.self)
+            } else {
+                let raw = try slice(position, count * 2)
+                let units = stride(from: raw.startIndex, to: raw.endIndex, by: 2).map { UInt16(raw[$0]) << 8 | UInt16(raw[$0 + 1]) }
+                text = String(decoding: units, as: UTF16.self)
+            }
+            guard text.utf8.count <= maxStringBytes else { throw PlistError(message: "plist string too long") }
+            value = .string(text)
         case 0x8:
             value = .uid(try Self.integer(bytes, at: position, size: nibble + 1))
         case 0xA:
@@ -171,6 +190,7 @@ struct BinaryPlist {
                 guard case .string(let key) = try object(at: refs[pair], depth: depth + 1) else {
                     throw PlistError(message: "non-string plist key")
                 }
+                guard map[key] == nil else { throw PlistError(message: "duplicate plist key") }
                 map[key] = try object(at: refs[count + pair], depth: depth + 1)
             }
             value = .dict(map)
@@ -181,8 +201,9 @@ struct BinaryPlist {
         return value
     }
 
-    private func references(at position: Int, count: Int) throws -> [Int] {
-        guard count <= bytes.count else { throw PlistError(message: "bad plist count") }
+    private mutating func references(at position: Int, count: Int) throws -> [Int] {
+        guard count <= remainingReferences else { throw PlistError(message: "bad plist count") }
+        remainingReferences -= count
         return try (0..<count).map { try Self.integer(bytes, at: position + $0 * refSize, size: refSize) }
     }
 }

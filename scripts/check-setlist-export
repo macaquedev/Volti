@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Check .4ss and .4sc output or inspect local .4ss files. Use --reference-score FILE to compare a title-only .4sc."""
+import gzip
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import tempfile
+import uuid
+import xml.etree.ElementTree as ET
+
+
+def archive(raw):
+    # Inspect only plist values and UID references. Never instantiate archived classes.
+    data = plistlib.loads(gzip.decompress(raw))
+    assert data["$archiver"] == "NSKeyedArchiver" and data["$version"] == 100000
+    objects, top = data["$objects"], data["$top"]
+    assert set(top) in ({"setlist"}, {"setlist", "files"})
+
+    def resolve(ref):
+        return objects[ref.data]
+
+    def records(key, prefix):
+        contents = resolve(top[key])
+        assert resolve(contents["$class"])["$classname"] == prefix + "Array"
+        result = []
+        for item in contents["NS.objects"]:
+            row = resolve(item)
+            assert resolve(row["$class"])["$classname"] == prefix + "Dictionary"
+            result.append(dict(zip(map(resolve, row["NS.keys"]), map(resolve, row["NS.objects"]), strict=True)))
+        return result
+
+    rows = records("setlist", "NSMutable")
+    assert len({uuid.UUID(row["Identifier"]) for row in rows}) == len(rows)
+    if "files" in top:
+        files = records("files", "NS")
+        for row, file in zip(rows, files, strict=True):
+            assert file[row["FilePath"] + "|title"] == row["Title"]
+            if "Placeholder" in row:
+                assert file["pdfData"] == b""
+            else:
+                assert file["pdfData"].startswith(b"%PDF-")
+        return rows, files
+    return rows, None
+
+
+def score_fields(path):
+    plist = gzip.decompress(path.read_bytes())
+    assert plist.startswith(b"bplist00")
+    fields = plistlib.loads(plist)
+    assert len(fields) == 2 and fields["pdfData"].startswith(b"%PDF-")
+    return fields
+
+
+def check(tmp, reference=None):
+    root = Path(__file__).resolve().parents[1]
+    src = root / "Sources/Volti"
+    if sys.platform.startswith("linux"):
+        (tmp / "module.modulemap").write_text('module zlib [system] { header "/usr/include/zlib.h" export * link "z" }')
+    sources = [src / "Import" / (name + ".swift") for name in ("Gzip", "Gzip+Encode", "Inflate", "BinaryPlist", "ForScoreMetadata")]
+    sources.append(src / "Storage/MusicalKey.swift")
+    binary = tmp / "check"
+    sources += [src / "Collections" / (name + ".swift") for name in ("SetlistExport", "ForScoreFile")]
+    subprocess.run(["swiftc", "-I", tmp, *sources,
+                    root / "Tests/SetlistExportChecks.swift", "-o", binary], check=True)
+    args = [binary, tmp]
+    if reference:
+        fields = score_fields(reference)
+        title_key = next(key for key in fields if key.endswith("|title"))
+        (tmp / "reference.pdf").write_bytes(fields["pdfData"])
+        args += [title_key.removesuffix("|title"), fields[title_key]]
+    subprocess.run(args, check=True)
+    if reference:
+        assert score_fields(tmp / "rebuilt.4sc") == fields
+        print("PASS: .4sc title, filename and original PDF bytes match", reference.name)
+    title = 'Etude "No. 1" <𝄞> & C♯\'s\nEncore'
+    xml = ET.parse(tmp / "editable").getroot()
+    assert xml.tag == "forScore" and xml.attrib == {"kind": "setlist", "version": "1.0", "title": "A\t&\rB"}
+    assert [item.tag for item in xml] == ["score", "placeholder", "score"]
+    assert xml[1].attrib == {"title": "Cue & Pause"}
+    assert xml[0].attrib == xml[2].attrib == {"title": title, "path": "A & B.pdf"}
+    rows, files = archive((tmp / "include").read_bytes())
+    assert archive((tmp / "most").read_bytes()) == (rows, None)
+    assert [r["Title"] for r in rows] == [title, "Cue & Pause", title]
+    assert rows[0]["FilePath"] == rows[2]["FilePath"] == "A & B.pdf"
+    assert type(rows[1]["Placeholder"]) is int and rows[1]["Placeholder"] == 1
+    assert uuid.UUID(rows[1]["FilePath"]) != uuid.UUID(rows[1]["Identifier"])
+    assert files[0] == files[2] == {"A & B.pdf|title": title, "pdfData": b"%PDF-1.7\n%fixture\n%%EOF"}
+    assert score_fields(tmp / "score.4sc") == files[0]
+    extra = plistlib.loads(gzip.decompress((tmp / "extras.4sc").read_bytes()))
+    extra_rows, extra_files = archive((tmp / "extras.4ss").read_bytes())
+    expected = {"composer": "A, B", "genre": "Classical", "keywords": "Solo", "labels": "Blue",
+                "reference": "Edition", "rating": 2, "difficulty": 3, "bpm": 88, "key": 701, "minutes": 1, "seconds": 23}
+    expected = files[0] | {"A & B.pdf|" + key: value for key, value in expected.items()}
+    assert extra == expected and extra_rows == rows and extra_files == [expected, files[1], expected]
+    assert all(type(extra[key]) is type(value) for key, value in expected.items())
+    print("PASS: standalone and embedded metadata, integer types, repeated scores, placeholders and extras off")
+    print("PASS: matching .4sc and .4ss score records, XML, archive classes, per-item IDs, duplicate scores, placeholders, PDF bytes and gzip")
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 1 or sys.argv[1] == "--reference-score":
+        if len(sys.argv) not in (1, 3):
+            sys.exit("usage: check-setlist-export --reference-score FILE")
+        with tempfile.TemporaryDirectory() as tmp:
+            check(Path(tmp), Path(sys.argv[2]) if len(sys.argv) == 3 else None)
+        sys.exit(0)
+    for path in map(Path, sys.argv[1:]):
+        raw = path.read_bytes()
+        if raw.startswith(b"\x1f\x8b"):
+            rows, files = archive(raw)
+            print(path.name, "Include Scores" if files is not None else "Most Compatible", rows)
+        else:
+            try:
+                print(path.name, "Editable", ET.tostring(ET.fromstring(raw), encoding="unicode"))
+            except ET.ParseError as error:
+                sys.exit(f"{path.name}: invalid XML ({error})")

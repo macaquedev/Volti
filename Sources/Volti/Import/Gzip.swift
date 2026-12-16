@@ -23,7 +23,7 @@ enum Gzip {
         return current
     }
 
-    static func decompress(_ data: Data) throws -> Data {
+    static func decompress(_ data: Data, limit: Int = maxOutput) throws -> Data {
         let bytes = [UInt8](data)
         guard bytes.count >= 18, bytes[0] == 0x1F, bytes[1] == 0x8B, bytes[2] == 8 else {
             throw PlistError(message: "not a gzip stream")
@@ -42,7 +42,7 @@ enum Gzip {
         let trailer = bytes.count - 8
         guard position < trailer else { throw PlistError(message: "truncated gzip stream") }
         let expected = Int(bytes[trailer + 4]) | Int(bytes[trailer + 5]) << 8 | Int(bytes[trailer + 6]) << 16 | Int(bytes[trailer + 7]) << 24
-        guard expected <= maxOutput else { throw PlistError(message: "gzip output too large") }
+        guard expected <= min(limit, maxOutput) else { throw PlistError(message: "gzip output too large") }
         let output = try inflate(bytes, from: position, to: trailer, expectedSize: expected)
         guard output.count == expected else { throw PlistError(message: "gzip size mismatch") }
         return Data(output)

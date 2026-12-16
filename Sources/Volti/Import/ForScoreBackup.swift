@@ -37,6 +37,7 @@ struct ForScoreSetlist: Sendable {
 struct ForScoreLibrary: Sendable {
     var scores: [String: ForScoreScoreRecord] = [:]
     var textAnnotations: [String: [Int: [ForScoreTextAnnotation]]] = [:]
+    var invalidTextScores = Set<String>()
     var setlists: [ForScoreSetlist] = []
     var systemKeyCount = 0
     var hasCustomStamps = false
@@ -76,6 +77,10 @@ struct ForScoreLibrary: Sendable {
         if field == Self.textKey, parts.count >= 3, let page = Int(parts[parts.count - 2]) {
             let filename = parts.dropLast(2).joined(separator: "|")
             let annotations = (value.array ?? []).compactMap(Self.textAnnotation)
+            guard page > 0, annotations.count == value.array?.count else {
+                invalidTextScores.insert(filename)
+                return
+            }
             if !annotations.isEmpty { textAnnotations[filename, default: [:]][page] = annotations }
             return
         }
@@ -187,17 +192,22 @@ struct ForScoreBackup: Sendable {
 
     static func layers(inArchive data: Data) throws -> [ForScoreLayer] {
         let graph = try KeyedArchive(BinaryPlist.parse(data))
-        guard let root = graph.root.dict, let items = root["layers"]?.array else { return [] }
-        return items
+        guard let root = graph.root.dict, let items = root["layers"]?.array,
+              items.allSatisfy({ $0.dict != nil }) else { throw PlistError(message: "Invalid layer archive.") }
+        return try items
             .compactMap(\.dict)
             .sorted { ($0["number"]?.int ?? 0) < ($1["number"]?.int ?? 0) }
             .enumerated()
             .map { index, layer in
-                ForScoreLayer(
+                let png = layer["image"]?.dict?["UIImageData"]?.data
+                if let image = layer["image"], image != .string(""), png == nil {
+                    throw PlistError(message: "Unreadable layer image.")
+                }
+                return ForScoreLayer(
                     name: layer["name"]?.string ?? "Layer \(index + 1)",
                     layerID: layer["layerID"]?.string,
                     isVisible: layer["isVisible"]?.bool ?? true,
-                    png: layer["image"]?.dict?["UIImageData"]?.data)
+                    png: png)
             }
     }
 
@@ -229,33 +239,48 @@ struct KeyedArchive {
 
     private static let maxDepth = 32
 
-    init(_ plist: PlistValue) throws {
+    init(_ plist: PlistValue, key: String = "root", maxValues: Int = .max) throws {
         guard let archive = plist.dict, let objects = archive["$objects"]?.array,
-              case .uid(let rootIndex)? = archive["$top"]?.dict?["root"]
+              case .uid(let rootIndex)? = archive["$top"]?.dict?[key]
         else { throw PlistError(message: "not a keyed archive") }
-        root = try Self.resolve(.uid(rootIndex), in: objects, depth: 0)
+        var remaining = maxValues
+        root = try Self.resolve(.uid(rootIndex), in: objects, depth: 0, remaining: &remaining)
     }
 
-    private static func resolve(_ value: PlistValue, in objects: [PlistValue], depth: Int) throws -> PlistValue {
-        guard depth < maxDepth else { throw PlistError(message: "keyed archive nested too deeply") }
-        func next(_ child: PlistValue) throws -> PlistValue { try resolve(child, in: objects, depth: depth + 1) }
+    private static func resolve(_ value: PlistValue, in objects: [PlistValue], depth: Int,
+                                remaining: inout Int) throws -> PlistValue {
+        guard depth < maxDepth, remaining > 0 else { throw PlistError(message: "keyed archive too complex") }
+        remaining -= 1
+        func next(_ child: PlistValue) throws -> PlistValue {
+            try resolve(child, in: objects, depth: depth + 1, remaining: &remaining)
+        }
+        func array(_ items: [PlistValue]) throws -> PlistValue {
+            var values: [PlistValue] = []
+            for item in items { values.append(try next(item)) }
+            return .array(values)
+        }
         switch value {
         case .uid(let index):
             guard objects.indices.contains(index) else { throw PlistError(message: "bad keyed archive reference") }
-            if case .string("$null") = objects[index] { return .string("") }
+            if index == 0, case .string("$null") = objects[index] { return .string("") }
             return try next(objects[index])
         case .array(let items):
-            return .array(try items.map(next))
+            return try array(items)
         case .dict(let dict):
-            if let keys = dict["NS.keys"]?.array, let values = dict["NS.objects"]?.array, keys.count == values.count {
+            if let keys = dict["NS.keys"]?.array {
+                guard let values = dict["NS.objects"]?.array, keys.count == values.count else {
+                    throw PlistError(message: "bad keyed archive dictionary")
+                }
                 var map: [String: PlistValue] = [:]
                 for (key, item) in zip(keys, values) {
-                    guard let name = try next(key).string else { continue }
+                    guard let name = try next(key).string, map[name] == nil else {
+                        throw PlistError(message: "bad keyed archive key")
+                    }
                     map[name] = try next(item)
                 }
                 return .dict(map)
             }
-            if let items = dict["NS.objects"]?.array { return .array(try items.map(next)) }
+            if let items = dict["NS.objects"]?.array { return try array(items) }
             if let bytes = dict["NS.data"] { return bytes }
             var map: [String: PlistValue] = [:]
             for (key, item) in dict where key != "$class" { map[key] = try next(item) }
