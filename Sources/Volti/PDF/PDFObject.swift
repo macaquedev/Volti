@@ -55,7 +55,7 @@ indirect enum PDFValue: Equatable, Sendable {
     var integer: Int? {
         switch self {
         case .integer(let value): value
-        case .real(let value): Int(value)
+        case .real(let value): Int(exactly: value.rounded(.towardZero))
         default: nil
         }
     }

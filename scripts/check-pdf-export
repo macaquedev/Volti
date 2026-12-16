@@ -12,12 +12,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SWIFT = ROOT / "Sources/Volti"
 
 
-def build(binary):
+def build(binary, test="PDFExportChecks.swift"):
     files = [SWIFT / f"PDF/PDF{name}.swift" for name in
-             ("AnnotationWriter", "File", "Lexer", "Object", "Security", "Update")]
+             ("AnnotationWriter", "ExportLayout", "File", "Lexer", "Object", "PageAssembly", "Security", "Update")]
     files += [SWIFT / name for name in ("Reader/PageNumbering.swift", "Reader/Annotation/AnnotationSpace.swift",
                                         "Import/BinaryPlist.swift", "Import/Inflate.swift")]
-    subprocess.run(["swiftc", *files, ROOT / "Tests/PDFExportChecks.swift", "-o", binary], check=True)
+    subprocess.run(["swiftc", *files, ROOT / "Tests" / test, "-o", binary], check=True)
 
 
 def fixture(path):
@@ -126,6 +126,17 @@ def check_visibility(path):
         doc.save(visible)
     with pdf.open(visible) as doc:
         assert min(text_pixels(doc)) < 240, "FreeText appearance absent after enabling its layer"
+        page = doc[0]
+        text = page.load_annot("volti:8:0:text")
+        text.set_info(content="Again")
+        text.update()
+        doc.saveIncr()
+    with pdf.open(visible) as doc:
+        page = doc[0]
+        text = page.load_annot("volti:8:0:text")
+        assert text.info["content"] == "Again"
+        pixels = page.get_pixmap(clip=text.rect).samples
+        assert min(pixels) < 100 and pixels.count(255) > len(pixels) // 2, "Unreadable edited FreeText"
 
 
 def edit(path):

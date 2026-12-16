@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Test the incremental writer against measured forScore display geometry."""
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+
+import pymupdf as pdf
+
+
+build = runpy.run_path(str(Path(__file__).with_name("check-pdf-export")))["build"]
+
+# width, height, /Rotate of the synthetic source, in physical PDF points.
+PAGES = [(612, 792, 0), (595, 842, 0), (620, 620, 0), (792, 612, 0), (400, 950, 0),
+         (612, 792, 90), (612, 792, 180), (612, 792, 270), (612, 792, 0)]
+
+# Measured on iPad using the unannotated fixture. Each tuple gives displayed
+# width, height, content scale and left inset. The content is top aligned.
+REFERENCE = {
+    "standard": [
+        (612, 800, 1, 0), (612, 800, .9501188, 23), (612, 800, .9870968, 0),
+        (800, 612, 1.010101, 0), (612, 800, .8421053, 138), (800, 612, 1.010101, 0),
+        (612, 800, 1, 0), (800, 612, 1.010101, 0), (612, 800, 1.133333, 0),
+    ],
+    "original": [
+        (612, 792, 1, 0), (565, 800, .9501188, 0), (612, 612, .9870968, 0),
+        (612, 473, .7727273, 0), (337, 800, .8421053, 0), (612, 473, .7727273, 0),
+        (612, 792, 1, 0), (612, 473, .7727273, 0), (612, 793, 1.133333, 0),
+    ],
+}
+
+
+def fixture(path):
+    with pdf.open() as doc:
+        for index, (w, h, rotation) in enumerate(PAGES):
+            page = doc.new_page(width=w, height=h)
+            page.draw_rect((12, 12, w - 12, h - 12), width=1, color=(.1, .2, .4))
+            page.insert_text((58, 64), f"Page {index+1}    {w} x {h}    Rotation {rotation}", fontsize=13)
+            for y in range(108, 493, 96):
+                for line in range(5):
+                    page.draw_line((48, y + 6*line), (w - 48, y + 6*line), width=.5)
+            if index == 8:
+                page.set_cropbox(pdf.Rect(30, 40, 570, 740))
+            page.set_rotation(rotation)
+            ink = page.add_ink_annot([[(75, 320), (230, 320), (230, 385)]])
+            ink.set_colors(stroke=(0, 0, 1))
+            ink.set_border(width=9)
+            ink.update()
+            doc.xref_set_key(ink.xref, "NM", f"(source-{index})")
+            highlight = page.add_highlight_annot(pdf.Rect(80, 430, 270, 454))
+            doc.xref_set_key(highlight.xref, "NM", f"(highlight-{index})")
+        doc.save(path, garbage=4, deflate=True)
+
+
+def staff(page):
+    """Exclude annotation appearance streams and keep the direction of each line."""
+    for path in page.get_drawings():
+        if path["width"] is not None and abs(path["width"] - .5) < .13 and len(path["items"]) == 1:
+            item = path["items"][0]
+            if item[0] == "l":
+                yield from (point * page.rotation_matrix for point in item[1:])
+
+
+def label(page):
+    span = page.get_text("dict")["blocks"][0]["lines"][0]["spans"][0]
+    return span["text"], pdf.Point(span["origin"]) * page.rotation_matrix
+
+
+def near(actual, expected, context):
+    assert len(actual) == len(expected) and all(abs(a - b) <= 1 for a, b in zip(actual, expected)), (
+        context, actual, expected)
+
+
+def check_content(before, after, mode):
+    i = before.number
+    width, height, scale, left = REFERENCE[mode][i]
+    context = f"{mode} p{i+1}"
+    near(after.rect, (0, 0, width, height), context + " size")
+    transform = pdf.Matrix(scale, 0, 0, scale, left, 0)
+    original, exported = list(staff(before)), list(staff(after))
+    assert len(original) == len(exported) == 50, (context, len(original), len(exported))
+    for point, result in zip(original, exported):
+        near(result, point * transform, context + " staff")
+    text, origin = label(before)
+    result, position = label(after)
+    assert text == result, (context, text, result)
+    near(position, origin * transform, context + " label")
+    return transform
+
+
+def check_annotations(before, after, transform, mode):
+    i = before.number
+    context = f"{mode} p{i+1}"
+    assert after.rotation == before.rotation, context
+    existing = {item.info["id"]: item for item in before.annots()}
+    exported = {item.info["id"]: item for item in after.annots()}
+    name = f"volti:42:{i}:ink"
+    assert set(exported) == set(existing) | {name}, (context, exported.keys())
+    for key, source in existing.items():
+        result = exported[key]
+        near(result.rect * after.rotation_matrix,
+             source.rect * before.rotation_matrix * transform, context + " " + key + " rect")
+        assert result.type == source.type
+        ink = source.type[1] == "Ink"
+        if ink:
+            expected_width = source.border["width"] * transform.a
+            assert abs(result.border["width"] - expected_width) < .01, (context, result.border, expected_width)
+        old = source.vertices[0] if ink else source.vertices
+        new = result.vertices[0] if ink else result.vertices
+        for a, b in zip(old, new, strict=True):
+            near(pdf.Point(b) * after.rotation_matrix, pdf.Point(a) * before.rotation_matrix * transform,
+                 context + " " + key + " vertex")
+
+    added = exported[name]
+    assert added.type[1] == "Ink" and len(added.vertices) == 1, context
+    units = before.rect.width / 1000
+    near(added.rect * after.rotation_matrix, pdf.Rect(140, 240, 410, 380) * pdf.Matrix(units, units) * transform,
+         context + " new ink rect")
+    assert abs(added.border["width"] - 14 * units * transform.a) < .01, (context, added.border)
+    points = ((150, 250), (400, 250), (400, 370))
+    for point, vertex in zip(points, added.vertices[0], strict=True):
+        near(pdf.Point(vertex) * after.rotation_matrix, pdf.Point(point) * units * transform,
+             context + " new ink vertex")
+    # Check the displayed appearances independently of the editable coordinates.
+    visible = after.get_pixmap()
+    hidden = after.get_pixmap(annots=False)
+    samples = [(pdf.Point(150, 320) * before.rotation_matrix * transform, 2),
+               (pdf.Point(270, 250) * units * transform, 0)]
+    for point, channel in samples:
+        x, y = int(point.x), int(point.y)
+        rgb = visible.pixel(x, y)
+        assert rgb[channel] > 220 and sum(rgb) - rgb[channel] < 55, (context, point, rgb)
+        assert hidden.pixel(x, y) != rgb, (context, "burned-in annotation")
+
+
+def main():
+    if not __debug__:
+        raise RuntimeError("Run without Python optimization so assertions remain enabled")
+    with tempfile.TemporaryDirectory(prefix="volti-layout-") as tmp:
+        root = Path(tmp)
+        binary = root / "pdf-layout"
+        build(binary, test="PDFLayoutChecks.swift")
+        source = root / "input.pdf"
+        fixture(source)
+        original = source.read_bytes()
+        outputs = {mode: root / f"{mode}.pdf" for mode in REFERENCE}
+        subprocess.run([binary, source, *outputs.values()], check=True)
+        assert source.read_bytes() == original
+        for mode, path in outputs.items():
+            assert path.read_bytes().startswith(original)
+            subprocess.run(["qpdf", "--check", path], check=True, stdout=subprocess.DEVNULL)
+            with pdf.open(source) as before, pdf.open(path) as after:
+                assert not after.is_repaired and after.page_count == len(PAGES)
+                for a, b in zip(before, after, strict=True):
+                    transform = check_content(a, b, mode)
+                    check_annotations(a, b, transform, mode)
+            print("PASS", mode, "nine page layouts, crop, rotations, source annotations and new ink")
+
+
+if __name__ == "__main__":
+    main()

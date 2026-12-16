@@ -1,16 +1,15 @@
 import Foundation
 
-/// The objects of one incremental update: appended after the existing bytes, with its own
-/// cross-reference section chained to the previous one, so the original file stays intact.
+/// Serializes either a single incremental update or a fresh document of selected pages.
 struct PDFUpdate {
     private(set) var nextNumber: Int
     private let security: PDFSecurity?
     private var objects: [(reference: PDFReference, body: Data)] = []
     private var replaced: [Int: Int] = [:]
 
-    init(file: PDFFile) {
-        nextNumber = file.size
-        security = file.security
+    init(file: PDFFile? = nil) {
+        nextNumber = file?.size ?? 1
+        security = file?.security
     }
 
     var isEmpty: Bool { objects.isEmpty }
@@ -20,7 +19,7 @@ struct PDFUpdate {
         return PDFSerializer.data(PDFSecurity.mapStrings(value) { security.encrypt($0, reference: reference, isStream: false) })
     }
 
-    private mutating func reserve() -> PDFReference {
+    mutating func reserve() -> PDFReference {
         defer { nextNumber += 1 }
         return PDFReference(number: nextNumber, generation: 0)
     }
@@ -33,6 +32,11 @@ struct PDFUpdate {
 
     mutating func addStream(_ dictionary: PDFDictionary, data: Data) -> PDFReference {
         let reference = reserve()
+        writeStream(reference, dictionary: dictionary, data: data)
+        return reference
+    }
+
+    mutating func writeStream(_ reference: PDFReference, dictionary: PDFDictionary, data: Data) {
         let data = security?.encrypt(data, reference: reference, isStream: true) ?? data
         var dictionary = dictionary
         dictionary["Length"] = .integer(data.count)
@@ -41,7 +45,6 @@ struct PDFUpdate {
         body.append(data)
         body.append(contentsOf: Array("\nendstream".utf8))
         objects.append((reference, body))
-        return reference
     }
 
     /// Writes a new version of an existing object.
@@ -56,8 +59,8 @@ struct PDFUpdate {
 
     /// The bytes to append to a file of `baseLength` bytes, whose newest trailer and
     /// cross-reference section are `file`'s.
-    func serialized(file: PDFFile, baseLength: Int, trailer overrides: PDFDictionary) -> Data {
-        var output = Data("\n".utf8)
+    func serialized(file: PDFFile? = nil, baseLength: Int = 0, trailer overrides: PDFDictionary) -> Data {
+        var output = file == nil ? Data("%PDF-1.7\n%âãÏÓ\n".utf8) : Data("\n".utf8)
         var offsets: [Int: (offset: Int, generation: Int)] = [:]
         for (reference, body) in objects {
             offsets[reference.number] = (baseLength + output.count, reference.generation)
@@ -66,18 +69,20 @@ struct PDFUpdate {
             output.append(contentsOf: Array("\nendobj\n".utf8))
         }
         var trailer = PDFDictionary()
-        for key in ["Root", "Info", "ID", "Encrypt"] { trailer[key] = file.trailer[key] }
+        if let file {
+            for key in ["Root", "Info", "ID", "Encrypt"] { trailer[key] = file.trailer[key] }
+            trailer["Prev"] = .integer(file.lastXRefOffset)
+        }
         for (key, value) in overrides.entries { trailer[key] = value }
-        trailer["Prev"] = .integer(file.lastXRefOffset)
         let xrefOffset = baseLength + output.count
-        if file.usesXRefStreams {
+        if file?.usesXRefStreams == true {
             let streamNumber = nextNumber
             offsets[streamNumber] = (xrefOffset, 0)
             trailer["Size"] = .integer(streamNumber + 1)
             output.append(Self.xrefStream(offsets, number: streamNumber, trailer: trailer))
         } else {
             trailer["Size"] = .integer(nextNumber)
-            output.append(Self.xrefTable(offsets))
+            output.append(Self.xrefTable(offsets, initial: file == nil))
             output.append(contentsOf: Array("trailer\n".utf8))
             output.append(PDFSerializer.data(.dictionary(trailer)))
             output.append(contentsOf: Array("\n".utf8))
@@ -98,8 +103,9 @@ struct PDFUpdate {
         return runs
     }
 
-    private static func xrefTable(_ offsets: [Int: (offset: Int, generation: Int)]) -> Data {
+    private static func xrefTable(_ offsets: [Int: (offset: Int, generation: Int)], initial: Bool) -> Data {
         var text = "xref\n"
+        if initial { text += "0 1\n0000000000 65535 f\r\n" }
         for run in runs(Array(offsets.keys)) {
             text += "\(run[0]) \(run.count)\n"
             for number in run {

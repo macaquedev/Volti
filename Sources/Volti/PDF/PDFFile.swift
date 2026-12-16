@@ -261,7 +261,7 @@ final class PDFFile {
         let dictionary = decrypted(.dictionary(raw), header).dictionary ?? raw
         guard let start = lexer.streamDataStart() else { throw PDFError("missing stream keyword") }
         var length = resolve(dictionary["Length"]).integer ?? -1
-        if length < 0 || start + length > bytes.count || !endsStream(at: start + length) {
+        if length < 0 || length > bytes.count - start || !endsStream(at: start + length) {
             guard let end = lexer.find(Array("endstream".utf8), from: start) else { throw PDFError("unterminated stream") }
             length = end - start
             while length > 0, PDFLexer.isWhitespace(bytes[start + length - 1]) { length -= 1 }
@@ -346,7 +346,9 @@ final class PDFFile {
         guard visited.insert(reference.number).inserted, visited.count < 100_000 else { throw PDFError("page tree cycle") }
         guard let node = object(reference).dictionary else { throw PDFError("page tree node \(reference.number) is not a dictionary") }
         var inheritable = inherited
-        for key in ["MediaBox", "CropBox", "Rotate"] where node[key] != nil { inheritable[key] = resolve(node[key]) }
+        for key in ["MediaBox", "CropBox", "Rotate", "Resources"] {
+            if let entry = node[key], entry != .null { inheritable[key] = entry }
+        }
         if let kids = resolve(node["Kids"]).array, node["Type"]?.name != "Page" {
             for kid in kids {
                 guard let kidReference = kid.reference else { throw PDFError("direct page objects are not supported") }
@@ -356,8 +358,11 @@ final class PDFFile {
             let geometry = PDFPageGeometry(
                 mediaBox: Self.rect(inheritable["MediaBox"].map { resolve($0) }),
                 cropBox: Self.rect(inheritable["CropBox"].map { resolve($0) }),
-                rotation: inheritable["Rotate"]?.integer ?? 0)
-            pages.append(PDFPageEntry(reference: reference, dictionary: node, geometry: geometry))
+                rotation: resolve(inheritable["Rotate"]).integer ?? 0)
+            var leaf = node
+            // Moving pages into a new tree must carry the inherited page attributes along.
+            for (key, value) in inheritable.entries { leaf[key] = value }
+            pages.append(PDFPageEntry(reference: reference, dictionary: leaf, geometry: geometry))
         }
     }
 

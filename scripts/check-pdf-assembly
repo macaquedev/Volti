@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Check independent, editable page copies and absence of excluded PDF content."""
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+
+import pymupdf as pdf
+
+
+build = runpy.run_path(str(Path(__file__).with_name("check-pdf-export")))["build"]
+
+
+def source(path, name):
+    with pdf.open() as doc:
+        doc.set_metadata({"title": name, "author": "Assembly tests"})
+        layer = doc.add_ocg(f"Notes {name}", on=int(name == "A"))
+        for i in range(4):
+            page = doc.new_page(width=600, height=800)
+            page.insert_text((80, 100), f"Score {name}, page {i}")
+            stream = page.get_contents()[0]
+            doc.update_stream(stream, doc.xref_stream(stream) + f"\n%MARKER-{name}{i}\n".encode())
+            ink = page.add_ink_annot([[(90, 130), (140, 180), (190, 130)]])
+            ink.set_border(width=5)
+            ink.update()
+            ink.set_oc(layer)
+            doc.xref_set_key(ink.xref, "NM", f"(volti:{name}:{i}:ink)")
+            doc.xref_set_key(ink.xref, "P", f"{page.xref} 0 R")
+            page.set_cropbox(pdf.Rect(25, 35, 570, 730))
+            page.set_rotation(i * 90)
+        # Only the forward link to A2 will survive the requested subsets.
+        doc[1].insert_link({"kind": pdf.LINK_GOTO, "from": pdf.Rect(60, 60, 150, 80), "page": 0})
+        doc[2].insert_link({"kind": pdf.LINK_GOTO, "from": pdf.Rect(60, 60, 150, 80), "page": 3})
+        if name == "A":
+            doc[1].insert_link({"kind": pdf.LINK_GOTO, "from": pdf.Rect(70, 200, 150, 225), "page": 2})
+        parent = int(doc.xref_get_key(doc[0].xref, "Parent")[1].split()[0])
+        doc.xref_set_key(parent, "Resources", doc.xref_get_key(doc[0].xref, "Resources")[1])
+        for page in doc:
+            doc.xref_set_key(page.xref, "Resources", "null")
+        doc.save(path, garbage=4, deflate=True)
+    if name == "A":
+        # Incremental edit leaves a superseded title in the input bytes.
+        with pdf.open(path) as doc:
+            doc.set_metadata({**doc.metadata, "title": "ObsoleteTitle"})
+            doc.saveIncr()
+        with pdf.open(path) as doc:
+            doc.set_metadata({**doc.metadata, "title": name})
+            doc.saveIncr()
+        assert b"ObsoleteTitle" in path.read_bytes()
+    else:
+        subprocess.run(["qpdf", "--object-streams=generate", "--replace-input", path], check=True)
+
+
+def check(path, expected):
+    subprocess.run(["qpdf", "--check", path], check=True, stdout=subprocess.DEVNULL)
+    raw = path.read_bytes()
+    assert raw.count(b"%%EOF") == 1 and b"ObsoleteTitle" not in raw
+    with pdf.open(path) as doc:
+        assert not doc.is_repaired and len(doc) == len(expected)
+        if len(expected) == 2:
+            assert doc.metadata["title"] == "A" and doc.metadata["author"] == "Assembly tests"
+        # Count even unreachable page objects and inspect all decoded streams.
+        refs = range(1, doc.xref_length())
+        pages = {x for x in refs if doc.xref_get_key(x, "Type") == ("name", "/Page")}
+        assert pages == {p.xref for p in doc} and len(pages) == len(expected)
+        markers = {line for x in refs if doc.xref_is_stream(x)
+                   for line in doc.xref_stream(x).splitlines() if line.startswith(b"%MARKER-")}
+        assert markers == {f"%MARKER-{p.parent.metadata['title']}{p.number}".encode() for p in expected}, markers
+        layers = doc.get_ocgs()
+        ink_refs = set()
+        for page, before in zip(doc, expected, strict=True):
+            assert page.get_text().strip() == before.get_text().strip() != ""
+            assert (page.rotation, page.cropbox, page.mediabox) == (before.rotation, before.cropbox, before.mediabox)
+            targets = [link.get("page") for link in page.get_links()]
+            assert targets == ([page.number + 1] if before.number == 1 else []), (page.number, targets)
+            assert page.get_pixmap().samples == before.get_pixmap().samples
+            ink, = page.annots()
+            original, = before.annots()
+            assert ink.type[1] == "Ink" and ink.info["id"] == original.info["id"]
+            assert ink.vertices == original.vertices and ink.xref not in ink_refs
+            assert doc.xref_get_key(ink.xref, "P") == ("xref", f"{page.xref} 0 R")
+            ink_refs.add(ink.xref)
+            assert layers[ink.get_oc()]["name"] == before.parent.get_ocgs()[original.get_oc()]["name"]
+            assert (ink.get_oc() in doc.get_layer().get("off", [])) == (
+                original.get_oc() in before.parent.get_layer().get("off", []))
+            ink.set_border(width=8)
+            ink.update()
+            assert ink.border["width"] == 8 and original.border["width"] == 5
+
+
+def main():
+    if not __debug__:
+        raise RuntimeError("Run without Python optimization")
+    with tempfile.TemporaryDirectory(prefix="volti-assembly-") as tmp:
+        root = Path(tmp)
+        binary = root / "assemble"
+        build(binary, test="PDFAssemblyChecks.swift")
+        a, b, subset, mixed = [root / f"{name}.pdf" for name in ("A", "B", "subset", "mixed")]
+        source(a, "A")
+        source(b, "B")
+        originals = [a.read_bytes(), b.read_bytes()]
+        subprocess.run([binary, a, b, subset, mixed], check=True)
+        assert originals == [a.read_bytes(), b.read_bytes()]
+        with pdf.open(a) as first, pdf.open(b) as second:
+            check(subset, [first[1], first[2]])
+            check(mixed, [first[1], first[2], second[2], first[1], first[2]])
+        print("PASS: range validation, isolated subsets, repeated scores, inherited resources and editable layered ink")
+
+
+if __name__ == "__main__":
+    main()

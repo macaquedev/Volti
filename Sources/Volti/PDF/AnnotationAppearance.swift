@@ -11,38 +11,128 @@ enum AnnotationAppearance {
 
     // MARK: Ink
 
+    private typealias InkSample = (location: CGPoint, width: CGFloat)
+
     static func ink(_ stroke: PKStroke, layerID: Int64, page: Int, index: Int) -> PDFAnnotationDraft? {
+        let path = stroke.path
+        guard !path.isEmpty else { return nil }
         let transform = stroke.transform
-        let widthScale = sqrt(transform.a * transform.a + transform.b * transform.b)
-        let samples = stroke.path.interpolatedPoints(by: .distance(0.5)).map { point in
-            (location: point.location.applying(transform), width: max(0.1, point.size.width * widthScale))
-        }
-        guard let first = samples.first else { return nil }
+        let scale = max(hypot(transform.a, transform.b), hypot(transform.c, transform.d))
+        guard scale.isFinite, scale > 0 else { return nil }
+        let full = CGFloat.zero...CGFloat(path.count - 1)
+        // PencilKit clips in path coordinates. An empty masked range list means
+        // nothing survives, so never fall back to the original path in that case.
+        let mask = stroke.mask
+        let ranges = mask == nil ? [full] : stroke.maskedPathRanges
         let colour = RGBA(stroke.ink.color)
         var content = "\(rgb(colour)) RG 1 J 1 j\n"
-        var runWidth = first.width
-        content += "\(format(runWidth)) w \(point(first.location)) m"
-        if samples.count == 1 { content += " \(point(first.location)) l" }
-        for (previous, sample) in zip(samples, samples.dropFirst()) {
-            let width = (previous.width + sample.width) / 2
-            if abs(width - runWidth) > max(0.05, runWidth * 0.04) {
-                runWidth = width
-                content += " S\n\(format(width)) w \(point(previous.location)) m"
-            }
-            content += " \(point(sample.location)) l"
+        if let mask {
+            var matrix = transform
+            guard let clip = mask.cgPath.copy(using: &matrix), !clip.isEmpty else { return nil }
+            content += operators(clip) + (mask.usesEvenOddFillRule ? "\nW* n\n" : "\nW n\n")
         }
-        content += " S"
-        let maxWidth = samples.map(\.width).max() ?? 1
-        let bounds = boundingRect(samples.map(\.location)).insetBy(dx: -maxWidth / 2 - 1, dy: -maxWidth / 2 - 1)
-        let isMarker = stroke.ink.inkType == .marker
-        let controlPoints = stroke.path.map { $0.location.applying(transform) }
+
+        var spans: [(range: ClosedRange<CGFloat>, samples: [InkSample])] = []
+        var widthSum: CGFloat = 0
+        var count = 0
+        var bounds = CGRect.null
+        for range in ranges where range.overlaps(full) {
+            let visible = range.clamped(to: full)
+            let samples = inkSamples(path, in: visible, transform: transform, scale: scale)
+            guard let first = samples.first else { continue }
+            spans.append((visible, samples))
+            var runWidth = first.width
+            content += "\(format(runWidth)) w \(point(first.location)) m"
+            // A zero-length segment with round caps paints a dot in a PDF.
+            if samples.count == 1 { content += " \(point(first.location)) l" }
+            for (previous, sample) in zip(samples, samples.dropFirst()) {
+                let width = (previous.width + sample.width) / 2
+                if abs(width - runWidth) > max(0.05, runWidth * 0.04) {
+                    runWidth = width
+                    content += " S\n\(format(width)) w \(point(previous.location)) m"
+                }
+                content += " \(point(sample.location)) l"
+            }
+            content += " S\n"
+            for sample in samples {
+                let radius = sample.width / 2 + 1
+                bounds = bounds.union(CGRect(origin: sample.location, size: .zero).insetBy(dx: -radius, dy: -radius))
+                widthSum += sample.width
+            }
+            count += samples.count
+        }
+        guard count > 0 else { return nil }
+
+        // PDF editors regenerate the appearance using one width and round caps.
+        // Each erased gap must also exist in InkList, independently of the AP clip.
+        let width = widthSum / CGFloat(count)
+        let paths = spans.map { span in
+            editablePath(span.samples, trimStart: span.range.lowerBound > 0,
+                         trimEnd: span.range.upperBound < full.upperBound, radius: width / 2)
+        }
+        let marker = stroke.ink.inkType == .marker || stroke.ink.inkType == .monoline
         return PDFAnnotationDraft(
             subtype: .ink, name: name(layerID: layerID, page: page, kind: "ink:\(index)"), layerID: layerID, page: page,
             bounds: bounds,
-            appearance: PDFAppearanceDraft(content: Data(content.utf8), opacity: min(1, colour.alpha), multiply: isMarker),
-            colour: [colour.red, colour.green, colour.blue],
-            inkList: [controlPoints.isEmpty ? [first.location] : controlPoints],
-            lineWidth: samples.map(\.width).reduce(0, +) / Double(samples.count))
+            appearance: PDFAppearanceDraft(content: Data(content.utf8), opacity: min(1, colour.alpha), multiply: marker),
+            colour: [colour.red, colour.green, colour.blue], inkList: paths, lineWidth: Double(width))
+    }
+
+    private static func inkSamples(_ path: PKStrokePath, in range: ClosedRange<CGFloat>,
+                                   transform: CGAffineTransform, scale: CGFloat) -> [InkSample] {
+        var samples: [InkSample] = []
+        func append(_ sample: PKStrokePoint) {
+            let location = sample.location.applying(transform)
+            let width = max(0.1, sample.size.width * scale)
+            if let last = samples.last, hypot(location.x - last.location.x, location.y - last.location.y) < 0.001 {
+                samples[samples.count - 1] = (location, max(width, last.width))
+            } else {
+                samples.append((location, width))
+            }
+        }
+        append(path.interpolatedPoint(at: range.lowerBound))
+        if range.lowerBound < range.upperBound {
+            // Stride in page units and include fractional mask boundaries even
+            // for spans shorter than one step. The iterator can include both ends.
+            for sample in path.interpolatedPoints(in: range, by: .distance(1 / scale)) { append(sample) }
+            append(path.interpolatedPoint(at: range.upperBound))
+        }
+        return samples
+    }
+
+    private static func editablePath(_ samples: [InkSample], trimStart: Bool, trimEnd: Bool, radius: CGFloat) -> [CGPoint] {
+        let points = samples.map(\.location)
+        var start = 0, end = points.count - 1
+        func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
+        if trimStart {
+            while start < end && distance(points[start], points[0]) < radius { start += 1 }
+        }
+        if trimEnd {
+            while end > start && distance(points[end], points[points.count - 1]) < radius { end -= 1 }
+        }
+        if start == end {
+            // Some editors drop one-vertex curves. A tiny distinct second
+            // vertex also survives the writer's rounding to PDF units.
+            let dot = points[(points.count - 1) / 2]
+            return [dot, CGPoint(x: dot.x + 0.01, y: dot.y)]
+        }
+
+        // Discard redundant samples on straight runs without joining spans.
+        // Keep sharp turns, including a reversal back along the same line.
+        var result = [points[start]]
+        var anchor = points[start]
+        for i in (start + 1)..<end {
+            let here = points[i], next = points[i + 1]
+            let dx = next.x - anchor.x, dy = next.y - anchor.y
+            let x = here.x - anchor.x, y = here.y - anchor.y
+            let projection = dx * x + dy * y
+            if projection <= 0 || projection >= dx * dx + dy * dy || abs(dx * y - dy * x) > 0.05 * hypot(dx, dy) {
+                result.append(here)
+                anchor = here
+            }
+        }
+        result.append(points[end])
+        return result
     }
 
     // MARK: Marks
@@ -169,12 +259,6 @@ enum AnnotationAppearance {
     }
 
     // MARK: Content stream helpers
-
-    private static func boundingRect(_ points: [CGPoint]) -> CGRect {
-        let xs = points.map(\.x), ys = points.map(\.y)
-        guard let minX = xs.min(), let maxX = xs.max(), let minY = ys.min(), let maxY = ys.max() else { return .zero }
-        return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
-    }
 
     static func format(_ value: CGFloat) -> String { PDFSerializer.format((Double(value) * 1000).rounded() / 1000) }
 

@@ -32,11 +32,12 @@ extension ScoreStore {
     /// Only explicit export requests produce a PDF. Local drawing, metadata and layer
     /// edits stay in the database and never enqueue writes to the source.
     nonisolated func exportPDF(
-        _ scores: [Score], named title: String, annotated: Bool, pages: Range<Int>? = nil
+        _ scores: [Score], named title: String, annotated: Bool,
+        pages: Range<Int>? = nil, aspect: PDFExportAspect = .standard
     ) async throws -> ExportedPDF {
         guard !scores.isEmpty, pages == nil || scores.count == 1 else { throw PDFError("Select a score to export.") }
         var export = PDFAnnotationExport()
-        let output = PDFDocument()
+        var output = PDFPageAssembly()
         var sourceData: Data?
         var pageCount = 0
         for score in scores {
@@ -51,17 +52,8 @@ extension ScoreStore {
                 // Keep the original document, including forms, links and third-party annotations.
                 sourceData = try source.data()
             } else {
-                // Only requested pages can be present in a subset, including in older revisions.
-                guard let document = try source.document(), document.pageCount == score.pageCount else {
-                    throw PDFError("Could not open \(score.filename).")
-                }
-                for index in range {
-                    try Task.checkCancellation()
-                    guard let page = document.page(at: index)?.copy() as? PDFPage else {
-                        throw PDFError("Could not export page \(index + 1) of \(score.filename).")
-                    }
-                    output.insert(page, at: output.pageCount)
-                }
+                let file = try PDFFile(bytes: [UInt8](source.data()))
+                try output.append(file: file, pages: range)
             }
             if annotated {
                 let snapshot = try await AnnotationStore(dbQueue: dbQueue).load(scoreID: id)
@@ -73,14 +65,17 @@ extension ScoreStore {
             }
             pageCount += range.count
         }
-        guard var data = sourceData ?? output.dataRepresentation() else { throw PDFError("Could not assemble the PDF.") }
+        var data = try sourceData ?? output.document()
         if annotated {
             let single = scores.count == 1 ? scores.first : nil
             let keywords = single.map { $0.tagList + $0.genreList } ?? []
+            export.aspect = aspect
             export.metadata = PDFMetadataDraft(
                 title: title, author: single?.composerList.first,
                 keywords: keywords.isEmpty ? nil : keywords.joined(separator: ", "),
-                pageLabels: single?.firstPageNumber.map { PageNumbering(first: $0, count: pageCount).pdfLabels })
+                pageLabels: single.flatMap { score in
+                    score.firstPageNumber.map { _ in score.numbering.pdfLabels(in: pages ?? 0..<score.pageCount) }
+                })
             let file = try PDFFile(bytes: [UInt8](data))
             guard try file.pages().count == pageCount else { throw PDFError("The page count changed. Reopen the score.") }
             data.append(try PDFAnnotationWriter.update(for: file, export: export, compress: PDFAnnotationExport.deflate))

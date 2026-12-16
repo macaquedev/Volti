@@ -54,14 +54,17 @@ struct PDFMetadataDraft: Sendable {
 
 extension PageNumbering {
     /// A PDF number tree. Each entry begins at a zero-based physical page.
-    var pdfLabels: PDFValue {
+    func pdfLabels(in pages: Range<Int>) -> PDFValue {
         var ranges: [PDFValue] = []
-        if frontMatterCount > 0 {
-            ranges += [.integer(0), .dictionary(PDFDictionary(["S": .name("r")]))]
+        if pages.lowerBound < frontMatterCount {
+            var roman = PDFDictionary(["S": .name("r")])
+            if pages.lowerBound > 0 { roman["St"] = .integer(pages.lowerBound + 1) }
+            ranges += [.integer(0), .dictionary(roman)]
         }
-        if frontMatterCount < count {
-            let decimal = PDFDictionary(["S": .name("D"), "St": .integer(max(1, first))])
-            ranges += [.integer(frontMatterCount), .dictionary(decimal)]
+        let firstDecimal = max(pages.lowerBound, frontMatterCount)
+        if firstDecimal < pages.upperBound {
+            let decimal = PDFDictionary(["S": .name("D"), "St": .integer(first + firstDecimal)])
+            ranges += [.integer(firstDecimal - pages.lowerBound), .dictionary(decimal)]
         }
         return .dictionary(PDFDictionary(["Nums": .array(ranges)]))
     }
@@ -71,6 +74,7 @@ struct PDFAnnotationExport: Sendable {
     var layers: [PDFLayerDraft] = []
     var annotations: [PDFAnnotationDraft] = []
     var metadata: PDFMetadataDraft?
+    var aspect: PDFExportAspect?
 }
 
 enum PDFAnnotationWriter {
@@ -103,8 +107,16 @@ enum PDFAnnotationWriter {
         guard draftsByPage.keys.allSatisfy(pages.indices.contains) else {
             throw PDFError("an annotation refers to a page outside the exported range")
         }
-        for (index, page) in pages.enumerated() {
-            guard let drafts = draftsByPage[index] else { continue }
+        for (index, source) in pages.enumerated() {
+            let drafts = draftsByPage[index] ?? []
+            guard !drafts.isEmpty || export.aspect != nil else { continue }
+            let page: PDFPageEntry
+            if let aspect = export.aspect {
+                let layout = try PDFExportLayout(page: source.geometry, aspect: aspect)
+                page = layout.place(source, in: file, update: &update)
+            } else {
+                page = source
+            }
             var annotations = file.resolve(page.dictionary["Annots"]).array ?? []
             var names = Set(annotations.compactMap { file.resolve($0).dictionary?["NM"]?.text })
             for var draft in drafts {
@@ -118,7 +130,7 @@ enum PDFAnnotationWriter {
                 annotations.append(.reference(reference))
             }
             var dictionary = page.dictionary
-            dictionary["Annots"] = .array(annotations)
+            if !annotations.isEmpty { dictionary["Annots"] = .array(annotations) }
             update.replace(page.reference, with: .dictionary(dictionary))
         }
 
@@ -127,7 +139,8 @@ enum PDFAnnotationWriter {
         if !layerReferences.isEmpty {
             catalog["OCProperties"] = optionalContent(file: file, layers: export.layers, references: layerReferences)
         }
-        catalog[markerKey] = .integer((catalog[markerKey]?.integer ?? 0) + export.annotations.count)
+        let previousCount = max(0, catalog[markerKey]?.integer ?? 0)
+        catalog[markerKey] = .integer(min(previousCount, Int.max - export.annotations.count) + export.annotations.count)
         if file.version < 1.5 { catalog["Version"] = .name("1.5") }
         update.replace(catalogReference, with: .dictionary(catalog))
 
@@ -161,7 +174,12 @@ enum PDFAnnotationWriter {
         if let layer { annotation["OC"] = .reference(layer) }
         if let layerName { annotation["T"] = .text(layerName) }
         if let contents = draft.contents { annotation["Contents"] = .text(contents) }
-        if let colour = draft.colour { annotation["C"] = .array(colour.map { .rounded(.real($0)) }) }
+        // In FreeText, /C is the background. Its foreground belongs in /DA only.
+        if let colour = draft.colour, draft.subtype != .freeText {
+            annotation["C"] = .array(colour.map { .rounded(.real($0)) })
+        }
+        if draft.appearance.opacity < 1 { annotation["CA"] = .rounded(.real(draft.appearance.opacity)) }
+        if draft.appearance.multiply { annotation["BM"] = .name("Multiply") }
         switch draft.subtype {
         case .ink:
             annotation["InkList"] = .array(draft.inkList.map { points in

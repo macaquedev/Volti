@@ -57,7 +57,7 @@ struct SeparatorInsetKey: _ViewTraitKey {
     static let defaultValue: CGFloat = 20
 }
 
-private struct SettingsRowFrame: ViewModifier {
+struct SettingsRowFrame: ViewModifier {
     let hasIcon: Bool
 
     func body(content: Content) -> some View {

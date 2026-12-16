@@ -90,7 +90,7 @@ struct ShareSheetFrame<Content: View>: View {
             content()
                 .frame(maxWidth: .infinity)
                 .frame(height: proxy.size.height * 0.54 + 20)
-                .background(Theme.panel.card, in: RoundedRectangle(cornerRadius: 36, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 36, style: .continuous))
                 .padding(.horizontal, 44)
                 .padding(.bottom, 10)
                 .frame(maxHeight: .infinity, alignment: .bottom)

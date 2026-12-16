@@ -8,7 +8,14 @@ struct ShareSheet: View {
     let score: Score
     @Binding var delivery: PDFDelivery?
     @State private var printing = false
-    @State private var preparing: Format?
+    @AppStorage("share.pdf.aspect") private var defaultAspect = PDFExportAspect.standard
+    @State private var options: Format?
+    @State private var preparing: Selection?
+    private struct Selection: Equatable {
+        let format: Format
+        let pages: Range<Int>?
+        let aspect: PDFExportAspect
+    }
     @State private var preview: UIImage?
 
     private enum Format: String, CaseIterable {
@@ -21,53 +28,78 @@ struct ShareSheet: View {
     private var actionTitle: String { printing ? "Print" : "Share" }
 
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                Text("\(actionTitle) “\(score.title)”")
-                    .font(.system(size: 17, weight: .semibold))
-                    .lineLimit(1)
-                    .padding(.horizontal, 98)
-                HStack {
-                    HStack(spacing: 0) {
-                        mode(false, symbol: "square.and.arrow.up")
-                        mode(true, symbol: "printer")
-                    }
-                    .background(Theme.panel.selectedRow, in: Capsule())
-                    Spacer()
-                    CircleIconButton(symbol: "xmark", label: "Close", action: shell.dismissPanel)
-                        .accessibilityIdentifier("menu.tool.close")
-                }
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 64)
-            HStack(alignment: .top, spacing: 0) {
-                ForEach(Format.allCases, id: \.self) { format in
-                    Button { export(format) } label: {
-                        VStack(spacing: 12) {
-                            PageThumbnail(score: score, page: 0, size: size)
-                                .overlay {
-                                    if format == .annotated, let preview { Image(uiImage: preview) }
-                                    if preparing == format { ProgressView().tint(.black) }
-                                }
-                                .clipShape(RoundedRectangle(cornerRadius: 4))
-                                .shadow(color: Theme.shadow.opacity(0.15), radius: 5)
-                            Text(format.rawValue).font(.system(size: 14))
+        NavigationStack {
+            VStack(spacing: 0) {
+                ZStack {
+                    Text("\(actionTitle) “\(score.title)”")
+                        .font(.system(size: 17, weight: .semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 98)
+                    HStack {
+                        HStack(spacing: 0) {
+                            mode(false, symbol: "square.and.arrow.up")
+                            mode(true, symbol: "printer")
                         }
+                        .background(Theme.panel.selectedRow, in: Capsule())
+                        Spacer()
+                        CircleIconButton(symbol: "xmark", label: "Close", action: shell.dismissPanel)
+                            .accessibilityIdentifier("menu.tool.close")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier(format.id)
-                    .accessibilityHint(format == .annotated ? "Export a PDF with editable annotations" : "Export the original PDF")
-                    .frame(maxWidth: .infinity)
                 }
-                Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
-                Color.clear.frame(maxWidth: .infinity, maxHeight: 1)
+                .padding(.horizontal, 10)
+                .frame(height: 64)
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4)) {
+                        ForEach(Format.allCases, id: \.self) { format in card(format) }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.top, 34)
+                }
             }
-            .padding(.horizontal, 6)
-            .padding(.top, 32)
-            Spacer()
+            .cardPage()
+            .navigationDestination(item: $options) { format in
+                PDFShareOptions(title: format.rawValue, action: actionTitle, annotated: format == .annotated,
+                                pageCount: score.pageCount, defaultAspect: $defaultAspect) { pages, aspect in
+                    preparing = Selection(format: format, pages: pages, aspect: aspect)
+                }
+            }
         }
         .disabled(preparing != nil || delivery != nil)
         .task(id: score.id) { await loadPreview() }
+        .task(id: preparing) { if let preparing { await export(preparing) } }
+    }
+
+    private func card(_ format: Format) -> some View {
+        VStack(spacing: 12) {
+            Button { preparing = Selection(format: format, pages: nil, aspect: defaultAspect) } label: {
+                PageThumbnail(score: score, page: 0, size: size)
+                    .overlay {
+                        if format == .annotated, let preview { Image(uiImage: preview) }
+                        if preparing?.format == format { ProgressView().tint(.black) }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .shadow(color: Theme.shadow.opacity(0.15), radius: 5)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(format.rawValue)
+            .accessibilityIdentifier(format.id)
+            .accessibilityHint(format == .annotated ? "Export a PDF with editable annotations" : "Export the original PDF")
+            .overlay(alignment: .bottomTrailing) {
+                Button { options = format } label: {
+                    Image(systemName: "ellipsis.circle")
+                        .font(.system(size: 30, weight: .light))
+                        .foregroundStyle(Theme.panel.accent)
+                        .frame(width: 44, height: 44)
+                        .background(Theme.page.paper, in: Circle())
+                        .shadow(color: Theme.shadow.opacity(0.18), radius: 4)
+                }
+                .buttonStyle(.plain)
+                .offset(x: 2, y: 3)
+                .accessibilityLabel("\(format.rawValue) options")
+                .accessibilityIdentifier(format.id + ".options")
+            }
+            Text(format.rawValue).font(.system(size: 14))
+        }
     }
 
     private func mode(_ print: Bool, symbol: String) -> some View {
@@ -96,17 +128,17 @@ struct ShareSheet: View {
         preview = AnnotationRenderer.image(of: contents, size: size, scale: displayScale)
     }
 
-    private func export(_ format: Format) {
-        guard preparing == nil else { return }
-        preparing = format
-        Task {
-            defer { preparing = nil }
-            do {
-                let file = try await app.store.exportPDF([score], named: score.title, annotated: format == .annotated)
-                delivery = PDFDelivery(file: file, print: printing)
-                if !printing { shell.dismissPanel() }
-            } catch { app.errorMessage = error.localizedDescription }
-        }
+    private func export(_ selection: Selection) async {
+        defer { preparing = nil }
+        do {
+            let file = try await app.store.exportPDF(
+                [score], named: score.title, annotated: selection.format == .annotated,
+                pages: selection.pages, aspect: selection.aspect)
+            guard !Task.isCancelled else { file.discard(); return }
+            delivery = PDFDelivery(file: file, print: printing)
+            if !printing { shell.dismissPanel() }
+        } catch is CancellationError {
+        } catch { app.errorMessage = error.localizedDescription }
     }
 }
 
