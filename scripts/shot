@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Capture the foreground app, including system UI, at native resolution.
+# Keep a hard deadline even if a transport hangs during teardown.
 set -euo pipefail
-dir=${SHOTS:-${XDG_CACHE_HOME:-$HOME/.cache}/volti/shots}
-mkdir -p "$dir"
-out="$dir/${1:?usage: shot NAME}.png"
-timeout 30 pymobiledevice3 developer dvt screenshot --tunnel '' "$out" >/dev/null
-echo "$out"
+exec timeout -k 2 30 "$(dirname "$0")/ipad.py" shot "$@"
