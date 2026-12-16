@@ -1,5 +1,7 @@
 @preconcurrency import PDFKit
 import SwiftUI
+import PhotosUI
+import UniformTypeIdentifiers
 import UIKit
 import VisionKit
 
@@ -21,63 +23,270 @@ enum GeneratedPDF {
 struct ScanTool: View {
     @Environment(AppModel.self) private var app
     @Environment(ShellModel.self) private var shell
+    @State private var pages: [ScanPage] = []
     @State private var scanning = false
-    @State private var saving = false
+    @State private var camera = false
+    @State private var showFiles = false
+    @State private var showDocuments = false
+    @State private var showPhotos = false
+    @State private var photos: [PhotosPickerItem] = []
+    @State private var last = Source.scanner
+    @State private var editing: ScanPage?
+    @State private var allPages = false
+    @State private var busy = false
+    @State private var naming = false
+    @State private var name = ""
+    @State private var discarding = false
+    @State private var errorText: String?
+
+    private enum Source { case scanner, camera, photos, files, documents }
 
     var body: some View {
-        VStack(spacing: 20) {
-            Image(systemName: "doc.viewfinder")
-                .font(.system(size: 64, weight: .light))
-                .foregroundStyle(Theme.panel.accent)
-                .padding(.top, 70)
-            Text("Photograph paper music with the camera. Pages are straightened and saved as a new score.")
-                .font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText).multilineTextAlignment(.center)
-                .padding(.horizontal, 60)
-            if VNDocumentCameraViewController.isSupported {
-                PillTextButton(title: saving ? "Saving\u{2026}" : "Start Scanning", isEnabled: !saving, isProminent: true) { scanning = true }
-                    .accessibilityIdentifier("menu.tool.scan.start")
+        VStack {
+            CardHeader(title: "Scan") {
+                CircleIconButton(symbol: "xmark", label: "Close") {
+                    if pages.isEmpty { shell.dismissPanel() } else { discarding = true }
+                }
+                .accessibilityIdentifier("menu.tool.close")
+            } trailing: {
+                PillTextButton(title: "Save", isEnabled: !pages.isEmpty) {
+                    name = "Scan \(GeneratedPDF.timestamp)"
+                    naming = true
+                }
+                .accessibilityIdentifier("menu.tool.scan.save")
+            }
+            HStack(spacing: 18) {
+                if VNDocumentCameraViewController.isSupported {
+                    source("Start Scanning", "doc.viewfinder", .scanner, "start")
+                }
+                if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                    source("Camera", "camera", .camera, "camera")
+                }
+                source("Photos", "photo.on.rectangle", .photos, "photos")
+                source("Files", "folder", .files, "files")
+                source("Documents", "tray", .documents, "documents")
+            }
+            if pages.isEmpty {
+                ContentUnavailableView("Add Pages", systemImage: "doc.viewfinder",
+                    description: Text("Scan paper music or choose images to make a PDF."))
             } else {
-                Text("This iPad's camera can't scan documents.")
-                    .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
+                grid
+                HStack(spacing: 32) {
+                    Button("Enhance All", systemImage: "wand.and.stars") {
+                        let enabled = !pages.allSatisfy { $0.adjustments.enhanced }
+                        for i in pages.indices { pages[i].adjustments.enhanced = enabled }
+                    }
+                    Button("Adjust All", systemImage: "slider.horizontal.3") { allPages = true; editing = pages.first }
+                }
+                .padding()
             }
         }
+        .disabled(busy)
+        .overlay { if busy { ProgressView() } }
         .fullScreenCover(isPresented: $scanning) {
             DocumentScanner { images in
                 scanning = false
-                save(images)
+                append(images)
             } onCancel: {
                 scanning = false
+            }.ignoresSafeArea()
+        }
+        .fullScreenCover(isPresented: $camera) {
+            ScanCamera { image in
+                camera = false
+                if let image { append([image]) }
+            }.ignoresSafeArea()
+        }
+        .fullScreenCover(item: $editing) { page in
+            ScanEditor(page: page, allPages: allPages) { updated, all in
+                for i in pages.indices {
+                    if pages[i].id == updated.id { pages[i] = updated }
+                    else if all { pages[i].adjustments = updated.adjustments }
+                }
             }
-            .ignoresSafeArea()
+        }
+        .sheet(isPresented: $showDocuments) {
+            ScanDocuments(directory: app.store.documentsURL) { read([$0]) }
+        }
+        .photosPicker(isPresented: $showPhotos, selection: $photos, selectionBehavior: .ordered, matching: .images)
+        .onChange(of: photos) { _, chosen in
+            guard !chosen.isEmpty else { return }
+            photos = []
+            busy = true
+            Task {
+                defer { busy = false }
+                for item in chosen {
+                    do { append(try await item.loadTransferable(type: Data.self)) }
+                    catch { errorText = error.localizedDescription }
+                }
+            }
+        }
+        .fileImporter(isPresented: $showFiles, allowedContentTypes: [.image], allowsMultipleSelection: true) { result in
+            do { read(try result.get()) } catch { errorText = error.localizedDescription }
+        }
+        .alert("Save Scan", isPresented: $naming) {
+            TextField("Filename", text: $name).alertTextField()
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { save() }.disabled(ScanPage.filename(name) == nil)
+        }
+        .confirmationDialog("Discard this scan?", isPresented: $discarding, titleVisibility: .visible) {
+            Button("Discard", role: .destructive) { shell.dismissPanel() }
+        }
+        .alert("Scan", isPresented: Binding(get: { errorText != nil }, set: { if !$0 { errorText = nil } })) {
+            Button("OK") {}
+        } message: { Text(errorText ?? "") }
+    }
+
+    private var grid: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 128), spacing: 18)], spacing: 20) {
+                ForEach(pages) { page in
+                    Button { allPages = false; editing = page } label: {
+                        ScanImage(page: page, limit: 360).frame(height: 180)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Edit page")
+                    .overlay(alignment: .topLeading) {
+                        Button { pages.removeAll { $0.id == page.id } } label: {
+                            Image(systemName: "xmark.circle.fill").font(.title2)
+                                .foregroundStyle(.white, .blue).frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel("Remove page")
+                    }
+                    .simultaneousGesture(RotationGesture().onEnded { angle in
+                        if abs(angle.degrees) >= 45, let index = pages.firstIndex(where: { $0.id == page.id }) {
+                            pages[index].rotate(clockwise: angle.degrees > 0)
+                        }
+                    })
+                    .draggable(page.id.uuidString)
+                    .dropDestination(for: String.self) { values, _ in
+                        guard let id = values.first, let from = pages.firstIndex(where: { $0.id.uuidString == id }),
+                              let to = pages.firstIndex(where: { $0.id == page.id }) else { return false }
+                        pages.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+                        return true
+                    }
+                }
+                Button { start(last) } label: {
+                    Image(systemName: "plus.circle").font(.largeTitle).frame(height: 180)
+                }
+                .accessibilityLabel("Add page")
+            }.padding()
         }
     }
 
-    private func save(_ images: [UIImage]) {
-        guard !images.isEmpty else { return }
-        saving = true
-        let url = GeneratedPDF.temporaryURL(named: "Scan \(GeneratedPDF.timestamp)")
+    private func source(_ label: String, _ icon: String, _ source: Source, _ identifier: String) -> some View {
+        CircleIconButton(symbol: icon, label: label) { start(source) }
+            .accessibilityIdentifier("menu.tool.scan.\(identifier)")
+    }
+
+    private func start(_ source: Source) {
+        last = source
+        switch source {
+        case .scanner: scanning = true
+        case .camera: camera = true
+        case .photos: showPhotos = true
+        case .files: showFiles = true
+        case .documents: showDocuments = true
+        }
+    }
+
+    private func read(_ urls: [URL]) {
+        busy = true
         Task {
-            await Task.detached(priority: .userInitiated) { Self.writePDF(images, to: url) }.value
-            await app.importGenerated(url)
-            saving = false
-            shell.dismissPanel()
+            defer { busy = false }
+            for url in urls {
+                do {
+                    let data = try await Task.detached {
+                        let accessed = url.startAccessingSecurityScopedResource()
+                        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+                        return try Data(contentsOf: url)
+                    }.value
+                    append(data)
+                } catch { errorText = error.localizedDescription }
+            }
         }
     }
 
-    nonisolated private static func writePDF(_ images: [UIImage], to url: URL) {
-        let letter = CGRect(x: 0, y: 0, width: 612, height: 792)
-        let renderer = UIGraphicsPDFRenderer(bounds: letter)
-        try? renderer.writePDF(to: url) { context in
-            for image in images {
-                let size = image.size
-                let bounds = size.width > size.height ? CGRect(x: 0, y: 0, width: 792, height: 612) : letter
-                context.beginPage(withBounds: bounds, pageInfo: [:])
-                let scale = min(bounds.width / size.width, bounds.height / size.height)
-                let drawn = CGSize(width: size.width * scale, height: size.height * scale)
-                image.draw(in: CGRect(x: (bounds.width - drawn.width) / 2, y: (bounds.height - drawn.height) / 2,
-                                      width: drawn.width, height: drawn.height))
+    private func append(_ images: [UIImage]) {
+        for image in images { append(image.jpegData(compressionQuality: 0.98)) }
+    }
+
+    private func append(_ data: Data?) {
+        guard let data, UIImage(data: data) != nil else {
+            errorText = "An image could not be opened."
+            return
+        }
+        pages.append(ScanPage(original: data))
+    }
+
+    private func save() {
+        guard !pages.isEmpty, !busy, let title = ScanPage.filename(name) else { return }
+        busy = true
+        let url = GeneratedPDF.temporaryURL(named: title)
+        Task {
+            defer {
+                busy = false
+                try? FileManager.default.removeItem(at: url.deletingLastPathComponent())
+            }
+            do {
+                try await ScanRendering.shared.write(pages, to: url)
+                if await app.importGenerated(url) != nil { shell.dismissPanel() }
+                else { errorText = "Could not import the PDF. Your scan is still available." }
+            } catch { errorText = error.localizedDescription }
+        }
+    }
+}
+
+private struct ScanDocuments: View {
+    let directory: URL
+    let select: (URL) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var files: [URL] = []
+
+    var body: some View {
+        NavigationStack {
+            List(files, id: \.self) { file in
+                Button(file.lastPathComponent) { dismiss(); select(file) }
+            }
+            .overlay { if files.isEmpty { ContentUnavailableView("No Images", systemImage: "tray") } }
+            .navigationTitle("Documents")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+            }
+            .task {
+                let items = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
+                                                                         options: [.skipsHiddenFiles])
+                files = (items ?? []).filter { UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }
+                    .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
             }
         }
+    }
+}
+
+private struct ScanCamera: UIViewControllerRepresentable {
+    let finish: (UIImage?) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(finish: finish) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let camera = UIImagePickerController()
+        camera.sourceType = .camera
+        camera.delegate = context.coordinator
+        return camera
+    }
+
+    func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let finish: (UIImage?) -> Void
+        init(finish: @escaping (UIImage?) -> Void) { self.finish = finish }
+
+        func imagePickerController(_ picker: UIImagePickerController,
+                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            finish(info[.originalImage] as? UIImage)
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { finish(nil) }
     }
 }
 
