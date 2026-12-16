@@ -39,18 +39,13 @@ struct RearrangeScreen: View {
         }
     }
 
-    private var isChanged: Bool {
-        pages.enumerated().contains { $0.offset != $0.element.source || $0.element.rotation != 0 || $0.element.startsSection }
-            || pages.count != (tabs.active?.score.pageCount ?? 0)
-    }
-
     private func header(_ score: Score) -> some View {
         HStack(spacing: 14) {
             CircleIconButton(symbol: "xmark", label: "Close") { confirmingDiscard = true }
             .accessibilityIdentifier("menu.tool.close")
             Text("Rearrange").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
             Spacer()
-            PillTextButton(title: "Save", isEnabled: !saving && isChanged) { save(score, as: "\(score.title) (rearranged)") }
+            PillTextButton(title: "Save", isEnabled: !saving && !pages.isEmpty) { save(score, as: "\(score.title) (rearranged)") }
                 .accessibilityIdentifier("menu.tool.rearrange.save")
             PillTextButton(title: "Save As\u{2026}", isEnabled: !saving && !pages.isEmpty) {
                 copyName = "\(score.title) (rearranged)"
@@ -67,6 +62,19 @@ struct RearrangeScreen: View {
             CircleIconButton(symbol: "rotate.left", label: "Rotate all left") { rotateAll(by: 270) }
             CircleIconButton(symbol: "rotate.right", label: "Rotate all right") { rotateAll(by: 90) }
             Spacer()
+            Menu {
+                Button("Blank Page") { change { $0.append(RearrangedPage(source: RearrangedPage.blankSource, rotation: 0)) } }
+                Button("Copy of Last Page") {
+                    change { list in if let last = list.last { list.append(RearrangedPage(source: last.source, rotation: last.rotation)) } }
+                }
+            } label: {
+                Image(systemName: "plus").font(.system(size: 20, weight: .regular))
+                    .frame(width: 44, height: 44)
+                    .background(Theme.panel.accent.opacity(0.12), in: Circle())
+                    .foregroundStyle(Theme.panel.accent)
+            }
+            .accessibilityLabel("Add pages")
+            Spacer()
             CircleIconButton(symbol: "arrow.uturn.backward", label: "Undo") { if let last = history.popLast() { pages = last } }
                 .opacity(history.isEmpty ? 0.4 : 1).disabled(history.isEmpty)
             CircleIconButton(symbol: "arrow.uturn.backward.circle", label: "Undo all") {
@@ -81,10 +89,11 @@ struct RearrangeScreen: View {
     private func cell(_ page: RearrangedPage, score: Score) -> some View {
         VStack(spacing: 0) {
             ZStack(alignment: .bottomTrailing) {
-                PageThumbnail(score: score, page: page.source, size: CGSize(width: 190, height: 208))
+                PageThumbnail(score: score, page: max(page.source, 0), size: CGSize(width: 190, height: 208))
                     .rotationEffect(.degrees(Double(page.rotation)))
                     .frame(width: 190, height: 208)
                     .clipped()
+                    .overlay { if page.isBlank { Rectangle().fill(Theme.page.paper) } }
                 Text("\((pages.firstIndex(of: page) ?? 0) + 1)")
                     .font(.system(size: 44, weight: .light))
                     .foregroundStyle(Theme.panel.accent)
@@ -115,7 +124,7 @@ struct RearrangeScreen: View {
             return NSItemProvider(object: page.id.uuidString as NSString)
         }
         .onDrop(of: [.text], delegate: PageDropDelegate(target: page, pages: $pages, dragging: $dragging, onMove: { history.append($0) }))
-        .accessibilityLabel("Page \(page.source + 1)")
+        .accessibilityLabel(page.isBlank ? "Blank page" : "Page \(page.source + 1)")
     }
 
     private func tool(_ symbol: String, _ label: String, isOn: Bool = false, isEnabled: Bool = true, action: @escaping () -> Void) -> some View {

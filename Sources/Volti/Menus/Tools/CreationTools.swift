@@ -262,11 +262,22 @@ struct RearrangedPage: Identifiable, Hashable {
     var rotation: Int
     var startsSection = false
 
+    static let blankSource = -1
+    var isBlank: Bool { source == Self.blankSource }
+
     nonisolated static func write(_ pages: [RearrangedPage], from source: URL, to destination: URL) -> Bool {
         guard let original = PDFDocument(url: source) else { return false }
         let output = PDFDocument()
         for (index, page) in pages.enumerated() {
-            guard let copy = original.page(at: page.source)?.copy() as? PDFPage else { continue }
+            let copy: PDFPage
+            if page.isBlank {
+                let bounds = original.page(at: 0)?.bounds(for: .mediaBox) ?? CGRect(x: 0, y: 0, width: 612, height: 792)
+                let blank = PDFPage()
+                blank.setBounds(bounds, for: .mediaBox)
+                copy = blank
+            } else if let existing = original.page(at: page.source)?.copy() as? PDFPage {
+                copy = existing
+            } else { continue }
             copy.rotation = (copy.rotation + page.rotation) % 360
             output.insert(copy, at: index)
         }
