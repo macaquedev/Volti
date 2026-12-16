@@ -89,6 +89,10 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
     var stamp = StampLibrary.defaultID
     var overlay = false
     var shape = AnnotationShape.arc
+    var shapeColours: [String: RGBA] = [:]
+
+    func colour(for shape: AnnotationShape) -> RGBA { shapeColours[shape.rawValue] ?? colour }
+    var shapeColour: RGBA { colour(for: shape) }
 
     static let defaults: [AnnotationPreset] = [
         AnnotationPreset(kind: .stamp, colour: .black, width: 40, stamp: StampLibrary.defaultID),
@@ -103,7 +107,7 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
 }
 
 extension AnnotationPreset {
-    private enum CodingKeys: String, CodingKey { case id, kind, colour, width, stamp, overlay, shape }
+    private enum CodingKeys: String, CodingKey { case id, kind, colour, width, stamp, overlay, shape, shapeColours }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -114,6 +118,7 @@ extension AnnotationPreset {
         stamp = try values.decodeIfPresent(String.self, forKey: .stamp) ?? StampLibrary.defaultID
         overlay = try values.decodeIfPresent(Bool.self, forKey: .overlay) ?? (kind == .highlighter)
         shape = try values.decodeIfPresent(AnnotationShape.self, forKey: .shape) ?? .arc
+        shapeColours = try values.decodeIfPresent([String: RGBA].self, forKey: .shapeColours) ?? [:]
     }
 }
 
