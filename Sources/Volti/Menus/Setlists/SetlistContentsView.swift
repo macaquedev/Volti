@@ -73,6 +73,7 @@ struct SetlistContentsView: View {
                 Color.clear.frame(height: 72).listRowSeparator(.hidden).panelListRow()
             }
             .darkPanelList()
+            .environment(\.editMode, .constant(isEditing && reorderable ? .active : .inactive))
     }
 
     private var grid: some View {
