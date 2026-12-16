@@ -20,15 +20,14 @@ struct ButtonsScreen: View {
                                 canAdd: isComplete,
                                 add: { commit(reader, scoreID: scoreID) },
                                 save: { commit(reader, scoreID: scoreID); shell.dismissPanel() })
-                HStack(spacing: 14) {
-                    PlacementPage(reader: reader, page: $page, point: $point, colour: Color(action?.category.colour ?? .systemGray),
-                                  existing: reader.buttons.filter { $0.page == page }.map { CGPoint(x: $0.x, y: $0.y) })
+                PlacementPage(reader: reader, page: $page, point: $point, colour: Color(action?.category.colour ?? .systemGray),
+                              existing: reader.buttons.filter { $0.page == page }.map { CGPoint(x: $0.x, y: $0.y) },
+                              showsSeek: false) { cardSize in
                     settings(reader)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .frame(width: cardSize.width, height: cardSize.height)
                         .background(.black, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                        .padding(.bottom, 20)
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 27).padding(.bottom, 20)
             }
             .background(Theme.panel.card.ignoresSafeArea())
             .onAppear { page = reader.physicalPage }
@@ -59,8 +58,8 @@ struct ButtonsScreen: View {
         } else {
             VStack(spacing: 0) {
                 Text("Button Settings").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
-                    .frame(height: 64)
-                VStack(spacing: 12) {
+                    .frame(height: 83, alignment: .top).padding(.top, 21)
+                VStack(spacing: 0) {
                     Button { choosingAction = true } label: {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
@@ -71,6 +70,7 @@ struct ButtonsScreen: View {
                             Image(systemName: "chevron.right").foregroundStyle(Theme.panel.secondaryText)
                         }
                     }
+                    .frame(height: 71)
                     .accessibilityIdentifier("menu.buttons.action")
                     Divider()
                     HStack {
@@ -79,19 +79,21 @@ struct ButtonsScreen: View {
                         TextField("", text: $label).multilineTextAlignment(.trailing).frame(maxWidth: 200)
                             .accessibilityIdentifier("menu.buttons.label")
                     }
+                    .frame(height: 52)
                     Divider()
                     HStack {
                         Text("Appearance")
                         Spacer()
                         Picker("Appearance", selection: $isRing) {
-                            Image(systemName: "circle.fill").tag(false)
-                            Image(systemName: "circle").tag(true)
+                            Image(systemName: "minus.circle").tag(false)
+                            Image(systemName: "circle.circle").tag(true)
                         }
                         .pickerStyle(.segmented).frame(width: 100)
                     }
+                    .frame(height: 52)
                 }
                 .font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
-                .padding(.horizontal, 16).padding(.vertical, 12)
+                .padding(.horizontal, 16)
                 .background(Color(white: 0.11))
                 if action?.category == .navigation { navigationChoices(reader) }
                 if let action, action.needsValue { valueField(action) }

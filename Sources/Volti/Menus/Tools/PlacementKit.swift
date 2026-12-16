@@ -44,30 +44,51 @@ struct PlacedDot: Identifiable {
     let colour: Color
 }
 
+private enum PlacementMetrics {
+    static let cardAspect: CGFloat = 0.77
+    static let loupe: CGFloat = 130
+    static let magnification: CGFloat = 2.5
+}
+
 /// One page copy: tap or drag to place a dot (a loupe shows what is under the finger), a three-dot
 /// strip below pages by tap or drag.
-struct PlacementPage: View {
+struct PlacementPage<Trailing: View>: View {
     let reader: ReaderModel
     @Binding var page: Int
     @Binding var point: CGPoint?
     let colour: Color
     let existing: [CGPoint]
+    let showsSeek: Bool
+    let trailing: (CGSize) -> Trailing
     @State private var isPlacing = false
     @State private var seekStart: Int?
 
-    private static let cardAspect: CGFloat = 0.77
-    private static let loupe: CGFloat = 130
-    private static let magnification: CGFloat = 2.5
+    init(reader: ReaderModel, page: Binding<Int>, point: Binding<CGPoint?>, colour: Color, existing: [CGPoint],
+         showsSeek: Bool = true, @ViewBuilder trailing: @escaping (CGSize) -> Trailing) {
+        self.reader = reader
+        _page = page
+        _point = point
+        self.colour = colour
+        self.existing = existing
+        self.showsSeek = showsSeek
+        self.trailing = trailing
+    }
+
 
     var body: some View {
         GeometryReader { proxy in
             let aspect = reader.renderer?.pageAspect(of: page) ?? 0.77
-            let cardSize = fitted(aspect: Self.cardAspect, in: CGSize(width: proxy.size.width, height: proxy.size.height - 70))
-            VStack(spacing: 14) {
-                card(cardSize, pageSize: fitted(aspect: aspect, in: cardSize))
-                seekStrip
+            let hasTrailing = Trailing.self != EmptyView.self
+            let columnWidth = hasTrailing ? (proxy.size.width - 27) / 2 : proxy.size.width
+            let cardSize = fitted(aspect: PlacementMetrics.cardAspect, in: CGSize(width: columnWidth, height: proxy.size.height - 70))
+            HStack(spacing: 27) {
+                VStack(spacing: 14) {
+                    card(cardSize, pageSize: fitted(aspect: aspect, in: cardSize))
+                    if showsSeek { seekStrip }
+                }
+                if hasTrailing { trailing(cardSize) }
             }
-            .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
+            .position(x: proxy.size.width / 2, y: proxy.size.height / 2 + (showsSeek ? -35 : 11))
         }
     }
 
@@ -104,7 +125,7 @@ struct PlacementPage: View {
     }
 
     private func loupeView(_ fit: CGSize, at point: CGPoint, diameter: CGFloat) -> some View {
-        let size = Self.loupe, zoom = Self.magnification
+        let size = PlacementMetrics.loupe, zoom = PlacementMetrics.magnification
         let centre = CGPoint(x: point.x * fit.width, y: point.y * fit.height)
         return ZStack(alignment: .topLeading) {
             PageThumbnail(score: reader.score, page: page, size: fit)
@@ -147,5 +168,11 @@ struct PlacementPage: View {
         })
         .accessibilityLabel("Page \(page + 1) of \(count)")
         .accessibilityIdentifier("menu.tool.seek")
+    }
+}
+
+extension PlacementPage where Trailing == EmptyView {
+    init(reader: ReaderModel, page: Binding<Int>, point: Binding<CGPoint?>, colour: Color, existing: [CGPoint]) {
+        self.init(reader: reader, page: page, point: point, colour: colour, existing: existing, showsSeek: true) { _ in EmptyView() }
     }
 }

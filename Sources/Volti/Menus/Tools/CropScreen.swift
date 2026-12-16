@@ -20,6 +20,8 @@ struct CropScreen: View {
                 header(reader)
                 GeometryReader { proxy in
                     ZStack {
+                        RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color(white: 0.2))
+                            .padding(.horizontal, 27).allowsHitTesting(false)
                         pageArea(reader, in: proxy.size)
                         sensitivitySlider.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 8)
                     }
@@ -43,12 +45,12 @@ struct CropScreen: View {
             CircleIconButton(symbol: "xmark", label: "Cancel", action: shell.dismissPanel)
                 .accessibilityIdentifier("menu.tool.close")
             Text("\(reader.title), p. \(page + 1) of \(reader.physicalPageCount)")
-                .font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
+                .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
                 .lineLimit(1)
             Spacer()
-            CircleIconButton(symbol: "chevron.left", label: "Previous page", tint: Theme.panel.accent) { page -= 1 }
+            CircleIconButton(symbol: "chevron.left", label: "Previous page", tint: .white, fill: Theme.panel.accent) { page -= 1 }
                 .opacity(page > 0 ? 1 : 0.4).disabled(page == 0)
-            CircleIconButton(symbol: "chevron.right", label: "Next page", tint: Theme.panel.accent) { page += 1 }
+            CircleIconButton(symbol: "chevron.right", label: "Next page", tint: .white, fill: Theme.panel.accent) { page += 1 }
                 .opacity(page + 1 < reader.physicalPageCount ? 1 : 0.4).disabled(page + 1 >= reader.physicalPageCount)
             PillTextButton(title: "Crop", isProminent: true) {
                 reader.setAdjustments(staged)
@@ -56,11 +58,11 @@ struct CropScreen: View {
             }
             .accessibilityIdentifier("menu.tool.crop.apply")
         }
-        .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 8)
+        .padding(.horizontal, 16).padding(.top, 1).padding(.bottom, 8)
     }
 
     private func footer(_ reader: ReaderModel) -> some View {
-        HStack(spacing: 40) {
+        HStack(spacing: 135) {
             Menu {
                 Button("Crop All Pages Automatically\u{2026}", systemImage: "wand.and.stars") { Task { await autoCropAll(reader) } }
                 Button("Crop All Pages Like This\u{2026}", systemImage: "crop") {
