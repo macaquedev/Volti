@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Exercise the production editor and CSV on the host without opening a library.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+src=Sources/Volti
+{
+    # Keep the actual Score fields and category accessors, omitting database methods.
+    sed -e '/^import GRDB/d' -e 's/, FetchableRecord, MutablePersistableRecord//' \
+        -e '/^    static var available:/,/^}/c\
+}' -e '/^struct PageFlag/,$d' "$src/Storage/Score.swift"
+    sed -n '/^enum MarginZoom {/,/^}/p' "$src/Reader/CropGeometry.swift"
+    sed -n '/^extension String {/,/^}/p' "$src/Menus/Scores/ScoreActions.swift"
+    cat <<'SWIFT'
+struct LibraryModel {
+    let setlists: [(id: Int64?, isFolder: Bool)] = []
+    struct Item { let scoreID: Int64? }
+    func items(in id: Int64) -> [Item] { [] }
+}
+struct ScoreStore {
+    func setFirstPageNumber(_ first: Int, for id: Int64) async throws { fatalError() }
+}
+SWIFT
+} >"$tmp/Models.swift"
+swiftc -swift-version 6 "$tmp/Models.swift" "$src/Reader/PageNumbering.swift" "$src/Storage/MusicalKey.swift" \
+    "$src"/Menus/Metadata/Metadata{Editor,Input,Lists}.swift "$src/Menus/Backups/MetadataCSV.swift" \
+    "$src/Menus/Scores/ScoreRowDetails.swift" Tests/MetadataChecks.swift -o "$tmp/check"
+"$tmp/check"

@@ -237,13 +237,14 @@ private struct PropertiesPane: View {
     @Bindable var editor: MetadataEditor
     let onOpen: () -> Void
     @State private var showingOffset = false
+    @State private var inputs = MetadataInputGroup()
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if let score = editor.scores.first { preview(score) }
                 ForEach(MetadataField.allCases) { field in
-                    FieldRow(editor: editor, field: field)
+                    FieldRow(editor: editor, field: field, inputs: inputs)
                 }
             }
             .padding(.bottom, 40)
@@ -338,27 +339,35 @@ private struct FieldRow: View {
     @Environment(LibraryModel.self) private var library
     @Bindable var editor: MetadataEditor
     let field: MetadataField
+    let inputs: MetadataInputGroup
+    @State private var showingKey = false
+    @State private var key = MusicalKey()
+
+    private var applied: Bool { editor.applied.contains(field) }
+    private var valueColour: Color { applied ? Theme.panel.primaryText : Color(uiColor: .secondaryLabel) }
 
     var body: some View {
         HStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: field.symbol)
-                    .font(.system(size: 15))
-                    .foregroundStyle(Theme.panel.secondaryText)
+            HStack(spacing: 4) {
+                (field == .tags ? Image.overlappingRings : Image(systemName: field.symbol))
+                    .font(.system(size: field == .genres ? 12 : 14))
+                    .foregroundStyle(Color(uiColor: .secondaryLabel))
                     .frame(width: 24)
-                Text(field.label).font(.system(size: 15)).foregroundStyle(Theme.panel.primaryText)
+                Text(field.label).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.panel.primaryText)
             }
-            .frame(width: 116, alignment: .leading)
-            HStack(spacing: 5) {
+            .frame(width: 114.5, alignment: .leading)
+            HStack(spacing: 0) {
                 Button { editor.toggle(field) } label: {
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .strokeBorder(Theme.panel.accent, lineWidth: 1.5)
+                        .strokeBorder(Theme.panel.accent, lineWidth: 1.25)
                         .background(
                             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(editor.applied.contains(field) ? Theme.panel.accent : Color.clear))
+                                .fill(applied ? Theme.panel.accent : Color.clear))
                         .overlay {
-                            if editor.applied.contains(field) {
-                                Image(systemName: editor.adding.contains(field) ? "plus" : "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.panel.primaryText)
+                            if applied {
+                                Image(systemName: editor.adding.contains(field) ? "plus" : "checkmark")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .foregroundStyle(Theme.panel.card)
                             }
                         }
                         .frame(width: 20, height: 20)
@@ -367,77 +376,106 @@ private struct FieldRow: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Apply \(field.label)")
-                .accessibilityValue(editor.adding.contains(field) ? "Add" : editor.applied.contains(field) ? "Replace" : "Off")
+                .accessibilityValue(editor.adding.contains(field) ? "Add" : applied ? "Replace" : "Off")
                 .accessibilityIdentifier("menu.metadata.apply.\(field.rawValue)")
-                .accessibilityAddTraits(editor.applied.contains(field) ? .isSelected : [])
+                .accessibilityAddTraits(applied ? .isSelected : [])
                 valueEditor
-                Spacer(minLength: 0)
+                    .padding(.leading, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(minHeight: 44)
-            .overlay(alignment: .bottom) { Rectangle().fill(Theme.panel.separator).frame(height: 0.5) }
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Theme.panel.ink.opacity(0.125)).frame(height: 1).padding(.leading, 6)
+            }
         }
-        .padding(.leading, 14)
+        .padding(.leading, 15)
         .frame(height: 44)
     }
 
     @ViewBuilder
     private var valueEditor: some View {
-        switch field {
-        case .title: textField(\.title, prompt: editor.isSingle ? "Title" : "Multiple values")
-        case .composers: textField(\.composers, prompt: "")
-        case .genres: textField(\.genres, prompt: "")
-        case .tags: textField(\.tags, prompt: "")
-        case .labels: textField(\.labels, prompt: "")
-        case .reference: textField(\.reference, prompt: "")
-        case .duration: textField(\.duration, prompt: "", keyboard: .numbersAndPunctuation)
-        case .tempo: textField(\.tempo, prompt: "", keyboard: .numberPad)
-        case .rating:
-            ScaleSelector(value: $editor.values.rating, count: 5, symbol: "star.fill", identifier: "rating")
-        case .difficulty:
-            ScaleSelector(value: $editor.values.difficulty, count: 3, symbol: "circle.fill", identifier: "difficulty")
-        case .key:
-            Menu {
-                Button("None") { editor.values.key = "" }
-                ForEach(MusicalKeys.all, id: \.self) { key in Button(key) { editor.values.key = key } }
+        if field == .key {
+            Button {
+                key = MusicalKey(editor.values.key) ?? MusicalKey()
+                showingKey = true
             } label: {
                 Text(editor.values.key.isEmpty ? "-" : editor.values.key)
-                    .font(.system(size: 17))
-                    .foregroundStyle(Theme.panel.secondaryText)
-                    .frame(minWidth: 40, minHeight: 44, alignment: .leading)
+                    .font(.system(size: 15))
+                    .foregroundStyle(valueColour)
+                    .frame(minWidth: 48, minHeight: 44, alignment: .leading)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityIdentifier("menu.metadata.key")
+            .popover(isPresented: $showingKey, arrowEdge: .bottom) {
+                MusicalKeyWheel(selection: $key)
+                    .frame(width: 320, height: 216)
+                    .presentationCompactAdaptation(.popover)
+                    .panelSurface()
+            }
+            .onChange(of: showingKey) {
+                if !showingKey, key != (MusicalKey(editor.values.key) ?? MusicalKey()) { editor.values.key = key.text }
+            }
+        } else {
+            switch field.property {
+            case .scale(let path):
+                ScaleSelector(value: $editor.values[dynamicMember: path], applied: applied,
+                              count: field == .rating ? 5 : 3, symbol: field == .rating ? "star.fill" : "circle.fill",
+                              identifier: field.rawValue)
+            case .text(let path):
+                textField(path)
+            }
         }
     }
 
-    @ViewBuilder
-    private func textField(_ keyPath: WritableKeyPath<MetadataValues, String>, prompt: String, keyboard: UIKeyboardType = .default) -> some View {
-        TextField("", text: Binding(get: { editor.values[keyPath: keyPath] }, set: { editor.values[keyPath: keyPath] = $0 }),
-                  prompt: Text(prompt).foregroundStyle(Theme.panel.placeholderText))
-            .font(.system(size: 15))
-            .foregroundStyle(Theme.panel.secondaryText)
-            .keyboardType(keyboard)
-            .autocorrectionDisabled()
-            .frame(minHeight: 44)
-            .accessibilityIdentifier("menu.metadata.field.\(field.rawValue)")
-        if let segment = ScoresSegment(rawValue: field.rawValue), segment.isCategory {
-            Menu {
-                let names = Set(library.scores.flatMap(segment.values(of:)))
-                ForEach(names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }, id: \.self) { name in
-                    Button(name) {
-                        let existing = Score.values(in: editor.values[keyPath: keyPath])
-                        editor.values[keyPath: keyPath] = MetadataLists.adding([name], to: existing) ?? ""
-                    }
+    private func textField(_ path: WritableKeyPath<MetadataValues, String>) -> some View {
+        let text = $editor.values[dynamicMember: path]
+        let focused = editor.focusedField == field
+        let prompt = field == .title ? (editor.isSingle ? "Title" : "Multiple values") : ""
+        return HStack(spacing: 0) {
+            MetadataTextField(editor: editor, field: field, prompt: prompt, applied: applied, inputs: inputs,
+                              text: text.wrappedValue)
+                .onDisappear { if editor.focusedField == field { editor.focus(nil) } }
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("menu.metadata.field.\(field.rawValue)")
+            if focused {
+                Button { text.wrappedValue = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Theme.panel.ink.opacity(0.18))
+                        .frame(width: 32, height: 44)
+                        .contentShape(Rectangle())
                 }
-            } label: {
-                Image(systemName: "line.3.horizontal").frame(width: 44, height: 44)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear \(field.label)")
+                .accessibilityIdentifier("menu.metadata.clear.\(field.rawValue)")
+                if let segment = ScoresSegment(rawValue: field.rawValue), segment.isCategory {
+                    Menu {
+                        let names = Set(library.scores.flatMap(segment.values(of:)))
+                        ForEach(names.sorted { $0.localizedStandardCompare($1) == .orderedAscending }, id: \.self) { name in
+                            Button(name) {
+                                let existing = Score.values(in: text.wrappedValue)
+                                text.wrappedValue = MetadataLists.adding([name], to: existing) ?? ""
+                            }
+                        }
+                    } label: {
+                        Image(systemName: "line.3.horizontal.circle")
+                            .font(.system(size: 22, weight: .light))
+                            .foregroundStyle(Theme.panel.accent)
+                            .frame(width: 32, height: 44)
+                    }
+                    .accessibilityLabel("Choose \(field.label)")
+                    .accessibilityIdentifier("menu.metadata.choose.\(field.rawValue)")
+                }
             }
-            .accessibilityLabel("Choose \(field.label)")
         }
+        .padding(.trailing, 13.5)
     }
 }
 
 private struct ScaleSelector: View {
     @Binding var value: Int
+    let applied: Bool
     let count: Int
     let symbol: String
     let identifier: String
@@ -445,19 +483,21 @@ private struct ScaleSelector: View {
     var body: some View {
         HStack(spacing: 0) {
             Button { value = 0 } label: {
-                Image(systemName: "xmark").font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.panel.tertiaryText)
-                    .frame(width: 24, height: 44)
+                Image(systemName: "xmark").font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(Theme.panel.ink.opacity(applied ? 0.4 : 0.2))
+                    .frame(width: 20, height: 44)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Clear")
             ForEach(1...count, id: \.self) { level in
                 Button { value = level } label: {
                     Image(systemName: symbol)
-                        .font(.system(size: 15))
-                        .foregroundStyle(level <= value ? Theme.panel.accent : Theme.panel.emptyScale)
+                        .font(.system(size: count == 5 ? 16 : 14))
+                        .foregroundStyle(Theme.panel.ink.opacity(level <= value ? 0.8 : 0.2))
                         .frame(width: 20, height: 44)
                 }
                 .buttonStyle(.plain)
+                .opacity(applied ? 1 : 0.5)
                 .accessibilityLabel("\(level)")
             }
         }

@@ -72,6 +72,19 @@ enum DeviceColorScheme {
     }
 }
 
+private struct PanelSchemeKey: EnvironmentKey {
+    static let defaultValue = ColorScheme.dark
+}
+
+extension EnvironmentValues {
+    var panelScheme: ColorScheme {
+        get { self[PanelSchemeKey.self] }
+        set { self[PanelSchemeKey.self] = newValue }
+    }
+
+    var panelStyle: UIUserInterfaceStyle { panelScheme == .dark ? .dark : .light }
+}
+
 private struct WindowColorSchemeKey: EnvironmentKey {
     static let defaultValue: ColorScheme? = nil
 }

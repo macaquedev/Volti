@@ -6,6 +6,43 @@ enum MetadataField: String, CaseIterable, Identifiable, Codable {
 
     var id: String { rawValue }
 
+    enum Property {
+        case text(WritableKeyPath<MetadataValues, String>)
+        case scale(WritableKeyPath<MetadataValues, Int>)
+
+        func differs(_ lhs: MetadataValues, _ rhs: MetadataValues) -> Bool {
+            switch self {
+            case .text(let key): lhs[keyPath: key] != rhs[keyPath: key]
+            case .scale(let key): lhs[keyPath: key] != rhs[keyPath: key]
+            }
+        }
+    }
+
+    var property: Property {
+        switch self {
+        case .title: .text(\.title)
+        case .composers: .text(\.composers)
+        case .genres: .text(\.genres)
+        case .tags: .text(\.tags)
+        case .labels: .text(\.labels)
+        case .reference: .text(\.reference)
+        case .rating: .scale(\.rating)
+        case .difficulty: .scale(\.difficulty)
+        case .duration: .text(\.duration)
+        case .tempo: .text(\.tempo)
+        case .key: .text(\.key)
+        }
+    }
+
+    func adjacent(backwards: Bool) -> Self? {
+        let fields = Self.allCases.filter {
+            if case .text = $0.property { return $0 != .key }
+            return false
+        }
+        guard let index = fields.firstIndex(of: self) else { return nil }
+        return fields[(index + (backwards ? fields.count - 1 : 1)) % fields.count]
+    }
+
     var label: String {
         switch self {
         case .title: "Title"
@@ -66,24 +103,20 @@ struct MetadataValues: Codable, Equatable {
         difficulty = score.difficulty
         duration = score.durationSeconds.map(Self.formatDuration) ?? ""
         tempo = score.tempo.map(String.init) ?? ""
-        key = score.musicalKey ?? ""
+        key = score.displayKey
     }
 
     static func common(_ scores: [Score]) -> MetadataValues {
-        let all = scores.map(MetadataValues.init)
-        guard var merged = all.first else { return MetadataValues() }
-        for other in all.dropFirst() {
-            if merged.title != other.title { merged.title = "" }
-            if merged.composers != other.composers { merged.composers = "" }
-            if merged.genres != other.genres { merged.genres = "" }
-            if merged.tags != other.tags { merged.tags = "" }
-            if merged.labels != other.labels { merged.labels = "" }
-            if merged.reference != other.reference { merged.reference = "" }
-            if merged.rating != other.rating { merged.rating = 0 }
-            if merged.difficulty != other.difficulty { merged.difficulty = 0 }
-            if merged.duration != other.duration { merged.duration = "" }
-            if merged.tempo != other.tempo { merged.tempo = "" }
-            if merged.key != other.key { merged.key = "" }
+        guard let first = scores.first else { return MetadataValues() }
+        var merged = MetadataValues(first)
+        for score in scores.dropFirst() {
+            let other = MetadataValues(score)
+            for field in MetadataField.allCases where field.property.differs(merged, other) {
+                switch field.property {
+                case .text(let key): merged[keyPath: key] = ""
+                case .scale(let key): merged[keyPath: key] = 0
+                }
+            }
         }
         return merged
     }
@@ -109,23 +142,15 @@ struct MetadataValues: Codable, Equatable {
             }
         }
     }
-
-    static func formatDuration(_ seconds: Int) -> String {
-        String(format: "%d:%02d", seconds / 60, seconds % 60)
-    }
-
-    static func parseDuration(_ text: String) -> Int? {
-        let parts = text.split(separator: ":").map { Int($0.trimmingCharacters(in: .whitespaces)) }
-        guard !parts.isEmpty, parts.allSatisfy({ $0 != nil }) else { return nil }
-        let total = parts.compactMap { $0 }.reduce(0) { $0 * 60 + $1 }
-        return total > 0 ? total : nil
-    }
 }
 
 @MainActor
 @Observable
 final class MetadataEditor {
     private(set) var scores: [Score]
+    private let original: MetadataValues
+    private(set) var focusedField: MetadataField?
+    private var beforeEditing = ""
     var values: MetadataValues {
         didSet { markChangedFields(from: oldValue) }
     }
@@ -140,7 +165,8 @@ final class MetadataEditor {
 
     init(scores: [Score], library: LibraryModel) {
         self.scores = scores
-        values = MetadataValues.common(scores)
+        original = MetadataValues.common(scores)
+        values = original
         let first = scores.first
         previewPage = first?.numbering.previewPage ?? 0
         marginZoom = MarginZoom.clamped(first?.marginZoom ?? 1)
@@ -183,21 +209,60 @@ final class MetadataEditor {
     }
 
     private func markChangedFields(from old: MetadataValues) {
-        let pairs: [(MetadataField, Bool)] = [
-            (.title, old.title != values.title), (.composers, old.composers != values.composers),
-            (.genres, old.genres != values.genres), (.tags, old.tags != values.tags),
-            (.labels, old.labels != values.labels), (.reference, old.reference != values.reference),
-            (.rating, old.rating != values.rating), (.difficulty, old.difficulty != values.difficulty),
-            (.duration, old.duration != values.duration), (.tempo, old.tempo != values.tempo),
-            (.key, old.key != values.key),
-        ]
-        for (field, changed) in pairs where changed { applied.insert(field) }
+        for field in MetadataField.allCases where field.property.differs(old, values) {
+            if field.property.differs(original, values) {
+                applied.insert(field)
+            } else {
+                applied.remove(field)
+                adding.remove(field)
+            }
+        }
+    }
+
+    /// Use the previous keystroke even if SwiftUI has not redrawn this row yet.
+    @discardableResult
+    func edit(_ input: String, in field: MetadataField) -> String {
+        guard case .text(let key) = field.property else { return input }
+        let previous = values[keyPath: key]
+        let formatted = field.editing(input, previous: previous)
+        if formatted != previous { values[keyPath: key] = formatted }
+        return formatted
+    }
+
+    func focus(_ field: MetadataField?) {
+        guard field != focusedField else { return }
+        if let old = focusedField {
+            let enabled = applied.contains(old)
+            values = committedValues()
+            if !enabled { applied.remove(old) }
+        }
+        focusedField = field
+        if let field, case .text(let key) = field.property {
+            beforeEditing = values[keyPath: key]
+        }
+    }
+
+    /// Save can run before the active text field loses focus.
+    private func committedValues() -> MetadataValues {
+        guard let field = focusedField, case .text(let key) = field.property else { return values }
+        var copy = values
+        let text = values[keyPath: key]
+        if text != beforeEditing {
+            copy[keyPath: key] = field.committed(text, restoring: beforeEditing)
+        }
+        return copy
     }
 
     func updatedScores() -> [Score] {
-        scores.map { score in
+        let committed = committedValues()
+        var fields = applied
+        if let field = focusedField, field.property.differs(values, committed), !field.property.differs(original, committed) {
+            // Restoring a mixed, empty field must not clear all the selected scores.
+            fields.remove(field)
+        }
+        return scores.map { score in
             var copy = score
-            values.apply(applied, adding: adding, to: &copy)
+            committed.apply(fields, adding: adding, to: &copy)
             if isSingle {
                 copy.marginZoom = MarginZoom.clamped(marginZoom)
                 copy.audioFilename = audioFilename
@@ -216,11 +281,4 @@ final class MetadataEditor {
         let changed = setlistMembership.filter { originalMembership[$0.key] != $0.value }
         return (changed.filter(\.value).map(\.key), changed.filter { !$0.value }.map(\.key))
     }
-}
-
-enum MusicalKeys {
-    static let all: [String] = {
-        let tonics = ["C", "C\u{266F}", "D\u{266D}", "D", "E\u{266D}", "E", "F", "F\u{266F}", "G\u{266D}", "G", "A\u{266D}", "A", "B\u{266D}", "B"]
-        return tonics.map { "\($0) major" } + tonics.map { "\($0) minor" }
-    }()
 }
