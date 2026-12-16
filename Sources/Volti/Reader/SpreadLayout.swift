@@ -5,6 +5,7 @@ struct SpreadGeometry: Equatable {
     var frames: [CGRect]
     var offset: CGPoint
     var scrollsVertically: Bool
+    var divider: CGFloat? = nil
 }
 
 enum ScrollAnchor { case top, bottom }
@@ -56,16 +57,12 @@ struct SpreadLayout {
     }
 
     private func halfPageGeometry(_ aspects: [CGFloat]) -> SpreadGeometry {
-        let height = container.height
-        var frames: [CGRect] = []
-        for (index, aspect) in aspects.enumerated() {
-            let width = min(container.width, height * aspect)
-            let size = CGSize(width: width, height: width / aspect)
-            frames.append(CGRect(x: (container.width - size.width) / 2, y: CGFloat(index) * height, width: size.width, height: size.height))
+        let frames = aspects.map { aspect -> CGRect in
+            let width = min(container.width - 2 * Self.portraitSideMargin, container.height * aspect)
+            return CGRect(x: (container.width - width) / 2, y: 0, width: width, height: width / aspect)
         }
-        let content = CGSize(width: container.width, height: height * CGFloat(max(1, frames.count)))
-        let offset = CGPoint(x: 0, y: isHalfStep && frames.count > 1 ? height / 2 : 0)
-        return SpreadGeometry(content: content, frames: frames, offset: offset, scrollsVertically: false)
+        let divider = isHalfStep && frames.count > 1 ? frames[0].midY : nil
+        return SpreadGeometry(content: container, frames: frames, offset: .zero, scrollsVertically: false, divider: divider)
     }
 
     private func singleGeometry(_ aspect: CGFloat, anchor: ScrollAnchor) -> SpreadGeometry {

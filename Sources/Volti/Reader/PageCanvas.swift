@@ -52,8 +52,28 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
             host.addSubview(highlight)
             highlightSlots.append(highlight)
         }
-        if geometry.frames.count == 2 { host.addSubview(GutterShadow(frame: gutterFrame)) }
+        if let divider = geometry.divider {
+            maskSlotsAroundDivider(divider)
+            host.addSubview(HalfPageDivider(width: geometry.content.width, y: divider))
+        } else if geometry.frames.count == 2 {
+            host.addSubview(GutterShadow(frame: gutterFrame))
+        }
         updateScrollability()
+    }
+
+    /// The turned-in next page covers the top of the screen; the current page stays put below the divider.
+    private func maskSlotsAroundDivider(_ divider: CGFloat) {
+        for (index, frame) in geometry.frames.enumerated() {
+            let visibleY = index == 0 ? divider : frame.minY
+            let visibleHeight = index == 0 ? frame.maxY - divider : divider - frame.minY
+            let visible = CGRect(x: 0, y: visibleY - frame.minY, width: frame.width, height: max(0, visibleHeight))
+            for views in [slots, annotationSlots, highlightSlots] {
+                let mask = CALayer()
+                mask.backgroundColor = UIColor.black.cgColor
+                mask.frame = visible
+                views[index].layer.mask = mask
+            }
+        }
     }
 
     private var gutterFrame: CGRect {
@@ -246,6 +266,38 @@ private final class GutterShadow: UIView {
         gradient.colors = [ink.withAlphaComponent(0), ink.withAlphaComponent(0.045), ink.withAlphaComponent(0)].map(\.cgColor)
         gradient.locations = [0, 0.5, 1]
         layer.addSublayer(gradient)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+}
+
+private final class HalfPageDivider: UIView {
+    static let lineHeight: CGFloat = 8
+    static let shadowHeight: CGFloat = 15
+    static let tabSize = CGSize(width: 63, height: 40)
+    static let blue = UIColor(red: 0, green: 0.62, blue: 0.796, alpha: 1)
+
+    init(width: CGFloat, y: CGFloat) {
+        let top = y - Self.lineHeight / 2
+        super.init(frame: CGRect(x: 0, y: top - Self.shadowHeight, width: width, height: Self.shadowHeight + Self.tabSize.height))
+        isUserInteractionEnabled = false
+        let shadow = CAGradientLayer()
+        shadow.frame = CGRect(x: 0, y: 0, width: width, height: Self.shadowHeight)
+        shadow.colors = [UIColor.black.withAlphaComponent(0), UIColor.black.withAlphaComponent(0.14)].map(\.cgColor)
+        layer.addSublayer(shadow)
+        let line = UIView(frame: CGRect(x: 0, y: Self.shadowHeight, width: width, height: Self.lineHeight))
+        line.backgroundColor = Self.blue
+        addSubview(line)
+        let tab = UIView(frame: CGRect(x: width - Self.tabSize.width, y: Self.shadowHeight, width: Self.tabSize.width, height: Self.tabSize.height))
+        tab.backgroundColor = Self.blue
+        tab.layer.cornerRadius = 12
+        tab.layer.maskedCorners = [.layerMinXMaxYCorner]
+        addSubview(tab)
+        for row in 0..<3 {
+            let bar = UIView(frame: CGRect(x: 15, y: 14 + CGFloat(row) * 7, width: 34, height: 3))
+            bar.backgroundColor = .white
+            tab.addSubview(bar)
+        }
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
