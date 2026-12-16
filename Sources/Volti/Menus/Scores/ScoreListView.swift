@@ -37,6 +37,7 @@ struct ScoreListView: View {
         .onChange(of: scores) { recompute() }
         .onChange(of: query) { recompute() }
         .onChange(of: state.sort) { recompute() }
+        .onChange(of: recentOnly) { recompute() }
         .onChange(of: filter) { recompute() }
         .onChange(of: settings.showSectionHeaders) { recompute() }
         .onChange(of: isEditing) { if !isEditing { selection = [] } }
