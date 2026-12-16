@@ -12,6 +12,7 @@ struct StampPanel: View {
     @State private var chosen = Set<String>()
     @State private var showsPhotos = false
     @State private var showsFiles = false
+    @State private var showsBrowser = false
     @State private var showsDrawing = false
     @State private var showsSymbolPrompt = false
     @State private var symbolName = ""
@@ -78,11 +79,14 @@ struct StampPanel: View {
         .frame(width: Self.width + extraWidth, height: 590 + extraHeight)
         .overlay(alignment: .trailing) { widthHandle }
         .overlay(alignment: .bottomTrailing) { cornerHandle }
-        .offset(offset)
         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 22))
         .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+        .offset(offset)
         .accessibilityIdentifier("annotation.stampPanel")
         .photosPicker(isPresented: $showsPhotos, selection: $photo, matching: .images)
+        .sheet(isPresented: $showsBrowser) {
+            StampImageBrowser { data in use(custom.addImage(data)) }
+        }
         .sheet(isPresented: $showsDrawing) {
             StampDrawingSheet { data in use(custom.addImage(data)) }
         }
@@ -153,7 +157,7 @@ struct StampPanel: View {
                     Button("Draw", systemImage: "pencil.tip") { showsDrawing = true }
                     Button("Photo Library", systemImage: "photo.on.rectangle") { showsPhotos = true }
                     Button("Files", systemImage: "folder") { showsFiles = true }
-                    Button("Browse Images", systemImage: "photo.stack") { showsFiles = true }
+                    Button("Browse Images", systemImage: "photo.stack") { showsBrowser = true }
                     Button("Symbol", systemImage: "star") { symbolName = ""; showsSymbolPrompt = true }
                 }
                 Section("Edit") {

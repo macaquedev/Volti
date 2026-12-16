@@ -1,5 +1,6 @@
 import PencilKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// A PencilKit canvas that also draws from a mouse or trackpad, which PencilKit ignores.
 final class StampCanvasView: PKCanvasView {
@@ -62,6 +63,7 @@ final class StampCanvasView: PKCanvasView {
 @Observable
 final class StampDrawingModel {
     let canvas = StampCanvasView()
+    var underlay: UIImage?
     var isErasing = false { didSet { applyTool() } }
     var colour = Color.black { didSet { applyTool() } }
     var width = 8.0 { didSet { applyTool() } }
@@ -87,6 +89,18 @@ final class StampDrawingModel {
     func redo() { canvas.undoManager?.redo() }
 
     func pngData() -> Data? {
+        if let underlay {
+            let bounds = canvas.bounds
+            guard !bounds.isEmpty else { return nil }
+            let size = bounds.size.fittingPage(aspect: underlay.size.width / max(1, underlay.size.height))
+            let rect = CGRect(x: bounds.midX - size.width / 2, y: bounds.midY - size.height / 2,
+                              width: size.width, height: size.height)
+            let ink = canvas.drawing.image(from: bounds, scale: 2)
+            return UIGraphicsImageRenderer(bounds: bounds).pngData { _ in
+                underlay.draw(in: rect)
+                ink.draw(in: bounds)
+            }
+        }
         let bounds = canvas.drawing.bounds.insetBy(dx: -8, dy: -8)
         guard !bounds.isNull, !bounds.isEmpty else { return nil }
         return canvas.drawing.image(from: bounds, scale: 2).pngData()
@@ -140,9 +154,22 @@ struct StampDrawingSheet: View {
             HStack(alignment: .top, spacing: 16) {
                 ZStack {
                     Checkerboard()
+                    if let image = model.underlay {
+                        Image(uiImage: image).resizable().scaledToFit()
+                    }
                     CanvasRepresentable(canvas: model.canvas)
                 }
                 .frame(width: 420, height: 380)
+                .onDrop(of: [.image], isTargeted: nil) { providers in
+                    guard let item = providers.first else { return false }
+                    item.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                        guard let data else { return }
+                        Task { @MainActor in
+                            if let image = UIImage(data: data) { model.underlay = image }
+                        }
+                    }
+                    return true
+                }
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 settings
             }

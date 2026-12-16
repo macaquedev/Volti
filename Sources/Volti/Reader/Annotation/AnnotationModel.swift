@@ -45,7 +45,12 @@ final class AnnotationModel {
     var presets: [AnnotationPreset] { didSet { PresetLibrary.save(presets) } }
     var tool: AnnotationTool { didSet { onToolChange() } }
     /// What the lasso last copied or cut, for pasting on any page.
-    var lassoClipboard: LiftedSelection?
+    private static var clipboard: LiftedSelection?
+    var lassoClipboard: LiftedSelection? {
+        get { Self.clipboard }
+        set { Self.clipboard = newValue }
+    }
+    var pencilOnly = false { didSet { onToolChange() } }
     var isRulerActive = false { didSet { onToolChange() } }
     var lassoShape = LassoShape(rawValue: UserDefaults.standard.string(forKey: "annotation.lassoShape") ?? "") ?? .freeform {
         didSet {
@@ -183,6 +188,9 @@ final class AnnotationModel {
 
     func beginEditing(page: Int) {
         guard !isEditing else { return }
+        presets = PresetLibrary.load()
+        tool = .onEntry(presets: presets.map { ($0.id, $0.kind.rawValue) })
+        pencilOnly = UserDefaults.standard.bool(forKey: SettingsKeys.preventFingerDrawing)
         sessionDrawings = drawings
         sessionMarks = marks
         sessionTouchedDrawings = []
@@ -238,6 +246,7 @@ final class AnnotationModel {
 
     func finishEditing(saving: Bool) {
         guard isEditing else { return }
+        tool.remember()
         if saving { persistDrawings() } else { revertSession() }
         discardEmptyAutoLayers()
         isEditing = false
@@ -415,9 +424,14 @@ final class AnnotationModel {
     /// Applies `edit` to the layer's image in its pixel space. Only pixels inside `region` change,
     /// and undo restores exactly that region. Returns the edited image.
     @discardableResult
-    func editImage(layerID: Int64, page: Int, region: CGRect, edit: (CGContext) -> Void) -> CGImage? {
+    func editImage(layerID: Int64, page: Int, region: CGRect, creatingIfMissing size: CGSize? = nil,
+                   edit: (CGContext) -> Void) -> CGImage? {
         let key = DrawingKey(layerID: layerID, page: page)
-        guard let base = decodedImage(key), let region = RasterImage.pixelRect(region, in: base),
+        var original = decodedImage(key)
+        if original == nil, !hasImage(key), let size {
+            original = RasterImage.context(width: Int(size.width.rounded()), height: Int(size.height.rounded()))?.makeImage()
+        }
+        guard let base = original, let region = RasterImage.pixelRect(region, in: base),
               let before = RasterImage.patch(of: base, in: region),
               let edited = RasterImage.edited(base, { context in
                   context.clip(to: region)
@@ -526,6 +540,20 @@ final class AnnotationModel {
         registerUndo {
             $0.restyleMark(previous, size: previous.size, colour: RGBA(hex: previous.colour), family: previous.fontFamily, style: previous.fontStyle)
         }
+        marksChanged()
+    }
+
+    func assign(_ mark: AnnotationMark, to layerID: Int64) {
+        guard let index = marks.firstIndex(where: { $0.id == mark.id }),
+              layers.contains(where: { $0.id == layerID && ($0.isScoreLayer || $0.page == mark.page) }) else { return }
+        let previous = marks[index].layerID
+        guard previous != layerID else { return }
+        var updated = marks[index]
+        updated.layerID = layerID
+        do { try store.update(updated) } catch { report(error); return }
+        marks[index] = updated
+        sessionTouchedMarkPages.insert(mark.page)
+        registerUndo { $0.assign(mark, to: previous) }
         marksChanged()
     }
 

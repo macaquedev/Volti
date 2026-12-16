@@ -11,6 +11,7 @@ struct LiftedSelection {
     let pixels: CGImage?
     let pixelOutline: CGPath?
     let pixelRect: CGRect
+    let pixelsPerPoint: CGFloat
     var offset: CGPoint = .zero
     var adjustment = SelectionAdjustment()
     /// A duplicate or paste: nothing is cut from where it came from, and dropping it always changes the page.
@@ -23,7 +24,7 @@ struct LiftedSelection {
     func copied(offset newOffset: CGPoint, drawing: PKDrawing) -> LiftedSelection {
         LiftedSelection(
             outline: outline, originalDrawing: drawing, strokes: shownStrokes, pixels: shownPixels,
-            pixelOutline: pixelOutline, pixelRect: pixelRect, offset: newOffset, isCopy: true)
+            pixelOutline: pixelOutline, pixelRect: pixelRect, pixelsPerPoint: pixelsPerPoint, offset: newOffset, isCopy: true)
     }
 }
 
@@ -84,7 +85,7 @@ struct SelectionAdjustment: Equatable {
 
 /// The small pill forScore shows under a lasso selection: Duplicate, Copy, Cut, Adjust, Clear, or Paste alone.
 final class LassoPopupView: UIView {
-    enum Action { case duplicate, copy, cut, clear, paste }
+    enum Action { case duplicate, copy, cut, clear, paste, pasteInPlace }
 
     var onAction: ((Action) -> Void)?
     var onAdjust: ((SelectionAdjustment) -> Void)?
@@ -119,7 +120,10 @@ final class LassoPopupView: UIView {
     private func showButtons(pasteOnly: Bool) {
         content.subviews.forEach { $0.removeFromSuperview() }
         let items: [(String, String, () -> Void)] = pasteOnly
-            ? [("doc.on.clipboard", "Paste", { [weak self] in self?.onAction?(.paste) })]
+            ? [
+                ("doc.on.clipboard", "Paste", { [weak self] in self?.onAction?(.paste) }),
+                ("arrow.up.left", "Paste in Place", { [weak self] in self?.onAction?(.pasteInPlace) }),
+            ]
             : [
                 ("plus.square.on.square", "Duplicate", { [weak self] in self?.onAction?(.duplicate) }),
                 ("doc.on.doc", "Copy", { [weak self] in self?.onAction?(.copy) }),

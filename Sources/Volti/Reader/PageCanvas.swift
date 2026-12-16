@@ -165,8 +165,10 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
         flash.layer.cornerRadius = diameter / 2
         flash.backgroundColor = UIColor.systemOrange.withAlphaComponent(0.55)
         host.addSubview(flash)
-        UIView.animate(withDuration: 1.4, delay: 0.3, options: .curveEaseIn) {
-            flash.alpha = 0
+        UIView.animateKeyframes(withDuration: 1.4, delay: 0, options: []) {
+            UIView.addKeyframe(withRelativeStartTime: 0.1, relativeDuration: 0.25) { flash.alpha = 0 }
+            UIView.addKeyframe(withRelativeStartTime: 0.35, relativeDuration: 0.2) { flash.alpha = 1 }
+            UIView.addKeyframe(withRelativeStartTime: 0.65, relativeDuration: 0.35) { flash.alpha = 0 }
         } completion: { _ in flash.removeFromSuperview() }
     }
 

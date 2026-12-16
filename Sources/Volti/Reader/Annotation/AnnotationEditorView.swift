@@ -70,7 +70,6 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         canvas.minimumZoomScale = 1
         canvas.maximumZoomScale = 1
         canvas.contentInsetAdjustmentBehavior = .never
-        canvas.drawingPolicy = .anyInput
         canvas.delegate = self
         canvas.accessibilityIdentifier = "annotation.canvas"
         addSubview(canvas)
@@ -185,7 +184,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     }
 
     private var usesCustomLasso: Bool {
-        model.lassoShape == .rectangle || model.hasImage(layerID: layerID, page: page)
+        model.lassoClipboard != nil || model.lassoShape == .rectangle || model.hasImage(layerID: layerID, page: page)
     }
 
     private var lassoOutlinePoints: [CGPoint] {
@@ -196,6 +195,13 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     func applyTool() {
         commitSelection()
         canvas.isRulerActive = model.isRulerActive
+        canvas.drawingPolicy = model.pencilOnly ? .pencilOnly : .anyInput
+        let pencil = NSNumber(value: UITouch.TouchType.pencil.rawValue)
+        let all = [pencil, NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        eraseTracker.allowedTouchTypes = model.pencilOnly ? [pencil] : all
+        for gesture in touchLayer.gestureRecognizers ?? [] {
+            gesture.allowedTouchTypes = model.pencilOnly && model.selectedPreset != nil ? [pencil] : all
+        }
         let usesTouchLayer: Bool
         switch model.tool {
         case .lasso:
@@ -211,7 +217,8 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
             guard let preset = model.selectedPreset else { return }
             switch preset.kind {
             case .pen:
-                canvas.tool = PKInkingTool(.pen, color: preset.colour.uiColor, width: preset.width)
+                let fixed = UserDefaults.standard.string(forKey: SettingsKeys.variableWidth) == VariableWidth.off.rawValue
+                canvas.tool = PKInkingTool(fixed ? .monoline : .pen, color: preset.colour.uiColor, width: preset.width)
                 usesTouchLayer = false
             case .highlighter:
                 canvas.tool = PKInkingTool(.monoline, color: preset.colour.uiColor, width: preset.width)
@@ -224,7 +231,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         touchLayer.isUserInteractionEnabled = usesTouchLayer
         canvas.isUserInteractionEnabled = !usesTouchLayer
         eraseTracker.isEnabled = model.tool == .eraser
-        pointerInk.isEnabled = canvas.tool is PKInkingTool && !usesTouchLayer
+        pointerInk.isEnabled = canvas.tool is PKInkingTool && !usesTouchLayer && !model.pencilOnly
         updateTextHandle()
     }
 
@@ -471,7 +478,8 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         }
         let lifted = LiftedSelection(
             outline: outline, originalDrawing: original, strokes: strokes,
-            pixels: pixels, pixelOutline: pixelOutline, pixelRect: pixelRect)
+            pixels: pixels, pixelOutline: pixelOutline, pixelRect: pixelRect,
+            pixelsPerPoint: CGFloat(shownImage?.width ?? 1) / max(1, bounds.width))
         selection = lifted
         showSelection(lifted)
         showLassoPopup()
@@ -494,8 +502,8 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
             liftedStrokesLayer.contents = strokeImage?.cgImage
             liftedStrokesLayer.frame = strokeRect
             liftedPixelsLayer.contents = nil
-            if let pixels = lifted.shownPixels, let image = shownImage {
-                let toView = bounds.width / CGFloat(image.width)
+            if let pixels = lifted.shownPixels {
+                let toView = 1 / lifted.pixelsPerPoint
                 liftedPixelsLayer.contents = pixels
                 liftedPixelsLayer.frame = lifted.pixelRect.applying(CGAffineTransform(scaleX: toView, y: toView))
                 if !lifted.isCopy {
@@ -540,7 +548,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     private func showPastePopup(at point: CGPoint) {
         removeLassoPopup()
         let popup = LassoPopupView(pasteOnly: true)
-        popup.onAction = { [weak self] _ in self?.paste(at: point) }
+        popup.onAction = { [weak self] action in self?.paste(at: action == .pasteInPlace ? nil : point) }
         placePopup(popup, below: CGRect(x: point.x, y: point.y, width: 0, height: 0))
     }
 
@@ -559,7 +567,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
             clearSelection()
         case .clear:
             clearSelection()
-        case .paste:
+        case .paste, .pasteInPlace:
             break
         }
     }
@@ -582,10 +590,11 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
         if let edited { show(edited) }
     }
 
-    private func paste(at point: CGPoint) {
+    private func paste(at point: CGPoint?) {
         guard let clip = model.lassoClipboard else { return }
         let centre = CGPoint(x: clip.outline.boundingBoxOfPath.midX, y: clip.outline.boundingBoxOfPath.midY)
-        beginCopy(clip.copied(offset: CGPoint(x: point.x - centre.x, y: point.y - centre.y), drawing: canvas.drawing))
+        let offset = point.map { CGPoint(x: $0.x - centre.x, y: $0.y - centre.y) } ?? clip.offset
+        beginCopy(clip.copied(offset: offset, drawing: canvas.drawing))
     }
 
     private func beginCopy(_ copy: LiftedSelection) {
@@ -632,11 +641,13 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
             }
         }
         var edited: CGImage?
-        if moved, let pixels = lifted.shownPixels, let pixelOutline = lifted.pixelOutline, let image = shownImage {
-            let scale = CGFloat(image.width) / bounds.width
-            let source = lifted.pixelRect
+        if moved, let pixels = lifted.shownPixels, let pixelOutline = lifted.pixelOutline {
+            let scale = shownImage.map { CGFloat($0.width) / bounds.width } ?? lifted.pixelsPerPoint
+            let ratio = scale / lifted.pixelsPerPoint
+            let source = lifted.pixelRect.applying(CGAffineTransform(scaleX: ratio, y: ratio))
             let destination = source.offsetBy(dx: (offset.x * scale).rounded(), dy: (offset.y * scale).rounded())
-            edited = model.editImage(layerID: layerID, page: page, region: source.union(destination)) { context in
+            let size = CGSize(width: bounds.width * scale, height: bounds.height * scale)
+            edited = model.editImage(layerID: layerID, page: page, region: source.union(destination), creatingIfMissing: size) { context in
                 if !lifted.isCopy {
                     context.setBlendMode(.clear)
                     context.addPath(pixelOutline)
@@ -689,9 +700,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
                 guard let self, let mark = selectedText else { return }
                 presentTextFormat(mark, AnnotationRenderer.markBounds(mark).applying(toView))
             },
-            UIAction(title: "Layers…", image: UIImage(systemName: "square.3.layers.3d")) { [weak self] _ in
-                self?.model.showsLayers = true
-            },
+            textLayerMenu(),
             UIMenu(title: "Delete…", image: UIImage(systemName: "trash"), children: [
                 UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
                     guard let self, let mark = selectedText else { return }
@@ -803,6 +812,19 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
     }
 
     /// forScore keeps layers, format, delete and done above the keyboard while a text box is being edited.
+    private func textLayerMenu() -> UIMenu {
+        let options = (model.scoreLayers + model.pageLayers(page)).compactMap { layer -> UIAction? in
+            guard let id = layer.id else { return nil }
+            return UIAction(title: layer.name, state: id == layerID ? .on : .off) { [weak self] _ in
+                guard let self else { return }
+                finishInlineEdit()
+                if let mark = selectedText { model.assign(mark, to: id) }
+                model.select(layer)
+            }
+        }
+        return UIMenu(title: "Layers", image: UIImage(systemName: "square.3.layers.3d"), children: options)
+    }
+
     private func textAccessoryBar() -> UIToolbar {
         let bar = UIToolbar(frame: CGRect(x: 0, y: 0, width: 320, height: 44))
         func item(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> UIBarButtonItem {
@@ -811,9 +833,12 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
             button.accessibilityIdentifier = "annotation.text.bar.\(label.lowercased())"
             return button
         }
+        let layers = UIBarButtonItem(image: UIImage(systemName: "square.3.layers.3d"), menu: textLayerMenu())
+        layers.accessibilityLabel = "Layers"
+        layers.accessibilityIdentifier = "annotation.text.bar.layers"
         bar.items = [
             UIBarButtonItem(systemItem: .flexibleSpace),
-            item("square.3.layers.3d", "Layers") { [weak self] in self?.model.showsLayers = true },
+            layers,
             item("textformat", "Format") { [weak self] in
                 guard let self else { return }
                 if textField.text?.isEmpty ?? true, inlineEdit?.mark == nil {
@@ -864,6 +889,17 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate, UITextFieldDeleg
             model.addMark(kind: .text, content: text, at: edit.point, size: TextStyleDefaults.size, colour: TextStyleDefaults.colour)
             selectedTextID = model.marks.last?.id
         }
+    }
+
+    func textField(_ field: UITextField, shouldChangeCharactersIn range: NSRange, replacementString replacement: String) -> Bool {
+        guard UserDefaults.standard.object(forKey: "setting.annotationDoubleSpacePeriod") as? Bool == false,
+              replacement == ". ", range.length == 1, let current = field.text,
+              let previous = Range(range, in: current), current[previous] == " " else { return true }
+        field.text = current.replacingCharacters(in: previous, with: "  ")
+        if let cursor = field.position(from: field.beginningOfDocument, offset: range.location + 2) {
+            field.selectedTextRange = field.textRange(from: cursor, to: cursor)
+        }
+        return false
     }
 
     func textFieldShouldReturn(_ field: UITextField) -> Bool {

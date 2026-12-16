@@ -124,11 +124,6 @@ extension AnnotationPreset {
     }
 }
 
-enum AnnotationTool: Hashable {
-    case preset(UUID)
-    case lasso, text, eraser
-}
-
 @MainActor
 enum PresetLibrary {
     private static let key = "annotation.presets"
@@ -138,7 +133,11 @@ enum PresetLibrary {
     static func load() -> [AnnotationPreset] {
         guard let data = UserDefaults.standard.data(forKey: key),
               let presets = try? JSONDecoder().decode([AnnotationPreset].self, from: data), !presets.isEmpty
-        else { return AnnotationPreset.defaults }
+        else {
+            let presets = AnnotationPreset.defaults
+            save(presets)
+            return presets
+        }
         return migratingOldHighlighter(migratingOldStampDefault(presets))
     }
 

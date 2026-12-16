@@ -61,6 +61,11 @@ struct AnnotationToolbar: View {
                     if annotations.hasSessionEdits { confirmingCancel = true } else { annotations.finishEditing(saving: false) }
                 }
                 Spacer()
+                if UserDefaults.standard.bool(forKey: SettingsKeys.preventFingerDrawing) {
+                    barButton(annotations.pencilOnly ? "hand.raised" : "hand.raised.fill",
+                              label: annotations.pencilOnly ? "Allow Finger Drawing" : "Only Draw with Pencil",
+                              identifier: "annotation.fingers") { annotations.pencilOnly.toggle() }
+                }
                 barButton("chevron.left", label: "Previous page", identifier: "annotation.previous") { reader.turn(.previous) }
                 barButton("chevron.right", label: "Next page", identifier: "annotation.next") { reader.turn(.next) }
                 barButton("checkmark", label: "Done", identifier: "annotation.done") {
