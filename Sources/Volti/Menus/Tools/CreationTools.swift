@@ -290,7 +290,7 @@ struct RearrangedPage: Identifiable, Hashable {
     var isBlank: Bool { source == Self.blankSource }
 
     nonisolated static func write(_ pages: [RearrangedPage], from source: URL, to destination: URL) -> Bool {
-        guard let original = PDFDocument(url: source) else { return false }
+        guard let original = PDFDocument(url: source), !original.isEncrypted, !original.isLocked else { return false }
         let output = PDFDocument()
         for (index, page) in pages.enumerated() {
             let copy: PDFPage

@@ -1,7 +1,6 @@
 import SwiftUI
 
-/// Full-screen crop editor. Crops are staged per page and only saved by the Crop button, so the
-/// X leaves the score untouched. The PDF is never rewritten.
+/// Arrows commit the outgoing page. Closing discards only uncommitted adjustments.
 struct CropScreen: View {
     @Environment(AppModel.self) private var app
     @Environment(TabsModel.self) private var tabs
@@ -13,6 +12,14 @@ struct CropScreen: View {
     @State private var sensitivity = 0.5
     @State private var dragStart: (rect: CGRect, handle: CropHandle)?
     @State private var draggingSplit = false
+
+    @State private var zoomStart: CGRect?
+    @State private var showGuides = false
+    @State private var showRotation = false
+    @State private var turning = false
+    @State private var batchRunning = false
+    @State private var locked = false
+    @FocusState private var keyboardFocus: Bool
 
     var body: some View {
         if let reader = tabs.active {
@@ -26,12 +33,29 @@ struct CropScreen: View {
                         sensitivitySlider.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 8)
                     }
                 }
+                if showRotation {
+                    HStack {
+                        Slider(value: Binding(get: { angle(page) }, set: { staged.setAngle($0, page: page) }),
+                               in: -PageAdjustments.maximumAngle...PageAdjustments.maximumAngle,
+                               onEditingChanged: { turning = $0 })
+                        Text("\(angle(page), specifier: "%.2f")°").monospacedDigit()
+                        Button("Auto") { deskew() }
+                    }
+                    .padding(.horizontal, 60)
+                    .disabled(locked)
+                }
                 footer(reader)
             }
             .background(Theme.panel.card.ignoresSafeArea())
+            .disabled(batchRunning)
+            .overlay { if batchRunning { ProgressView("Cropping Pages") } }
+            .focusable().focused($keyboardFocus)
+            .onKeyPress(phases: [.down, .repeat]) { key in handleKey(key) }
             .onAppear {
+                keyboardFocus = true
                 page = reader.physicalPage
                 staged = reader.adjustments
+                locked = staged.isCropped(page)
             }
             .task(id: page) { await loadImage(reader) }
         }
@@ -48,45 +72,74 @@ struct CropScreen: View {
                 .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
                 .lineLimit(1)
             Spacer()
-            CircleIconButton(symbol: "chevron.left", label: "Previous page", tint: .white, fill: Theme.panel.accent) { page -= 1 }
+            CircleIconButton(symbol: "chevron.left", label: "Previous page", tint: .white, fill: Theme.panel.accent) { move(-1, reader) }
                 .opacity(page > 0 ? 1 : 0.4).disabled(page == 0)
-            CircleIconButton(symbol: "chevron.right", label: "Next page", tint: .white, fill: Theme.panel.accent) { page += 1 }
+            CircleIconButton(symbol: "chevron.right", label: "Next page", tint: .white, fill: Theme.panel.accent) { move(1, reader) }
                 .opacity(page + 1 < reader.physicalPageCount ? 1 : 0.4).disabled(page + 1 >= reader.physicalPageCount)
-            PillTextButton(title: "Crop", isProminent: true) {
-                reader.setAdjustments(staged)
-                shell.dismissPanel()
+            if locked {
+                Button("Uncrop") {
+                    staged.crops[page] = nil
+                    staged.angles[page] = nil
+                    reader.setAdjustments(staged)
+                    locked = false
+                }
+                .buttonStyle(.borderedProminent).tint(Theme.status.destructive)
+                .accessibilityIdentifier("menu.tool.crop.uncrop")
+            } else {
+                PillTextButton(title: "Crop", isEnabled: image != nil, isProminent: true) {
+                    reader.setAdjustments(staged)
+                    shell.dismissPanel()
+                }
+                .accessibilityIdentifier("menu.tool.crop.apply")
             }
-            .accessibilityIdentifier("menu.tool.crop.apply")
         }
         .padding(.horizontal, 16).padding(.top, 1).padding(.bottom, 8)
     }
 
     private func footer(_ reader: ReaderModel) -> some View {
-        HStack(spacing: 135) {
+        HStack {
             Menu {
                 Button("Crop All Pages Automatically\u{2026}", systemImage: "wand.and.stars") { Task { await autoCropAll(reader) } }
                 Button("Crop All Pages Like This\u{2026}", systemImage: "crop") {
-                    for index in 0..<reader.physicalPageCount { staged.crops[index] = crop(page) }
+                    staged.copyCrop(from: page, count: reader.physicalPageCount)
+                    reader.setAdjustments(staged)
+                    locked = staged.isCropped(page)
+                }
+                Button("Uncrop All Pages", systemImage: "crop", role: .destructive) {
+                    staged.uncropAll()
+                    reader.setAdjustments(staged)
+                    locked = false
                 }
             } label: {
                 circle("square.grid.2x2")
             }
             .accessibilityLabel("All pages")
-            Button { deskew() } label: { circle("rotate.right") }
+            Spacer()
+            Button { showRotation.toggle() } label: { circle("rotate.right") }
+                .disabled(locked)
                 .accessibilityLabel("Rotate")
                 .accessibilityIdentifier("menu.tool.crop.rotate")
+            Spacer()
+            Button { showGuides.toggle() } label: { circle("rectangle.split.1x2", tint: showGuides ? Theme.panel.accent : Theme.panel.primaryText) }
+                .accessibilityLabel("Crop Guides")
+            Spacer()
             Button { autoCrop() } label: { circle("crop.rotate") }
+                .disabled(locked)
                 .accessibilityLabel("Auto crop")
                 .accessibilityIdentifier("menu.tool.crop.auto")
-            Button { toggleSplit() } label: { circle("rectangle.split.1x2", tint: staged.splits[page] == nil ? Theme.panel.primaryText : Theme.panel.accent) }
+            Spacer()
+            Button { toggleSplit() } label: { circle("scissors", tint: staged.splits[page] == nil ? Theme.panel.primaryText : Theme.panel.accent) }
+                .disabled(locked)
                 .accessibilityLabel("Split")
                 .accessibilityIdentifier("menu.tool.crop.split")
+            Spacer()
             Button { staged.reset(page: page) } label: { circle("xmark.circle", tint: Theme.status.destructive) }
+                .disabled(locked)
                 .accessibilityLabel("Reset")
                 .accessibilityIdentifier("menu.tool.crop.reset")
         }
         .buttonStyle(.plain)
-        .padding(.vertical, 14)
+        .padding(.horizontal, 20).padding(.vertical, 14)
     }
 
     private func circle(_ symbol: String, tint: Color = Theme.panel.primaryText) -> some View {
@@ -95,7 +148,7 @@ struct CropScreen: View {
     }
 
     private var sensitivitySlider: some View {
-        Slider(value: $sensitivity, in: 0...1) { editing in if !editing { autoCrop() } }
+        Slider(value: $sensitivity, in: 0.05...1)
             .frame(width: 260)
             .rotationEffect(.degrees(-90))
             .frame(width: 44, height: 260)
@@ -111,11 +164,20 @@ struct CropScreen: View {
             Rectangle().fill(Theme.page.paper)
             if let image { Image(uiImage: image).resizable().rotationEffect(.degrees(angle(page))) }
             CropOverlay(rect: crop(page)).allowsHitTesting(false)
+            if showGuides || turning {
+                CropGuides(rect: crop(page), canvas: size, grid: turning).allowsHitTesting(false)
+            }
             if let split = staged.splits[page] { SplitOverlay(split: split).allowsHitTesting(false) }
         }
         .frame(width: fit.width, height: fit.height)
         .clipped()
         .contentShape(Rectangle())
+        .allowsHitTesting(!locked && image != nil)
+        .gesture(MagnifyGesture().onChanged { value in
+            let original = zoomStart ?? crop(page)
+            zoomStart = original
+            staged.zoom(page: page, from: original, factor: 1 + (value.magnification - 1) * sensitivity)
+        }.onEnded { _ in zoomStart = nil })
         .gesture(DragGesture(minimumDistance: 0).onChanged { value in drag(value, in: fit) }.onEnded { _ in dragStart = nil; draggingSplit = false })
         .position(x: size.width / 2, y: size.height / 2)
     }
@@ -127,7 +189,7 @@ struct CropScreen: View {
         }
         if draggingSplit {
             let range = PageAdjustments.splitRange
-            staged.splits[page] = min(range.upperBound, max(range.lowerBound, value.location.y / size.height))
+            staged.splits[page] = min(range.upperBound, max(range.lowerBound, (value.startLocation.y + value.translation.height * sensitivity) / size.height))
             return
         }
         if dragStart == nil {
@@ -137,19 +199,56 @@ struct CropScreen: View {
             dragStart = (rect, handle)
         }
         guard let start = dragStart else { return }
-        let delta = CGSize(width: value.translation.width / size.width, height: value.translation.height / size.height)
+        let delta = CGSize(width: value.translation.width * sensitivity / size.width, height: value.translation.height * sensitivity / size.height)
         staged.crops[page] = start.handle.apply(delta, to: start.rect)
     }
 
     private func loadImage(_ reader: ReaderModel) async {
         guard let score = reader.score as Score?, let renderer = reader.renderer else { return }
         let pixels = CGSize(width: 1500, height: (1500 / renderer.pageAspect(of: page)).rounded())
-        image = await ThumbnailCache.shared.thumbnail(
+        let requested = page
+        let loaded = await ThumbnailCache.shared.thumbnail(
             for: app.store.fileURL(for: score), key: "\(score.sha256)-p\(page)", size: pixels, page: page)
+        guard requested == page, !Task.isCancelled else { return }
+        image = loaded
+        if !locked { autoCrop() }
+    }
+
+    private func move(_ delta: Int, _ reader: ReaderModel) {
+        reader.setAdjustments(staged)
+        image = nil
+        page += delta
+        locked = staged.isCropped(page)
+        showRotation = false
+        turning = false
+        zoomStart = nil
+        dragStart = nil
+        draggingSplit = false
+    }
+
+    private func handleKey(_ key: KeyPress) -> KeyPress.Result {
+        guard !locked, !batchRunning, image != nil, !key.modifiers.contains(.command) else { return .ignored }
+        let speed = key.modifiers.contains(.shift) ? 5.0 : 1.0
+        let rect = crop(page)
+        switch key.key {
+        case .leftArrow, .rightArrow, .upArrow, .downArrow:
+            let dx = key.key == .leftArrow ? 1 : key.key == .rightArrow ? -1 : 0
+            let dy = key.key == .upArrow ? 1 : key.key == .downArrow ? -1 : 0
+            staged.crops[page] = PageCrop.normalised(rect.offsetBy(dx: Double(dx) * speed / 1000, dy: Double(dy) * speed / 1000))
+        case "[", "]", "{", "}":
+            let step = (key.key == "[" || key.key == "{") ? -speed : speed
+            if key.modifiers.contains(.option) {
+                staged.setAngle(angle(page) + step * 0.05, page: page)
+            } else {
+                staged.zoom(page: page, from: rect, factor: 1 + step * 0.01)
+            }
+        default: return .ignored
+        }
+        return .handled
     }
 
     private func autoCrop() {
-        guard let image, let found = CropDetector.contentRect(of: image.turned(degrees: angle(page)), sensitivity: sensitivity) else { return }
+        guard let image, let found = CropDetector.contentRect(of: image.turned(degrees: angle(page)), sensitivity: 0.5) else { return }
         staged.crops[page] = found
     }
 
@@ -164,14 +263,18 @@ struct CropScreen: View {
 
     private func autoCropAll(_ reader: ReaderModel) async {
         guard let renderer = reader.renderer else { return }
+        batchRunning = true
+        defer { batchRunning = false }
         let score = reader.score, url = app.store.fileURL(for: score)
-        for index in 0..<reader.physicalPageCount {
+        for index in 0..<reader.physicalPageCount where !staged.isCropped(index) {
             let pixels = CGSize(width: 1500, height: (1500 / renderer.pageAspect(of: index)).rounded())
             guard let rendered = await ThumbnailCache.shared.thumbnail(
                 for: url, key: "\(score.sha256)-p\(index)", size: pixels, page: index),
-                let found = CropDetector.contentRect(of: rendered, sensitivity: sensitivity) else { continue }
+                let found = CropDetector.contentRect(of: rendered, sensitivity: 0.5) else { continue }
             staged.crops[index] = found
         }
+        reader.setAdjustments(staged)
+        locked = staged.isCropped(page)
     }
 }
 
@@ -278,6 +381,39 @@ extension UIImage {
             context.cgContext.translateBy(x: size.width / 2, y: size.height / 2)
             context.cgContext.rotate(by: degrees * .pi / 180)
             draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2))
+        }
+    }
+}
+
+private struct CropGuides: View {
+    let rect: CGRect
+    let canvas: CGSize
+    let grid: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let frame = CGRect(x: rect.minX * size.width, y: rect.minY * size.height,
+                               width: rect.width * size.width, height: rect.height * size.height)
+            if grid {
+                var lines = Path()
+                for fraction in 1..<12 {
+                    let x = size.width * CGFloat(fraction) / 12
+                    let y = size.height * CGFloat(fraction) / 12
+                    lines.move(to: CGPoint(x: x, y: 0))
+                    lines.addLine(to: CGPoint(x: x, y: size.height))
+                    lines.move(to: CGPoint(x: 0, y: y))
+                    lines.addLine(to: CGPoint(x: size.width, y: y))
+                }
+                context.stroke(lines, with: .color(.gray), lineWidth: 1)
+            } else {
+                let ratio = min(canvas.width, canvas.height) / max(1, max(canvas.width, canvas.height))
+                for aspect in [ratio, 1 / max(0.01, ratio)] {
+                    let guide = frame.size.fittingPage(aspect: aspect)
+                    let bounds = CGRect(x: frame.midX - guide.width / 2, y: frame.midY - guide.height / 2,
+                                        width: guide.width, height: guide.height)
+                    context.stroke(Path(bounds), with: .color(Theme.panel.accent), style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+                }
+            }
         }
     }
 }

@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -f "$tmp/check-crop"; rmdir "$tmp"' EXIT
+swiftc Sources/Volti/Reader/CropGeometry.swift Tests/CropChecks.swift -o "$tmp/check-crop"
+"$tmp/check-crop"

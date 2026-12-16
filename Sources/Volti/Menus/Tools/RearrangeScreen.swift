@@ -1,3 +1,4 @@
+import PDFKit
 import SwiftUI
 
 /// Full-screen page grid: reorder by dragging, rotate, remove, duplicate or split into sections.
@@ -149,7 +150,13 @@ struct RearrangeScreen: View {
     }
 
     private func load(_ score: Score) {
-        pages = (0..<max(score.pageCount, 0)).map { RearrangedPage(source: $0, rotation: 0) }
+        guard let document = PDFDocument(url: app.store.fileURL(for: score)),
+              !document.isEncrypted, !document.isLocked else {
+            shell.dismissPanel()
+            app.errorMessage = "This document cannot be opened for rearranging. Protected PDFs are unsupported."
+            return
+        }
+        pages = (0..<document.pageCount).map { RearrangedPage(source: $0, rotation: 0) }
         history = []
     }
 
