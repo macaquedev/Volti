@@ -1,5 +1,14 @@
 import SwiftUI
 
+enum BookmarkKindMemory {
+    private static let key = "bookmark.lastKindIsPage"
+
+    static var lastKindIsPage: Bool {
+        get { UserDefaults.standard.bool(forKey: key) }
+        set { UserDefaults.standard.set(newValue, forKey: key) }
+    }
+}
+
 struct BookmarkDraft: Identifiable {
     let id = UUID()
     let score: Score
@@ -13,7 +22,7 @@ struct BookmarkDraft: Identifiable {
         self.score = score
         self.pageCount = max(pageCount, 1)
         startPage = page
-        endPage = page
+        endPage = BookmarkKindMemory.lastKindIsPage ? nil : page
     }
 
     init(score: Score, pageCount: Int, bookmark: PageBookmark) {
@@ -67,12 +76,22 @@ struct BookmarkCard: View {
 
     private var kindPicker: some View {
         HStack(spacing: 0) {
-            kindButton("Item", selected: isItem) { draft.endPage = max(draft.startPage, draft.endPage ?? draft.startPage) }
-            kindButton("Page", selected: !isItem) { draft.endPage = nil }
+            kindButton("Item", selected: isItem) {
+                draft.endPage = max(draft.startPage, draft.endPage ?? draft.startPage)
+                remember(isPage: false)
+            }
+            kindButton("Page", selected: !isItem) {
+                draft.endPage = nil
+                remember(isPage: true)
+            }
         }
         .padding(3)
         .background(Theme.panel.recessed, in: Capsule())
         .accessibilityIdentifier("menu.bookmark.kind")
+    }
+
+    private func remember(isPage: Bool) {
+        if draft.existing == nil { BookmarkKindMemory.lastKindIsPage = isPage }
     }
 
     private func kindButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
