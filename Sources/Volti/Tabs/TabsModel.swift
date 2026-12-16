@@ -83,6 +83,7 @@ final class TabsModel {
     }
 
     private func flip(_ direction: TurnDirection, snapshot: CGImage?, from model: ReaderModel) -> Bool {
+        guard !shell.audioFlipLocked else { return false }
         guard !flippingFrom.contains(model.id),
               let queue = model.queue.moved(by: direction == .next ? 1 : -1),
               let target = queue.current,

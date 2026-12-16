@@ -1,5 +1,11 @@
 import Foundation
 
+enum PageAdvance: String, CaseIterable, Sendable {
+    case visiblePages, singlePage
+
+    var title: String { self == .visiblePages ? "Visible pages" : "Single page" }
+}
+
 enum DisplayMode: String, CaseIterable, Identifiable, Sendable {
     case standard, bestFit, zoomed
 

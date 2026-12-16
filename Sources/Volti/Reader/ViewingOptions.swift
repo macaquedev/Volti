@@ -1,11 +1,34 @@
+import Foundation
+
+enum TapZone {
+    case left, centre, right
+
+    static let leftEdge: CGFloat = 0.3
+    static let rightEdge: CGFloat = 0.72
+
+    init(fraction: CGFloat, performance: Bool = false) {
+        if performance {
+            self = fraction < 1.0 / 3 ? .left : .right
+            return
+        }
+        if fraction < Self.leftEdge { self = .left }
+        else if fraction >= Self.rightEdge { self = .right }
+        else { self = .centre }
+    }
+}
+
 struct ViewingOptions: Equatable, Sendable {
     var displayMode: DisplayMode = .bestFit
     var landscapeScroll = true
     var twoUp = false
+    var pageAdvance: PageAdvance = .visiblePages
     var halfPageTurns = false
+    var performanceMode = false
     var sepia = false
     var pageTransition: PageTransition = .curl
     var flipBetweenScores = true
+    var largeLinks = false
+    var contextualMenus = true
 }
 
 struct ReadingPosition: Equatable, Sendable {
@@ -18,7 +41,9 @@ struct PagingRules: Sendable {
     let isTwoUp: Bool
     let isHalfPage: Bool
 
-    private var step: Int { isTwoUp ? 2 : 1 }
+    var pageAdvance: PageAdvance = .visiblePages
+
+    private var step: Int { isTwoUp && pageAdvance == .visiblePages ? 2 : 1 }
 
     func normalized(_ position: ReadingPosition) -> ReadingPosition {
         let page = max(0, min(pageCount - 1, position.page))

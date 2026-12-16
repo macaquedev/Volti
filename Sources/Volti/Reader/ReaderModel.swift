@@ -193,6 +193,13 @@ final class ReaderModel: Identifiable {
 
     var isCurrentPageFlagged: Bool { flaggedPages.contains(physicalPage) }
 
+    func updateMetadata(_ updated: Score) {
+        guard updated.id == score.id else { return }
+        score = updated
+    }
+
+    func updateFlags(_ pages: Set<Int>) { flaggedPages = pages }
+
     func toggleFlag() {
         guard let storage, let scoreID = score.id else { return }
         let page = physicalPage

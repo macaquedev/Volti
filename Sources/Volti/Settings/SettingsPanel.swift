@@ -112,7 +112,6 @@ private struct SettingsRootPage: View {
     @AppStorage(SettingsKeys.exitTwoUp) private var exitTwoUp = false
     @AppStorage(SettingsKeys.variableWidth) private var variableWidth = VariableWidth.low
     @AppStorage(SettingsKeys.flipScope) private var flipScope = FlipScope.setlists
-    @AppStorage(SettingsKeys.pageAdvance) private var pageAdvance = PageAdvance.visiblePages
     @State private var confirmingReset = false
 
     var body: some View {
@@ -147,7 +146,7 @@ private struct SettingsRootPage: View {
                         selection: Binding(get: { flipScope }, set: { flipScope = $0; settings.flipBetweenScores = $0 != .off }))
                     SettingsPickerRow(
                         title: "Page advance", symbol: "rectangle.split.2x1",
-                        options: PageAdvance.allCases.map { ($0, $0.title) }, selection: $pageAdvance)
+                        options: PageAdvance.allCases.map { ($0, $0.title) }, selection: $settings.pageAdvance)
                 }
                 SettingsGroup(header: "Appearance", tint: Theme.settingsTint.appearance) {
                     SettingsToggleRow(title: "Show status bar", symbol: "macwindow", isOn: $settings.showStatusBar)

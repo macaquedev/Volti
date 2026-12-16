@@ -6,12 +6,19 @@ enum SettingsProfiles {
     private static let viewingKeys = [
         "displayMode", "landscapeScroll", "twoUp", "halfPageTurns", "sepia", "performanceMode", "pageTransition",
         "flipBetweenScores", "upNext", "keepAwake", "showStatusBar", "keepSeekBarVisible", "showIndexStrip",
-        "showSectionHeaders", "interfaceStyle", "pageDimming", "showRecentItems",
+        "showSectionHeaders", "interfaceStyle", "pageDimming", "showRecentItems", "shortcuts.bindings",
     ]
 
     private static var capturedKeys: [String] {
         let defaults = UserDefaults.standard.dictionaryRepresentation().keys
         return viewingKeys + defaults.filter { $0.hasPrefix("setting.") || $0.hasPrefix("search.include.") }
+    }
+
+    /// Never clear profiles, account information, restrictions or library state during a settings reset.
+    @MainActor
+    static func clearPreferences() {
+        for key in capturedKeys { UserDefaults.standard.removeObject(forKey: key) }
+        ShortcutStore.shared.reset()
     }
 
     static var names: [String] {
@@ -31,7 +38,10 @@ enum SettingsProfiles {
     static func apply(named name: String, to settings: ViewingSettings) {
         let defaults = UserDefaults.standard
         guard let snapshot = defaults.dictionary(forKey: storageKey)?[name] as? [String: Any] else { return }
+        // An absent optional preference means the profile still uses its default.
+        for key in capturedKeys where snapshot[key] == nil { defaults.removeObject(forKey: key) }
         for (key, value) in snapshot { defaults.set(value, forKey: key) }
+        ShortcutStore.shared.reload()
         settings.reloadFromDefaults()
     }
 

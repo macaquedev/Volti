@@ -14,7 +14,6 @@ enum SettingsKeys {
     static let exitTwoUp = "setting.exitTwoUpToAnnotate"
     static let variableWidth = "setting.variableWidth"
     static let flipScope = "setting.flipScope"
-    static let pageAdvance = "setting.pageAdvance"
     static let ignoreArticles = "setting.sortIgnoringArticles"
     static let restrictDeleting = "restriction.deleting"
     static let restrictMetadata = "restriction.metadata"
@@ -48,12 +47,6 @@ enum FlipScope: String, CaseIterable {
     }
 }
 
-enum PageAdvance: String, CaseIterable {
-    case visiblePages, singlePage
-
-    var title: String { self == .visiblePages ? "Visible pages" : "Single page" }
-}
-
 enum VariableWidth: String, CaseIterable {
     case off, low, medium, high
 
@@ -71,6 +64,7 @@ enum Restrictions {
 }
 
 struct SearchSettingsPage: View {
+    @AppStorage("setting.bookmarkTextSearch") private var bookmarkTextSearch = true
     @Environment(ViewingSettings.self) private var settings
     @AppStorage(SearchCategory.orderKey) private var order = ""
     @State private var revision = 0
@@ -89,6 +83,7 @@ struct SearchSettingsPage: View {
                 SettingsPickerRow(
                     title: "Show recent items", options: [0, 3, 5, 10, 20].map { ($0, $0 == 0 ? "Off" : "\($0)") },
                     selection: $settings.showRecentItems)
+                SettingsToggleRow(title: "Search PDF text when creating bookmarks", isOn: $bookmarkTextSearch)
             }
             SettingsGroup(header: "Search Results", footer: "Choose which kinds of results the Search panel shows.") {
                 let categories = SearchCategory.ordered(order)
@@ -148,6 +143,54 @@ enum DoubleTapAction: String, CaseIterable {
     var title: String { self == .showViewOptions ? "Show view options" : "Off" }
 }
 
+enum ReaderGesture: String, CaseIterable {
+    case twoTap, threeTap, hold, twoHold, threeHold
+
+    var key: String { "setting.gesture." + rawValue }
+
+    var action: ShortcutAction? {
+        if let value = UserDefaults.standard.string(forKey: key) { return ShortcutAction(rawValue: value) }
+        return self == .hold ? .annotate : nil
+    }
+
+    var label: String {
+        switch self {
+        case .twoTap: "Two finger single tap"
+        case .threeTap: "Three finger single tap"
+        case .hold: "Tap and hold"
+        case .twoHold: "Tap and hold with two fingers"
+        case .threeHold: "Tap and hold with three fingers"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .twoTap: "circle.grid.2x1.fill"
+        case .threeTap: "ellipsis"
+        case .hold: "smallcircle.filled.circle"
+        case .twoHold: "circle.grid.2x1"
+        case .threeHold: "ellipsis.circle"
+        }
+    }
+}
+
+private struct GesturePicker: View {
+    let gesture: ReaderGesture
+    @AppStorage private var selection: String
+
+    init(_ gesture: ReaderGesture) {
+        self.gesture = gesture
+        _selection = AppStorage(wrappedValue: gesture.action?.rawValue ?? "", gesture.key)
+    }
+
+    var body: some View {
+        let actions = ShortcutAction.allCases.filter { $0.isAvailable && $0 != .cue }
+        SettingsPickerRow(title: gesture.label, symbol: gesture.icon,
+                          options: [("", "Off")] + actions.map { ($0.rawValue, $0.title) },
+                          selection: $selection)
+    }
+}
+
 struct GesturesPage: View {
     @AppStorage(SettingsKeys.gestureSwipe) private var swipe = true
     @AppStorage(SettingsKeys.gestureTap) private var tap = true
@@ -167,11 +210,7 @@ struct GesturesPage: View {
                 SettingsPickerRow(
                     title: "Double tap", symbol: "circle.fill",
                     options: DoubleTapAction.allCases.map { ($0, $0.title) }, selection: $doubleTap)
-                SettingsButtonRow(title: "Two finger single tap", symbol: "circle.grid.2x1.fill", value: "Off", showsChevron: true) {}
-                SettingsButtonRow(title: "Three finger single tap", symbol: "ellipsis", value: "Off", showsChevron: true) {}
-                SettingsButtonRow(title: "Tap and hold", symbol: "smallcircle.filled.circle", value: "Annotate", showsChevron: true) {}
-                SettingsButtonRow(title: "Tap and hold with two fingers", symbol: "circle.grid.2x1", value: "Off", showsChevron: true) {}
-                SettingsButtonRow(title: "Tap and hold with three fingers", symbol: "ellipsis.circle", value: "Off", showsChevron: true) {}
+                ForEach(ReaderGesture.allCases, id: \.self) { GesturePicker($0) }
             }
             SettingsGroup(header: "Annotation mode", tint: Theme.settingsTint.navigation) {
                 SettingsToggleRow(title: "Undo", symbol: "circle.grid.2x1.fill", isOn: $undo)
@@ -192,6 +231,7 @@ struct GesturesPage: View {
 }
 
 struct ControlsPage: View {
+    @AppStorage("setting.showSingleTab") private var showSingleTab = false
     @Environment(ViewingSettings.self) private var settings
 
     var body: some View {
@@ -199,6 +239,7 @@ struct ControlsPage: View {
         SettingsScroll {
             SettingsGroup {
                 SettingsToggleRow(title: "Keep seek bar visible", isOn: $settings.keepSeekBarVisible)
+                SettingsToggleRow(title: "Show tab bar with one tab", isOn: $showSingleTab)
             }
         }
     }
@@ -274,12 +315,20 @@ struct PencilPage: View {
 }
 
 struct AnnotationToolsPage: View {
+    @AppStorage("setting.defaultAnnotationTool") private var defaultTool = "pen"
+    @AppStorage("setting.annotationDoubleSpacePeriod") private var doubleSpace = true
     @AppStorage(SettingsKeys.rememberTool) private var rememberTool = true
 
     var body: some View {
         SettingsScroll {
             SettingsGroup {
                 SettingsToggleRow(title: "Remember last tool", isOn: $rememberTool)
+                SettingsPickerRow(title: "Default tool",
+                                  options: ["pen", "highlighter", "text", "eraser", "lasso", "stamp", "arc"].map {
+                                      ($0, $0.capitalized)
+                                  }, selection: $defaultTool)
+                    .disabled(rememberTool)
+                SettingsToggleRow(title: "Double-space period", isOn: $doubleSpace)
             }
         }
     }

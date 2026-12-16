@@ -120,19 +120,25 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
         didSet { panGestureRecognizer.minimumNumberOfTouches = isEditingAnnotations ? 2 : 1 }
     }
 
-    func setMarkers(links: [PageLink], buttons: [PageButton], frames: [PageFrame], actions: MarkerActions) {
+    private var largeMarkers = false
+
+    func setMarkers(links: [PageLink], buttons: [PageButton], frames: [PageFrame], actions: MarkerActions,
+                    large: Bool, contextualMenus: Bool) {
+        largeMarkers = large
         host.subviews.compactMap { $0 as? PageMarker }.forEach { $0.removeFromSuperview() }
         for index in pages.indices {
-            let diameter = PageMarker.diameter(forPageWidth: slots[index].frame.width)
+            let diameter = PageMarker.diameter(forPageWidth: slots[index].frame.width, large: largeMarkers)
             let frame = frames[index]
             for link in links where frame.shows(page: link.fromPage, x: link.fromX, y: link.fromY) {
                 let dot = PageMarker.link(link, diameter: diameter, actions: actions)
                 dot.center = position(x: link.fromX, y: link.fromY, slot: index, frame: frame)
+                if !contextualMenus { dot.menu = nil }
                 host.addSubview(dot)
             }
             for button in buttons where frame.shows(page: button.page, x: button.x, y: button.y) {
                 let dot = PageMarker.button(button, diameter: diameter, actions: actions)
                 dot.center = position(x: button.x, y: button.y, slot: index, frame: frame)
+                if !contextualMenus { dot.menu = nil }
                 host.addSubview(dot)
             }
         }
@@ -148,7 +154,7 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
     func flashArrival(page: Int, x: Double, y: Double, frames: [PageFrame]) {
         guard let index = pages.firstIndex(of: page) else { return }
         let centre = position(x: x, y: y, slot: index, frame: frames[index])
-        let diameter = PageMarker.diameter(forPageWidth: slots[index].frame.width)
+        let diameter = PageMarker.diameter(forPageWidth: slots[index].frame.width, large: largeMarkers)
         if maxOffsetY > 0 {
             let scaled = centre.y * zoomScale
             panTo(CGPoint(x: contentOffset.x, y: scaled - bounds.height / 2))
@@ -189,7 +195,9 @@ struct MarkerActions {
 }
 
 final class PageMarker: UIButton {
-    static func diameter(forPageWidth width: CGFloat) -> CGFloat { min(88, max(34, width * 0.07)) }
+    static func diameter(forPageWidth width: CGFloat, large: Bool = false) -> CGFloat {
+        min(88, max(34, width * 0.07)) * (large ? 1.5 : 1)
+    }
 
     static func link(_ link: PageLink, diameter: CGFloat, actions: MarkerActions) -> PageMarker {
         let marker = PageMarker(diameter: diameter)

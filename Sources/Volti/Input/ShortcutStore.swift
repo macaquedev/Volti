@@ -56,6 +56,12 @@ final class ShortcutStore {
     }
 
     private init() {
+        overrides = [:]
+        allowsTurnsWhileEditing = false
+        reload()
+    }
+
+    func reload() {
         let data = UserDefaults.standard.data(forKey: Self.defaultsKey)
         overrides = data.flatMap { try? JSONDecoder().decode([String: [KeyBinding]].self, from: $0) } ?? [:]
         allowsTurnsWhileEditing = UserDefaults.standard.bool(forKey: Self.annotationTurnsKey)

@@ -18,6 +18,31 @@ struct ReaderChecks {
         let portrait = CGSize(width: 1024, height: 1366)
         let landscape = CGSize(width: 1366, height: 1024)
         let start = ReadingPosition(page: 0)
+        precondition(TapZone(fraction: 0.5) == .centre)
+        precondition(TapZone(fraction: 0.32, performance: true) == .left)
+        precondition(TapZone(fraction: 1.0 / 3, performance: true) == .right)
+        precondition(TapZone(fraction: 0.5, performance: true) == .right)
+        let standard = SpreadLayout(container: portrait, options: .init(displayMode: .standard), isHalfStep: false)
+        let fit = SpreadLayout(container: portrait, options: .init(displayMode: .bestFit), isHalfStep: false)
+        let zoomed = SpreadLayout(container: portrait, options: .init(displayMode: .zoomed), isHalfStep: false)
+        precondition(standard.geometry(aspects: [0.6]).frames[0].height <= portrait.height)
+        precondition(fit.geometry(aspects: [0.6]).frames[0].height > portrait.height)
+        let wide = zoomed.geometry(aspects: [0.9])
+        precondition(wide.offset.x > 0 && wide.offset.x * 2 == wide.content.width - portrait.width)
+        precondition(fit.geometry(aspects: [1.4]) == zoomed.geometry(aspects: [1.4]))
+        let singleStep = SpreadLayout(container: landscape, options: .init(twoUp: true, pageAdvance: .singlePage),
+                                      isHalfStep: false)
+        let pair = singleStep.geometry(aspects: [0.66, 0.72])
+        precondition(pair.frames.allSatisfy { $0.maxY <= landscape.height })
+        for count in 1...50 {
+            let rules = singleStep.rules(pageCount: count)
+            for page in 0..<count {
+                let position = ReadingPosition(page: page)
+                precondition(rules.spreadPages(at: position) == Array(page..<min(page + 2, count)))
+                precondition(rules.next(after: position)?.page == (page + 1 < count ? page + 1 : nil))
+                precondition(rules.previous(before: position)?.page == (page > 0 ? page - 1 : nil))
+            }
+        }
         for count in 1...50 {
             for (size, twoUp, half, expectedSteps) in [
                 (portrait, false, false, count),

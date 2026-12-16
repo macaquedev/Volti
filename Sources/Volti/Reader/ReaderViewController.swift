@@ -2,19 +2,6 @@ import Metal
 import UIKit
 import SwiftUI
 
-private enum TapZone {
-    case left, centre, right
-
-    static let leftEdge: CGFloat = 0.3
-    static let rightEdge: CGFloat = 0.72
-
-    init(fraction: CGFloat) {
-        if fraction < Self.leftEdge { self = .left }
-        else if fraction >= Self.rightEdge { self = .right }
-        else { self = .centre }
-    }
-}
-
 @MainActor
 final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate {
     private static let zoomedTapDelay: Duration = .milliseconds(280)
@@ -224,7 +211,11 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     // MARK: Layout helpers
 
     private func layout(half: Bool) -> SpreadLayout {
-        SpreadLayout(container: host.bounds.size, options: options, isHalfStep: half)
+        var effective = options
+        if annotations?.isEditing == true && UserDefaults.standard.bool(forKey: SettingsKeys.exitTwoUp) {
+            effective.twoUp = false
+        }
+        return SpreadLayout(container: host.bounds.size, options: effective, isHalfStep: half)
     }
 
     private var rules: PagingRules { layout(half: false).rules(pageCount: renderer.pageCount) }
@@ -315,10 +306,12 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     }
 
     private func showLinks(on target: PageCanvas) {
+        guard !options.performanceMode else { return }
         let actions = MarkerActions(
             follow: { [weak model] in model?.follow($0) }, deleteLink: { [weak model] in model?.deleteLink($0) },
             press: { [weak model] in model?.press($0) }, deleteButton: { [weak model] in model?.deleteButton($0) })
-        target.setMarkers(links: model.links, buttons: model.buttons, frames: target.pages.map(renderer.frame(of:)), actions: actions)
+        target.setMarkers(links: model.links, buttons: model.buttons, frames: target.pages.map(renderer.frame(of:)),
+                          actions: actions, large: options.largeLinks, contextualMenus: options.contextualMenus)
     }
 
     // MARK: Annotations
@@ -346,7 +339,10 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     private func syncAnnotationSession() {
         let isEditing = annotations?.isEditing == true
-        if isEditing, position.half { show(ReadingPosition(page: position.page, half: false), direction: nil) }
+        let normal = ReadingPosition(page: position.page)
+        if (isEditing && position.half) || (options.twoUp && canvas?.pages != rules.spreadPages(at: normal)) {
+            show(normal, direction: nil)
+        }
         readerGestures.forEach { $0.isEnabled = !isEditing }
         canvas?.isEditingAnnotations = isEditing
         if !isEditing { removeEditor() }
@@ -563,6 +559,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     private func makeCanvas(pages: [Int], geometry: SpreadGeometry) -> PageCanvas {
         let canvas = PageCanvas(frame: host.bounds, pages: pages, geometry: geometry)
+        if options.performanceMode { canvas.pinchGestureRecognizer?.isEnabled = false }
         canvas.onZoomSettled = { [weak self] canvas in self?.populate(canvas, zoom: canvas.zoomScale) }
         canvas.onScrollSettled = { [weak self] _ in self?.scheduleFlapPreparation() }
         return canvas
@@ -637,7 +634,25 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     // MARK: Touch
 
+    private lazy var pageMenu = UIEditMenuInteraction(delegate: self)
+
     private func installGestures() {
+        view.addInteraction(pageMenu)
+        let secondary = UITapGestureRecognizer(target: self, action: #selector(handleSecondaryClick(_:)))
+        secondary.buttonMaskRequired = .secondary
+        secondary.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        secondary.delegate = self
+        view.addGestureRecognizer(secondary)
+        readerGestures.append(secondary)
+
+        // Scroll wheel and trackpad gestures only. Finger panning stays with the canvas.
+        let wheel = UIPanGestureRecognizer(target: self, action: #selector(handleWheel(_:)))
+        wheel.allowedTouchTypes = []
+        wheel.allowedScrollTypesMask = .all
+        wheel.delegate = self
+        view.addGestureRecognizer(wheel)
+        readerGestures.append(wheel)
+
         let tap = UITapGestureRecognizer(target: self, action: #selector(handleTap(_:)))
         tap.delegate = self
         view.addGestureRecognizer(tap)
@@ -649,11 +664,28 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         view.addGestureRecognizer(doubleTap)
         readerGestures.append(doubleTap)
 
-        let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
-        hold.minimumPressDuration = 0.6
-        hold.delegate = self
-        view.addGestureRecognizer(hold)
-        readerGestures.append(hold)
+        let pencil = UILongPressGestureRecognizer(target: self, action: #selector(handlePencilContact(_:)))
+        pencil.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.pencil.rawValue)]
+        pencil.minimumPressDuration = 0
+        pencil.delegate = self
+        view.addGestureRecognizer(pencil)
+        readerGestures.append(pencil)
+
+        for fingers in 1...3 {
+            let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
+            hold.numberOfTouchesRequired = fingers
+            hold.minimumPressDuration = 0.6
+            hold.delegate = self
+            view.addGestureRecognizer(hold)
+            readerGestures.append(hold)
+            if fingers > 1 {
+                // Keep multi-finger taps enabled during annotation for Undo and Redo.
+                let multi = UITapGestureRecognizer(target: self, action: #selector(handleMultiTap(_:)))
+                multi.numberOfTouchesRequired = fingers
+                multi.delegate = self
+                view.addGestureRecognizer(multi)
+            }
+        }
 
         curlPan.delegate = self
         view.addGestureRecognizer(curlPan)
@@ -677,12 +709,50 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
     ) -> Bool { true }
 
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // Let the marker consume the touch, including long presses on its delete menu.
+        var target = touch.view
+        while let candidate = target {
+            if candidate is PageMarker { return false }
+            target = candidate.superview
+        }
+        return true
+    }
+
+    @objc private func handleSecondaryClick(_ click: UITapGestureRecognizer) {
+        guard !options.performanceMode, options.contextualMenus else { return }
+        pageMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: click.location(in: view)))
+    }
+
+    private var wheelDirection: TurnDirection?
+
+    @objc private func handleWheel(_ wheel: UIPanGestureRecognizer) {
+        guard let canvas, !canvas.isZoomed else { wheelDirection = nil; return }
+        switch wheel.state {
+        case .began:
+            let velocity = wheel.velocity(in: view)
+            let horizontal = abs(velocity.x) > abs(velocity.y)
+            let motion = horizontal ? velocity.x : velocity.y
+            let atBoundary = motion < 0 ? canvas.isAtBottom : canvas.isAtTop
+            // A vertical scroll that started inside the page should stop at the edge.
+            wheelDirection = motion != 0 && (horizontal || atBoundary) ? (motion < 0 ? .next : .previous) : nil
+        case .ended:
+            if let wheelDirection { turn(wheelDirection) }
+            wheelDirection = nil
+        case .cancelled, .failed: wheelDirection = nil
+        default: break
+        }
+    }
+
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        gestureRecognizer !== curlPan || curlStart() != nil
+        if let hold = gestureRecognizer as? UILongPressGestureRecognizer, hold.minimumPressDuration == 0 {
+            return !options.performanceMode && (UserDefaults.standard.object(forKey: SettingsKeys.pencilAutoAnnotate) as? Bool ?? true)
+        }
+        return gestureRecognizer !== curlPan || curlStart() != nil
     }
 
     private func curlStart() -> (direction: TurnDirection, origin: PageCurlView.Origin, target: ReadingPosition)? {
-        guard options.pageTransition == .curl, curlTurn == nil, let canvas, !canvas.isZoomed,
+        guard allowsSwiping, options.pageTransition == .curl, curlTurn == nil, let canvas, !canvas.isZoomed,
               !layout(half: false).scrollsPages else { return nil }
         let translation = curlPan.translation(in: view)
         let location = curlPan.location(in: view)
@@ -752,8 +822,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private func handleTap(atFraction fraction: CGFloat) {
         let now = ProcessInfo.processInfo.systemUptime
         guard now >= suppressTapsUntil else { return }
-        guard UserDefaults.standard.object(forKey: SettingsKeys.gestureTap) as? Bool ?? true else { return }
-        let zone = TapZone(fraction: fraction)
+        let zone = TapZone(fraction: fraction, performance: options.performanceMode)
+        let tapEnabled = UserDefaults.standard.object(forKey: SettingsKeys.gestureTap) as? Bool ?? true
+        guard zone == .centre || options.performanceMode || tapEnabled else { return }
         if canvas?.isZoomed == true {
             pendingTap?.cancel()
             pendingTap = Task { [weak self] in
@@ -775,6 +846,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     }
 
     private func handleDoubleTap(atFraction fraction: CGFloat) {
+        guard !options.performanceMode else { return }
         pendingTap?.cancel()
         let suppressSecondTap = { self.suppressTapsUntil = ProcessInfo.processInfo.systemUptime + 0.05 }
         if canvas?.isZoomed == true {
@@ -787,10 +859,36 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         }
     }
 
+    @objc private func handlePencilContact(_ recognizer: UILongPressGestureRecognizer) {
+        if recognizer.state == .began { model.beginAnnotating() }
+    }
+
     @objc private func handleHold(_ recognizer: UILongPressGestureRecognizer) {
-        guard recognizer.state == .began else { return }
+        guard recognizer.state == .began, !options.performanceMode else { return }
         let underTitleBar = reservesTitleBar && recognizer.location(in: nil).y < TitleBarMetrics.readerClearance + 36
-        if !underTitleBar { model.beginAnnotating() }
+        guard !underTitleBar else { return }
+        let gesture: ReaderGesture = switch recognizer.numberOfTouchesRequired {
+        case 2: .twoHold
+        case 3: .threeHold
+        default: .hold
+        }
+        performGesture(gesture)
+    }
+
+    @objc private func handleMultiTap(_ recognizer: UITapGestureRecognizer) {
+        guard !options.performanceMode else { return }
+        let two = recognizer.numberOfTouchesRequired == 2
+        if let annotations, annotations.isEditing {
+            guard UserDefaults.standard.bool(forKey: two ? SettingsKeys.gestureUndo : SettingsKeys.gestureRedo) else { return }
+            if two { annotations.undoManager?.undo() } else { annotations.undoManager?.redo() }
+        } else {
+            performGesture(two ? .twoTap : .threeTap)
+        }
+    }
+
+    private func performGesture(_ gesture: ReaderGesture) {
+        guard let action = gesture.action else { return }
+        if action == .annotate { model.beginAnnotating() } else { perform(action) }
     }
 
     private func perform(_ zone: TapZone) {
@@ -804,8 +902,12 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     @objc private func handleSwipeLeft() { handleSwipe(.next) }
     @objc private func handleSwipeRight() { handleSwipe(.previous) }
 
+    private var allowsSwiping: Bool {
+        UserDefaults.standard.object(forKey: SettingsKeys.gestureSwipe) as? Bool ?? true
+    }
+
     private func handleSwipe(_ direction: TurnDirection) {
-        guard UserDefaults.standard.object(forKey: SettingsKeys.gestureSwipe) as? Bool ?? true else { return }
+        guard allowsSwiping else { return }
         if canvas?.isZoomed != true { turn(direction) }
     }
 
@@ -817,8 +919,11 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     override var keyCommands: [UIKeyCommand]? {
         guard editor?.isEditingText != true else { return nil }
-        return ShortcutStore.shared.allBindings.map { binding in
+        return ShortcutStore.shared.allBindings.compactMap { binding in
+            guard let action = ShortcutStore.shared.action(for: binding), action.isAvailable,
+                  !options.performanceMode || action.allowedDuringPerformance else { return nil }
             let command = UIKeyCommand(input: binding.input, modifierFlags: binding.modifierFlags, action: #selector(handleShortcut(_:)))
+            command.discoverabilityTitle = action.title
             command.wantsPriorityOverSystemBehavior = true
             return command
         }
@@ -831,6 +936,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     }
 
     private func perform(_ action: ShortcutAction) {
+        guard !options.performanceMode || action.allowedDuringPerformance else { return }
         let turning: Set<ShortcutAction> = [.previousPage, .nextPage, .partialTurns]
         if turning.contains(action), editor != nil, !ShortcutStore.shared.allowsTurnsWhileEditing { return }
         switch action {
@@ -843,4 +949,23 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         }
     }
 
+}
+
+private extension ShortcutAction {
+    var allowedDuringPerformance: Bool {
+        switch self {
+        case .nextPage, .previousPage, .partialTurns, .perform: true
+        default: false
+        }
+    }
+}
+
+extension ReaderViewController: UIEditMenuInteractionDelegate {
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+                             suggestedActions: [UIMenuElement]) -> UIMenu? {
+        let actions: [ShortcutAction] = [.annotate, .newBookmark, .flagPage, .metadata, .share]
+        return UIMenu(children: actions.map { action in
+            UIAction(title: action.title) { [weak self] _ in self?.perform(action) }
+        })
+    }
 }

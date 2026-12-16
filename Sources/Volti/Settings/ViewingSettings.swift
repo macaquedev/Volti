@@ -8,6 +8,7 @@ final class ViewingSettings {
 
     var displayMode: DisplayMode { didSet { save(displayMode.rawValue, "displayMode") } }
     var landscapeScroll: Bool { didSet { save(landscapeScroll, "landscapeScroll") } }
+    var pageAdvance: PageAdvance { didSet { save(pageAdvance.rawValue, "setting.pageAdvance") } }
     var twoUp: Bool { didSet { save(twoUp, "twoUp") } }
     var halfPageTurns: Bool { didSet { save(halfPageTurns, "halfPageTurns") } }
     var sepia: Bool { didSet { save(sepia, "sepia") } }
@@ -29,6 +30,7 @@ final class ViewingSettings {
         func flag(_ key: String, _ fallback: Bool) -> Bool { defaults.object(forKey: key) as? Bool ?? fallback }
         displayMode = defaults.string(forKey: "displayMode").flatMap(DisplayMode.init) ?? .bestFit
         landscapeScroll = flag("landscapeScroll", true)
+        pageAdvance = defaults.string(forKey: "setting.pageAdvance").flatMap(PageAdvance.init) ?? .visiblePages
         twoUp = flag("twoUp", false)
         halfPageTurns = flag("halfPageTurns", false)
         sepia = flag("sepia", false)
@@ -48,14 +50,13 @@ final class ViewingSettings {
 
     var options: ViewingOptions {
         ViewingOptions(
-            displayMode: displayMode, landscapeScroll: landscapeScroll, twoUp: twoUp,
-            halfPageTurns: halfPageTurns, sepia: sepia, pageTransition: pageTransition,
+            displayMode: displayMode, landscapeScroll: landscapeScroll, twoUp: twoUp, pageAdvance: pageAdvance,
+            halfPageTurns: halfPageTurns, performanceMode: performanceMode, sepia: sepia, pageTransition: pageTransition,
             flipBetweenScores: flipBetweenScores)
     }
 
     func resetToDefaults() {
-        let domain = Bundle.main.bundleIdentifier ?? ""
-        defaults.removePersistentDomain(forName: domain)
+        SettingsProfiles.clearPreferences()
         reloadFromDefaults()
     }
 
@@ -63,6 +64,7 @@ final class ViewingSettings {
         let fresh = ViewingSettings()
         displayMode = fresh.displayMode
         landscapeScroll = fresh.landscapeScroll
+        pageAdvance = fresh.pageAdvance
         twoUp = fresh.twoUp
         halfPageTurns = fresh.halfPageTurns
         sepia = fresh.sepia
