@@ -46,27 +46,6 @@ struct LassoPDFClip {
             pixels: pixels, pixelOutline: path, pixelRect: rect, pixelsPerPoint: scale, isCopy: true)
     }
 
-    /// Subtract just the cut shape from crossing strokes, preserving any earlier
-    /// partial erasures. PencilKit stores masks in the stroke's local coordinates.
-    func cutting(_ drawing: PKDrawing) -> PKDrawing? {
-        var changed = false
-        let clipped = drawing.strokes.compactMap { stroke -> PKStroke? in
-            guard outline.boundingBoxOfPath.intersects(stroke.renderBounds) else { return stroke }
-            var inverse = stroke.transform.inverted()
-            guard let local = outline.copy(using: &inverse) else { return stroke }
-            let area = CGPath(rect: stroke.renderBounds.applying(inverse), transform: nil)
-            guard !area.intersection(local).isEmpty else { return stroke }
-            let visible = stroke.mask.map { $0.cgPath.normalized(using: $0.usesEvenOddFillRule ? .evenOdd : .winding) } ?? area
-            let remainder = visible.subtracting(local)
-            changed = true
-            guard !remainder.isEmpty else { return nil }
-            var result = stroke
-            result.mask = UIBezierPath(cgPath: remainder)
-            return result
-        }
-        return changed ? PKDrawing(strokes: clipped) : nil
-    }
-
     func cover(image: CGImage?, model: AnnotationModel, layerID: Int64, page: Int) -> CGImage? {
         guard let width = image?.width ?? pageImage.cgImage?.width, bounds.width > 0 else { return nil }
         let scale = CGFloat(width) / bounds.width

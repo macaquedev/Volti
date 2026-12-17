@@ -2,6 +2,68 @@ import CoreImage
 import PencilKit
 import UIKit
 
+/// PencilKit clips a stroke before applying its transform. Intersect the lasso
+/// with that existing mask so a move never restores previously erased ink.
+@MainActor
+enum LassoInk {
+    static func partition(_ strokes: [PKStroke], in outline: CGPath) -> (inside: [PKStroke], outside: [PKStroke]) {
+        var inside: [PKStroke] = []
+        var outside: [PKStroke] = []
+        let bounds = outline.boundingBoxOfPath
+        for stroke in strokes {
+            let transform = stroke.transform
+            let determinant = transform.a * transform.d - transform.b * transform.c
+            guard bounds.intersects(stroke.renderBounds), determinant.isFinite, determinant != 0 else {
+                outside.append(stroke)
+                continue
+            }
+            var inverse = transform.inverted()
+            guard let local = outline.copy(using: &inverse) else {
+                outside.append(stroke)
+                continue
+            }
+            let area = CGPath(rect: stroke.renderBounds.applying(inverse), transform: nil)
+            let visible = stroke.mask.map { mask in
+                area.intersection(mask.cgPath.normalized(using: mask.usesEvenOddFillRule ? .evenOdd : .winding))
+            } ?? area
+            guard let selected = fragment(of: stroke, in: visible.intersection(local)) else {
+                outside.append(stroke)
+                continue
+            }
+            guard let remainder = fragment(of: stroke, in: visible.subtracting(local)) else {
+                inside.append(stroke)
+                continue
+            }
+            inside.append(selected)
+            outside.append(remainder)
+        }
+        return (inside, outside)
+    }
+
+    private static func fragment(of stroke: PKStroke, in mask: CGPath) -> PKStroke? {
+        guard !mask.isEmpty else { return nil }
+        // PencilKit caches the mask during the alpha probe. Sharing a path
+        // with the original or the other fragment can show the wrong half
+        // until the drawing is reloaded. Isolate both before any rendering.
+        let path = PKStrokePath(controlPoints: stroke.path, creationDate: stroke.path.creationDate)
+        let result = PKStroke(ink: stroke.ink, path: path, transform: stroke.transform,
+                              mask: UIBezierPath(cgPath: mask), randomSeed: stroke.randomSeed)
+        if !result.maskedPathRanges.isEmpty { return result }
+
+        // A mask can cover just the edge of a wide nib, a dot, or nothing but
+        // empty space between curves. Probe alpha only for this ambiguous case.
+        // The probe never becomes part of the drawing or the clipboard.
+        let rect = mask.boundingBoxOfPath.applying(stroke.transform).intersection(stroke.renderBounds).integral
+        guard !rect.isEmpty else { return nil }
+        let scale = min(2, 512 / max(rect.width, rect.height))
+        let drawing = PKDrawing(strokes: [result])
+        if let image = drawing.image(from: rect, scale: scale).cgImage, RasterImage.isTransparent(image) {
+            return nil
+        }
+        return result
+    }
+}
+
 /// Content picked up by the lasso in view coordinates. The canvas hides
 /// lifted strokes, and text and stamp previews retain their original positions here.
 struct LiftedSelection {

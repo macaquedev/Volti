@@ -17,7 +17,6 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     private var selection: LiftedSelection?
     private var lassoPoints: [CGPoint] = []
     private var dragStartOffset: CGPoint?
-    private var usesImageLasso = false
     private let selectionLayer = CALayer()
     private let liftedPixelsLayer = CALayer()
     private let liftedStrokesLayer = CALayer()
@@ -175,7 +174,6 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         updateTextBoxes()
         guard erasePath == nil, selection == nil else { return }
         show(model.image(layerID: layerID, page: page))
-        if model.tool == .lasso, usesImageLasso != usesCustomLasso { applyTool() }
     }
 
     private func show(_ image: CGImage?) {
@@ -189,10 +187,6 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     private func layoutImage() {
         guard let shownImage else { return }
         withoutAnimation { imageLayer.frame = AnnotationRenderer.imageRect(shownImage, width: bounds.width) }
-    }
-
-    private var usesCustomLasso: Bool {
-        model.isEditingPDFLayer || model.lassoClipboard != nil || model.lassoShape == .rectangle || model.hasImage(layerID: layerID, page: page)
     }
 
     private var lassoOutlinePoints: [CGPoint] {
@@ -214,14 +208,11 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         }
         let usesTouchLayer: Bool
         switch model.tool {
-        case .lasso:
-            canvas.tool = PKLassoTool()
-            usesImageLasso = usesCustomLasso
-            usesTouchLayer = usesImageLasso
         case .eraser:
             canvas.tool = PKEraserTool(.bitmap, width: model.eraserWidth)
             usesTouchLayer = false
-        case .text:
+        case .lasso, .text:
+            // Both lasso shapes clip ink at the outline, including on ink-only layers.
             usesTouchLayer = true
         case .preset:
             guard let preset = model.selectedPreset else { return }
@@ -318,7 +309,10 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
-        guard !isLoading, selection == nil, model.isEditing, model.editingPage == page, model.activeLayerID == layerID else { return }
+        guard !isLoading, model.isEditing, model.editingPage == page, model.activeLayerID == layerID else { return }
+        // A failed paste can still float over an active pen. Unlike a lifted
+        // original it hides no strokes, so keep edits underneath it for retry.
+        if let selection, !selection.isCopy || model.tool == .lasso { return }
         var drawing = canvasView.drawing
         // The persisted ink type records overlay blending independently of
         // whether the user drew with a pressure-sensitive tool.
@@ -335,6 +329,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
             }
             if changed { setDrawingSilently(drawing) }
         }
+        selection?.originalDrawing = drawing
         model.setDrawing(drawing.transformed(using: toPage), layerID: layerID, page: page)
     }
 
@@ -355,7 +350,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         isLoading = false
     }
 
-    // MARK: Image-layer lasso
+    // MARK: Lasso
 
     private func handleLassoPan(_ recognizer: UIPanGestureRecognizer) {
         let location = recognizer.location(in: self)
@@ -381,12 +376,15 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
             }
         case .ended:
             if dragStartOffset != nil {
+                moveSelection(by: translation)
                 dragStartOffset = nil
             } else if !lassoPoints.isEmpty {
+                if lassoPoints.last != location { lassoPoints.append(location) }
                 liftSelection()
             }
         default:
             if dragStartOffset != nil {
+                moveSelection(by: .zero)
                 dragStartOffset = nil
             } else {
                 lassoPoints = []
@@ -411,21 +409,18 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     }
 
     private func moveSelection(by translation: CGPoint) {
-        guard let start = dragStartOffset, selection != nil else { return }
-        let offset = CGPoint(x: start.x + translation.x, y: start.y + translation.y)
+        guard let start = dragStartOffset, var lifted = selection else { return }
+        lifted.offset = CGPoint(x: start.x + translation.x, y: start.y + translation.y)
+        // Apply the same movement threshold to mark anchors, ink and pixels.
+        let offset = lifted.hasChanges ? lifted.offset : .zero
+        guard selection?.offset != offset else { return }
         selection?.offset = offset
-        for mark in selection?.marks ?? [] {
+        let delta = offset.applying(toPage)
+        for mark in lifted.marks {
             let origin = CGPoint(x: mark.x, y: mark.y)
-            let delta = offset.applying(toPage)
             model.previewMove(mark, to: CGPoint(x: origin.x + delta.x, y: origin.y + delta.y))
         }
         withoutAnimation { selectionLayer.setAffineTransform(CGAffineTransform(translationX: offset.x, y: offset.y)) }
-    }
-
-    private static func stroke(_ stroke: PKStroke, isInside outline: CGPath) -> Bool {
-        let points = stroke.path.interpolatedPoints(by: .distance(4)).map { $0.location.applying(stroke.transform) }
-        guard !points.isEmpty else { return false }
-        return points.filter { outline.contains($0) }.count * 2 >= points.count
     }
 
     private func liftSelection() {
@@ -443,8 +438,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
 
     private func liftSelection(in outline: CGPath) {
         let original = canvas.drawing
-        let selected = original.strokes.map { Self.stroke($0, isInside: outline) }
-        let strokes = zip(original.strokes, selected).filter(\.1).map(\.0)
+        let (strokes, remainingStrokes) = LassoInk.partition(original.strokes, in: outline)
 
         if shownImage == nil { show(model.decodedImage(layerID: layerID, page: page)) }
         guard shownImage != nil || !model.hasImage(layerID: layerID, page: page) else {
@@ -470,14 +464,14 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
                 }
             }
         }
-        guard model.isEditingPDFLayer || pixels != nil || !strokes.isEmpty else { return }
+        // Even an empty selection has a movable outline and a menu.
         let marks = model.isEditingPDFLayer ? model.marks(layerID: layerID, page: page).filter {
             outline.contains(CGPoint(x: $0.x, y: $0.y).applying(toView))
         } : []
 
         if !strokes.isEmpty {
             var remaining = original
-            remaining.strokes = zip(original.strokes, selected).filter { !$0.1 }.map(\.0)
+            remaining.strokes = remainingStrokes
             setDrawingSilently(remaining)
         }
         let lifted = LiftedSelection(
@@ -590,6 +584,9 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         case .copy, .cut, .duplicate:
             if model.isEditingPDFLayer {
                 capturePDF(lifted, action: action)
+            } else if lifted.strokes.isEmpty && lifted.pixels == nil {
+                // Never replace a valid clipboard or register an empty paste.
+                if action == .cut { clearSelection() } else { removeLassoPopup() }
             } else if action == .duplicate {
                 duplicate(lifted)
             } else {
@@ -649,12 +646,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
                 model.onError("Couldn’t cut this part of the PDF.")
                 return
             }
-            self.selection = nil
-            if let clipped = pdf.cutting(selection.originalDrawing) {
-                replaceDrawing(clipped, undoingTo: selection.originalDrawing)
-            } else if !selection.strokes.isEmpty {
-                setDrawingSilently(selection.originalDrawing)
-            }
+            discardLiftedInk(selection)
             hideSelection()
             show(edited)
         }
@@ -678,9 +670,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
                 return false
             }
         }
-        selection = nil
-        dragStartOffset = nil
-        if !lifted.strokes.isEmpty, !lifted.isCopy { replaceDrawing(canvas.drawing, undoingTo: lifted.originalDrawing) }
+        discardLiftedInk(lifted)
         for mark in lifted.marks {
             model.previewMove(mark, to: CGPoint(x: mark.x, y: mark.y))
             model.deleteMark(mark)
@@ -690,11 +680,23 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         return true
     }
 
+    /// Both regular and PDF cuts keep the exact remainder already shown on the canvas.
+    private func discardLiftedInk(_ lifted: LiftedSelection) {
+        selection = nil
+        dragStartOffset = nil
+        if !lifted.strokes.isEmpty, !lifted.isCopy {
+            replaceDrawing(canvas.drawing, undoingTo: lifted.originalDrawing)
+        }
+    }
+
     private func beginCopy(_ copy: LiftedSelection) {
         var copy = copy
         copy.originalDrawing = canvas.drawing
         if shownImage == nil { show(model.decodedImage(layerID: layerID, page: page)) }
         selection = copy
+        // Redo can run after switching tools. Land the copy just as switching
+        // away from the lasso would, using the landed edit's own undo actions.
+        if model.tool != .lasso, commitSelection() { return }
         showSelection(copy)
         // Until the first drop no pixels have changed. Undo must dismiss just
         // this copy, never the edit preceding the paste.
@@ -751,9 +753,9 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         selection = nil
         dragStartOffset = nil
         if offset != .zero {
+            let delta = offset.applying(toPage)
             for mark in lifted.marks {
                 let origin = CGPoint(x: mark.x, y: mark.y)
-                let delta = offset.applying(toPage)
                 model.moveMark(mark, from: origin, to: CGPoint(x: origin.x + delta.x, y: origin.y + delta.y))
             }
         }
