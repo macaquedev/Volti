@@ -117,6 +117,8 @@ private struct ShareFixture {
         let scoreConflict = try await store.shareCollisions(single)
         precondition(Set(listConflict.keys) == ["A.pdf"] && scoreConflict.isEmpty)
         let local = imported.scores[0]
+        let stored = try await queue.read { try Score.fetchOne($0, key: local.id) }
+        precondition(local.documentAddedAt == stored?.documentAddedAt)
         precondition(local.title == "Local" && local.filename == "A.pdf" && local.pageCount == 3 && imported.setlist == nil)
         let layer = AnnotationLayer(id: -1, scoreID: local.id!, page: 0, name: "Local", position: 0,
                                     isVisible: true, createdAt: Date())

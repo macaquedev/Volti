@@ -117,6 +117,9 @@ struct Score: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistab
 
     mutating func didInsert(_ inserted: InsertionSuccess) {
         id = inserted.rowID
+        // A reader can open this score before the library observer reloads it.
+        // Match the precision of the persisted date used to identify this PDF.
+        addedAt = Date.fromDatabaseValue(addedAt.databaseValue) ?? addedAt
     }
 
     var sortableTitle: String { SortKey.title(title) }
