@@ -91,10 +91,17 @@ struct BookmarkPDFChecks {
         for selection in [-1..<1, 1..<1, 1..<3] {
             precondition((try? PDFExportPages(score: item, pages: selection)) == nil)
         }
-        for start in [-1, 1, Int.max] {
-            var stale = item
+        // A missing start must fail even when the default zero offset fits the end.
+        let invalidBounds: [(Int?, Int?)] = [(nil, 1), (2, 4), (2, nil), (-1, 3), (1, 3), (Int.max, 3)]
+        for (start, end) in invalidBounds {
+            var stale = shifted
             stale.bookmarkStart = start
+            stale.bookmarkEnd = end
             precondition((try? PDFExportPages(score: stale, pages: nil)) == nil)
+            for source in [library.pdfSource(for: stale), library.documentSource(for: stale)] {
+                precondition(source.pages == 0..<0)
+                precondition((try? source.data()) == nil)
+            }
         }
 
         // The same Item first lands below its physical offset, then above it.

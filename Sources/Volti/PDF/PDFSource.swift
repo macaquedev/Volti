@@ -1,5 +1,13 @@
 import Foundation
 
+extension Score {
+    /// A Page covers only its start. An Item's stored end is inclusive.
+    var hasValidBookmarkSpan: Bool {
+        guard let bookmarkStart else { return false }
+        return documentRange.last == (bookmarkEnd ?? bookmarkStart)
+    }
+}
+
 extension ScoreStore {
     nonisolated func pdfSource(for score: Score) -> PDFSource {
         source(for: score, scoped: true)
@@ -15,16 +23,14 @@ extension ScoreStore {
         guard score.isBookmark else {
             return PDFSource(url: fileURL(for: score), legacyLength: score.legacyPDFLength, sha256: score.sha256)
         }
-        let range = score.documentRange
         guard let parent = score.parentFilename, score.parentScoreID != nil, score.parentAddedAt != nil,
               !parent.hasPrefix("."), !parent.contains("/"), !parent.contains("\0"),
-              parent.lowercased().hasSuffix(".pdf"), score.bookmarkStart != nil,
-              range.last == (score.bookmarkEnd ?? score.bookmarkStart), !range.isEmpty else {
+              parent.lowercased().hasSuffix(".pdf"), score.hasValidBookmarkSpan else {
             // A malformed bookmark must never degrade into an unscoped read.
             return PDFSource(url: documentsURL, legacyLength: nil, sha256: score.sha256, pages: 0..<0)
         }
         return PDFSource(url: documentsURL.appendingPathComponent(parent), legacyLength: score.legacyPDFLength,
-                         sha256: score.sha256, pages: scoped ? range : nil)
+                         sha256: score.sha256, pages: scoped ? score.documentRange : nil)
     }
 }
 

@@ -16,10 +16,8 @@ struct PDFExportPages {
         guard !document.isEmpty, document.count == score.pageCount else {
             throw PDFError("The page range is outside the score.")
         }
-        if score.isBookmark {
-            guard let start = score.bookmarkStart, document.last == (score.bookmarkEnd ?? start) else {
-                throw PDFError("The bookmark range is invalid.")
-            }
+        if score.isBookmark && !score.hasValidBookmarkSpan {
+            throw PDFError("The bookmark range is invalid.")
         }
         let selection = pages ?? 0..<score.pageCount
         guard !selection.isEmpty, selection.lowerBound >= 0, selection.upperBound <= score.pageCount else {
