@@ -3,10 +3,10 @@ import AVFoundation
 
 private enum Wheel {
     static let centre = CGPoint(x: 160, y: 262)
-    static let outerRadius: CGFloat = 149
+    static let outerRadius: CGFloat = 148
     static let innerRadius: CGFloat = 79
     static let trackRadius: CGFloat = 114
-    static let knobRadius: CGFloat = 26
+    static let knobRadius: CGFloat = 25.5
     static let degreesPerBeat = 6.0
     static let plusAngle = -21.0
     static let minusAngle = -83.0
@@ -23,6 +23,7 @@ private struct RingShape: Shape {
 }
 
 struct MetronomeTab: View {
+    @Environment(\.colorScheme) private var scheme
     @Environment(AudioToolsModel.self) private var audio
     @State private var lastDragAngle: Double?
     @State private var dragRemainder = 0.0
@@ -61,7 +62,7 @@ struct MetronomeTab: View {
                 items: MetronomeMode.allCases, selection: $audio.mode, title: \.title,
                 identifier: { "menu.metronome.mode.\($0.rawValue)" })
                 .frame(width: UtilityPanelMetrics.size.width - 2 * UtilityPanelMetrics.margin)
-                .position(x: UtilityPanelMetrics.size.width / 2, y: 485)
+                .position(x: UtilityPanelMetrics.size.width / 2, y: 484.5)
         }
         .frame(width: UtilityPanelMetrics.size.width, height: UtilityPanelMetrics.size.height)
         .onAppear(perform: refreshRoute)
@@ -70,18 +71,18 @@ struct MetronomeTab: View {
             flash = true
             withAnimation(Motion.metronomeFlash) { flash = false }
             if audio.mode != .off || audio.isCountingIn {
-                withAnimation(.easeInOut(duration: 60 / audio.tempo)) { needleSwungOut.toggle() }
+                withAnimation(.easeInOut(duration: 60 / audio.playbackTempo)) { needleSwungOut.toggle() }
             }
         }
-        .onChange(of: audio.mode) {
+        .onChange(of: audio.mode != .off || audio.isCountingIn) {
             if audio.mode == .off && !audio.isCountingIn { needleSwungOut = false }
         }
         .alert("Tempo", isPresented: $editingTempo) {
             TextField("Beats per minute", text: $tempoText).keyboardType(.numberPad).alertTextField()
             Button("Cancel", role: .cancel) {}
             Button("Set") {
-                if let value = Double(tempoText) {
-                    audio.tempo = min(AudioToolsModel.tempoRange.upperBound, max(AudioToolsModel.tempoRange.lowerBound, value))
+                if let value = Double(tempoText), value.isFinite {
+                    audio.tempo = MetronomePlayback.bounded(value)
                 }
             }
         }
@@ -90,7 +91,7 @@ struct MetronomeTab: View {
     private var wheel: some View {
         ZStack {
             RingShape()
-                .fill(Theme.utility.ring, style: FillStyle(eoFill: true))
+                .fill(scheme == .dark ? Theme.utility.control : Theme.utility.ring, style: FillStyle(eoFill: true))
                 .frame(width: Wheel.outerRadius * 2, height: Wheel.outerRadius * 2)
                 .contentShape(RingShape(), eoFill: true)
                 .gesture(jogGesture)
@@ -105,9 +106,9 @@ struct MetronomeTab: View {
 
             Button { audio.tap() } label: {
                 Circle()
-                    .fill(flash ? (audio.lastBeatWasDownbeat ? Theme.utility.downbeatFlash : Theme.utility.beatFlash) : Theme.utility.beatIdle)
+                    .fill(flash ? (audio.lastBeatWasDownbeat ? Theme.utility.downbeatFlash : Theme.utility.beatFlash) : Theme.utility.background)
                     .frame(width: Wheel.innerRadius * 2, height: Wheel.innerRadius * 2)
-                    .overlay(Text("Tap").font(.system(size: 17)))
+                    .overlay(Text("Tap").font(.system(size: 13)))
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -121,10 +122,9 @@ struct MetronomeTab: View {
                 .fill(Theme.utility.knob)
                 .frame(width: Wheel.knobRadius * 2, height: Wheel.knobRadius * 2)
                 .overlay(
-                    Capsule().fill(Theme.utility.knobIndicator)
-                        .frame(width: 38, height: 2.5)
-                        .rotationEffect(.degrees(needleSwungOut ? -155 : -25)))
-                .shadow(color: Theme.shadow.opacity(0.4), radius: 3, y: 1)
+                    Capsule().fill(Color.white.opacity(0.4))
+                        .frame(width: 44, height: 3)
+                        .rotationEffect(.degrees(needleSwungOut ? -120 : -60)))
                 .position(PolarPoint.point(centre: Wheel.centre, radius: Wheel.trackRadius, degrees: audio.knobAngle))
                 .allowsHitTesting(false)
         }
@@ -133,7 +133,7 @@ struct MetronomeTab: View {
     private func stepButton(symbol: String, angle: Double, delta: Double, identifier: String) -> some View {
         Button { audio.nudgeTempo(by: delta) } label: {
             Image(systemName: symbol)
-                .font(.system(size: 26, weight: .light))
+                .font(.system(size: 20, weight: .regular))
                 .frame(width: 44, height: 44)
                 .contentShape(Rectangle())
         }
@@ -252,9 +252,13 @@ private struct Readout: View {
     let alignment: HorizontalAlignment
 
     var body: some View {
-        VStack(alignment: alignment, spacing: -9) {
-            Text(value).font(.system(size: 34, weight: .bold)).monospacedDigit()
-            Text(caption).font(.system(size: 14, weight: .medium))
+        VStack(alignment: alignment, spacing: -4) {
+            Text(value)
+                .font(.system(size: 28, weight: .semibold, design: .rounded))
+                .monospacedDigit()
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(caption).font(.system(size: 11, weight: .semibold))
         }
         .foregroundStyle(Theme.utility.text)
         .frame(width: 80, alignment: alignment == .leading ? .leading : .trailing)
@@ -263,6 +267,7 @@ private struct Readout: View {
 }
 
 private struct PillButton: View {
+    @Environment(\.colorScheme) private var scheme
     let title: String
     let isOn: Bool
     let identifier: String
@@ -271,11 +276,10 @@ private struct PillButton: View {
     var body: some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 13, weight: .medium))
+                .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(isOn ? Theme.utility.toggleOnText : Theme.utility.text)
-                .padding(.horizontal, 11)
-                .frame(height: 25)
-                .background(isOn ? Theme.utility.toggleOn : Theme.utility.control, in: Capsule())
+                .frame(width: 73.5, height: 24)
+                .background(isOn ? Theme.utility.toggleOn : (scheme == .dark ? Theme.utility.control : Theme.utility.ring), in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isOn ? .isSelected : [])

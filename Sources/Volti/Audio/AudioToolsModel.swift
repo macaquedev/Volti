@@ -2,15 +2,6 @@
 import Foundation
 import Observation
 
-enum MetronomeMode: String, CaseIterable, Identifiable {
-    case off, audible, visible, both
-
-    var id: String { rawValue }
-    var title: String { rawValue.capitalized }
-    var isAudible: Bool { self == .audible || self == .both }
-    var isVisible: Bool { self == .visible || self == .both }
-}
-
 enum PitchName {
     static let sharps = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
     static let transpositions = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]
@@ -50,10 +41,10 @@ final class AudioToolsModel {
     var autoturnBeats: Int {
         didSet {
             if !applyingScoreTempo { defaults.set(autoturnBeats, forKey: beatKey) }
-            counter.reset()
+            resetAutoturn()
         }
     }
-    var autoturnEnabled = false { didSet { counter.reset() } }
+    var autoturnEnabled = false { didSet { resetAutoturn() } }
     var countInMeasures: Int { didSet { defaults.set(countInMeasures, forKey: "metronome.countInMeasures") } }
     private(set) var isCountingIn = false
     private(set) var beatPulse = 0
@@ -62,6 +53,7 @@ final class AudioToolsModel {
 
     @ObservationIgnored var onAutoturn: (AutoturnCounter.Event) -> Void = { _ in }
     @ObservationIgnored private var click: ClickSynth?
+    @ObservationIgnored private var sounds = MetronomeSounds()
     @ObservationIgnored private var clickEngine: SourceEngine?
     @ObservationIgnored private var counter = AutoturnCounter()
     @ObservationIgnored private var countInBeatsLeft = 0
@@ -69,12 +61,30 @@ final class AudioToolsModel {
 
     // MARK: Pitch state
 
-    var pitchNote: Int { didSet { defaults.set(pitchNote, forKey: "pitch.note"); syncTone() } }
-    var pitchOctave: Int { didSet { defaults.set(pitchOctave, forKey: "pitch.octave"); syncTone() } }
-    var timbre: ToneTimbre { didSet { defaults.set(timbre.rawValue, forKey: "pitch.timbre"); syncTone() } }
-    var repeatsTone: Bool { didSet { defaults.set(repeatsTone, forKey: "pitch.repeats"); syncTone() } }
-    var referenceA4: Double { didSet { defaults.set(referenceA4, forKey: "audio.referenceA4"); syncTone() } }
-    private(set) var isPlayingTone = false
+    @ObservationIgnored var savePitch: (Int64, PitchPipeSetting) -> Void = { _, _ in }
+    private(set) var pitch: PitchPipeSetting {
+        didSet {
+            defaults.set(pitch.rawValue, forKey: "pitch.pipe")
+            syncTone()
+        }
+    }
+    var timbre: PitchButtonValue.Style {
+        didSet { defaults.set(timbre.rawValue, forKey: "pitch.timbre"); syncTone() }
+    }
+    var repeatsTone: Bool {
+        didSet {
+            defaults.set(repeatsTone, forKey: "pitch.repeats")
+            syncTone()
+            schedulePitchEnd()
+        }
+    }
+    var referenceA4: Double {
+        didSet { defaults.set(referenceA4, forKey: "audio.referenceA4"); syncTone() }
+    }
+    private(set) var pitchStarted: Date?
+    var isPlayingTone: Bool { pitchStarted != nil }
+    @ObservationIgnored private var pitchButton: PitchButtonValue?
+    @ObservationIgnored private var pitchEnd: Task<Void, Never>?
     @ObservationIgnored private var tone: ToneSynth?
     @ObservationIgnored private var toneEngine: SourceEngine?
 
@@ -96,20 +106,49 @@ final class AudioToolsModel {
         beatsPerMeasure = number("metronome.beatsPerMeasure", 4)
         autoturnBeats = number("metronome.autoturnBeats", 0)
         countInMeasures = number("metronome.countInMeasures", 0)
-        pitchNote = number("pitch.note", 0)
-        pitchOctave = number("pitch.octave", 3)
-        timbre = defaults.string(forKey: "pitch.timbre").flatMap(ToneTimbre.init) ?? .clarinet
+        let legacyNote = number("pitch.note", 0)
+        let legacyOctave = number("pitch.octave", 4)
+        pitch = defaults.string(forKey: "pitch.pipe").flatMap(PitchPipeSetting.init(rawValue:))
+            ?? PitchPipeSetting(noteIndex: legacyNote, octaveShift: min(5, max(3, legacyOctave)) - 4, isF: false)
+            ?? PitchPipeSetting()
+        let bank = defaults.string(forKey: "pitch.timbre").flatMap(PitchButtonValue.Style.init(rawValue:))
+        timbre = bank.flatMap { PitchButtonValue.Style.pipeSounds.contains($0) ? $0 : nil } ?? .clarinet
         repeatsTone = number("pitch.repeats", false)
-        referenceA4 = number("audio.referenceA4", 440.0)
+        let reference = number("audio.referenceA4", 440.0)
+        referenceA4 = PitchPlayback.referenceRange.contains(reference) ? reference : 440
         transposition = number("tuner.transposition", 0)
     }
 
     // MARK: Metronome
 
-    static let tempoRange = 20.0...300.0
+    private var metronome = MetronomePlayback()
+    @ObservationIgnored private var delayedClick: Task<Void, Never>?
+
+    var playbackTempo: Double { metronome.tempoOverride ?? tempo }
+
+    func applyTempoButton(_ value: String) {
+        metronome.setTempo(value)
+        syncClick()
+    }
+
+    func toggleMetronome(_ value: MetronomeButtonValue = .init(), current: @escaping () -> Bool = { true }) {
+        delayedClick?.cancel()
+        if mode != .off || isCountingIn {
+            mode = .off
+        } else if value.delay > 0 {
+            delayedClick = Task { [weak self] in
+                do { try await Task.sleep(for: .seconds(value.delay)) }
+                catch { return }
+                guard !Task.isCancelled, let self, current() else { return }
+                self.mode = self.metronome.start(tempo: value.tempo)
+            }
+        } else {
+            mode = metronome.start(tempo: value.tempo)
+        }
+    }
 
     func nudgeTempo(by delta: Double) {
-        tempo = min(Self.tempoRange.upperBound, max(Self.tempoRange.lowerBound, (tempo + delta).rounded()))
+        tempo = MetronomePlayback.bounded((tempo + delta).rounded())
     }
 
     func tap() {
@@ -122,20 +161,23 @@ final class AudioToolsModel {
         guard tapTimes.count >= 2, let first = tapTimes.first, let last = tapTimes.last else { return }
         let interval = last.timeIntervalSince(first) / Double(tapTimes.count - 1)
         guard interval > 0 else { return }
-        tempo = min(Self.tempoRange.upperBound, max(Self.tempoRange.lowerBound, (60 / interval).rounded()))
+        tempo = MetronomePlayback.bounded((60 / interval).rounded())
     }
 
     func startCountIn() {
+        delayedClick?.cancel()
         if isCountingIn {
             mode = .off
             return
         }
+        counter.reset()
         countInBeatsLeft = max(1, countInMeasures) * max(1, beatsPerMeasure)
         isCountingIn = true
         startClick(restart: true)
     }
 
     private func tempoDidChange() {
+        metronome.setTempo("")
         if !applyingScoreTempo {
             if let scoreID { saveTempo(scoreID, Int(tempo.rounded())) }
             else { defaults.set(tempo, forKey: "metronome.tempo") }
@@ -144,15 +186,28 @@ final class AudioToolsModel {
     }
 
     func useScore(_ score: Score?) {
+        delayedClick?.cancel()
         applyingScoreTempo = true
         defer { applyingScoreTempo = false }
+        if scoreID != score?.id { stopPitch() }
         scoreID = score?.id
+        if let score { restorePitch(for: score) }
         beatsPerMeasure = defaults.object(forKey: meterKey) as? Int ?? 4
         let target = score?.tempo.map(Double.init) ?? (defaults.object(forKey: "metronome.tempo") as? Double ?? 92)
-        tempo = min(Self.tempoRange.upperBound, max(Self.tempoRange.lowerBound, target))
+        tempo = MetronomePlayback.bounded(target)
+    }
+
+    private func resetAutoturn() {
+        // Page transitions must not interrupt an independent count-in.
+        guard !isCountingIn else { return }
+        counter.reset()
+        syncClick()
     }
 
     private func modeDidChange() {
+        delayedClick?.cancel()
+        delayedClick = nil
+        metronome.select(mode)
         counter.reset()
         isCountingIn = false
         if mode == .off {
@@ -163,7 +218,13 @@ final class AudioToolsModel {
     }
 
     private var clickSettings: ClickSettings {
-        ClickSettings(tempo: tempo, beatsPerMeasure: beatsPerMeasure, audible: isCountingIn || mode.isAudible, channel: channel)
+        ClickSettings(tempo: playbackTempo, beatsPerMeasure: beatsPerMeasure, audible: isCountingIn || mode.isAudible,
+                      channel: channel, generation: counter.generation)
+    }
+
+    func setMetronomeSounds(_ sounds: MetronomeSounds) {
+        self.sounds = sounds
+        click?.setSounds(sounds)
     }
 
     private func syncClick() { click?.update(clickSettings) }
@@ -172,23 +233,24 @@ final class AudioToolsModel {
         AudioSessionMode.activate(isListening ? .recording : .playback)
         if clickEngine == nil {
             let sampleRate = SourceEngine.currentSampleRate
-            let synth = ClickSynth(sampleRate: sampleRate) { [weak self] beat in
-                DispatchQueue.main.async { self?.handleBeat(beat) }
+            let synth = ClickSynth(sampleRate: sampleRate) { [weak self] beat, generation in
+                DispatchQueue.main.async { self?.handleBeat(beat, generation: generation) }
             }
+            synth.setSounds(sounds)
             click = synth
             clickEngine = SourceEngine(sampleRate: sampleRate, channels: 2) { frames, buffers in synth.render(frames: frames, into: buffers) }
         }
-        syncClick()
-        if restart { click?.restart() }
+        click?.update(clickSettings, restart: restart)
         clickEngine?.start()
     }
 
     private func stopClick() {
         clickEngine?.stop()
-        click?.restart()
+        click?.update(clickSettings, restart: true)
     }
 
-    private func handleBeat(_ beatInMeasure: Int) {
+    private func handleBeat(_ beatInMeasure: Int, generation: UInt64) {
+        guard generation == counter.generation else { return }
         beatPulse += 1
         lastBeatWasDownbeat = beatInMeasure == 0
         if isCountingIn {
@@ -213,36 +275,77 @@ final class AudioToolsModel {
 
     // MARK: Pitch
 
-    var pitchFrequency: Double {
-        PitchName.frequency(midi: Double(12 * (pitchOctave + 1) + pitchNote), a4: referenceA4)
+    /// A score with no saved pitch inherits the last selection. Loading a score
+    /// must not file that selection as an edit to the new score.
+    func restorePitch(for score: Score) {
+        guard score.id == scoreID, let raw = score.pitchSetting,
+              let saved = PitchPipeSetting(rawValue: raw), pitch != saved else { return }
+        pitch = saved
     }
 
-    func togglePitch() {
-        isPlayingTone.toggle()
+    func setPitch(_ setting: PitchPipeSetting) {
+        pitch = setting
+        if let scoreID { savePitch(scoreID, setting) }
+    }
+
+    private var voice: PitchPlayback {
+        PitchPlayback(pipe: pitch, sound: timbre, repeats: repeatsTone, button: pitchButton)
+    }
+
+    func togglePitch(_ button: PitchButtonValue? = nil) {
         if isPlayingTone {
-            AudioSessionMode.activate(isListening ? .recording : .playback)
-            if toneEngine == nil {
-                let sampleRate = SourceEngine.currentSampleRate
-                let synth = ToneSynth(sampleRate: sampleRate)
-                tone = synth
-                toneEngine = SourceEngine(sampleRate: sampleRate) { frames, buffers in synth.render(frames: frames, into: buffers) }
+            let same = pitchButton == button
+            stopPitch()
+            if same { return }
+        }
+        AudioSessionMode.activate(isListening ? .recording : .playback)
+        if toneEngine == nil {
+            let sampleRate = SourceEngine.currentSampleRate
+            let synth = ToneSynth(sampleRate: sampleRate)
+            tone = synth
+            toneEngine = SourceEngine(sampleRate: sampleRate) { frames, buffers in
+                synth.render(frames: frames, into: buffers)
             }
-            syncTone()
-            toneEngine?.start()
-        } else {
-            syncTone()
-            let engine = toneEngine
-            Task {
-                try? await Task.sleep(for: .milliseconds(80))
-                if !self.isPlayingTone { engine?.stop() }
-            }
+        }
+        pitchButton = button
+        pitchStarted = Date()
+        syncTone()
+        toneEngine?.start()
+        if toneEngine?.isRunning == true { schedulePitchEnd() }
+        else { stopPitch() }
+    }
+
+    private func schedulePitchEnd() {
+        guard isPlayingTone else { return }
+        pitchEnd?.cancel()
+        guard voice.endsAutomatically else { return }
+        pitchEnd = Task { [weak self] in
+            do { try await Task.sleep(for: .seconds(PitchPlayback.duration)) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            self?.stopPitch()
         }
     }
 
-    func stopPitch() { if isPlayingTone { togglePitch() } }
+    func stopPitch() {
+        guard isPlayingTone else { return }
+        pitchEnd?.cancel()
+        pitchStarted = nil
+        syncTone()
+        pitchButton = nil
+        // Allow the oscillator to finish its release envelope before stopping the engine.
+        pitchEnd = Task { [weak self] in
+            do { try await Task.sleep(for: .milliseconds(80)) }
+            catch { return }
+            guard !Task.isCancelled else { return }
+            self?.toneEngine?.stop()
+        }
+    }
 
     private func syncTone() {
-        tone?.set(frequency: pitchFrequency, timbre: timbre, playing: isPlayingTone, repeats: repeatsTone)
+        let sound = voice
+        let frequency = PitchName.frequency(midi: Double(sound.midiNote), a4: referenceA4)
+        tone?.set(frequency: frequency, voice: sound, playing: isPlayingTone)
     }
 
     // MARK: Tuner

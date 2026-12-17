@@ -31,6 +31,7 @@ struct ClickSettings: Sendable, Equatable {
     var beatsPerMeasure: Int
     var audible: Bool
     var channel = ClickChannel.both
+    var generation: UInt64 = 0
 }
 
 /// Renders metronome clicks sample-accurately and reports each beat to `onBeat`.
@@ -43,31 +44,44 @@ final class ClickSynth: @unchecked Sendable {
         var clickSamplesLeft = 0
         var clickFrequency: Double = 1000
         var clickLength = 1
+        var sounds = MetronomeSounds()
+        var custom: MetronomeSample?
+        var position = 0.0
+        var stride = 1.0
     }
 
     private let lock = OSAllocatedUnfairLock(initialState: State())
     private let sampleRate: Double
-    let onBeat: @Sendable (_ beatInMeasure: Int) -> Void
+    let onBeat: @Sendable (_ beatInMeasure: Int, _ generation: UInt64) -> Void
 
-    init(sampleRate: Double, onBeat: @escaping @Sendable (Int) -> Void) {
+    init(sampleRate: Double, onBeat: @escaping @Sendable (Int, UInt64) -> Void) {
         self.sampleRate = sampleRate
         self.onBeat = onBeat
     }
 
-    func update(_ settings: ClickSettings) {
-        lock.withLock { $0.settings = settings }
+    func update(_ settings: ClickSettings, restart: Bool = false) {
+        lock.withLock { state in
+            state.settings = settings
+            if restart {
+                state.samplesUntilBeat = 0
+                state.beatIndex = 0
+            }
+            if restart || !settings.audible {
+                state.custom = nil
+                state.clickSamplesLeft = 0
+            }
+        }
     }
 
-    func restart() {
+    func setSounds(_ sounds: MetronomeSounds) {
         lock.withLock { state in
-            state.samplesUntilBeat = 0
-            state.beatIndex = 0
-            state.clickSamplesLeft = 0
+            state.custom = nil
+            state.sounds = sounds
         }
     }
 
     func render(frames: Int, into buffers: UnsafeMutableAudioBufferListPointer) {
-        let reportedBeat: Int? = lock.withLock { state in
+        let reportedBeat: (Int, UInt64)? = lock.withLock { state in
             var beat: Int?
             let samplesPerBeat = sampleRate * 60 / max(10, state.settings.tempo)
             for frame in 0..<frames {
@@ -76,7 +90,13 @@ final class ClickSynth: @unchecked Sendable {
                     beat = inMeasure
                     state.beatIndex += 1
                     state.samplesUntilBeat += samplesPerBeat
-                    if state.settings.audible {
+                    if state.settings.audible, let sound = inMeasure == 0 ? state.sounds.tick : state.sounds.tock {
+                        state.custom = sound
+                        state.position = 0
+                        state.stride = sound.sampleRate / sampleRate
+                        state.clickSamplesLeft = 0
+                    } else if state.settings.audible {
+                        state.custom = nil
                         state.clickFrequency = inMeasure == 0 ? 1287 : 995
                         state.clickLength = Int(sampleRate * (inMeasure == 0 ? 0.035 : 0.022))
                         state.clickSamplesLeft = state.clickLength
@@ -85,7 +105,14 @@ final class ClickSynth: @unchecked Sendable {
                 }
                 state.samplesUntilBeat -= 1
                 var sample: Float = 0
-                if state.clickSamplesLeft > 0 {
+                if let custom = state.custom {
+                    if let value = custom.value(at: state.position) {
+                        sample = value
+                        state.position += state.stride
+                    } else {
+                        state.custom = nil
+                    }
+                } else if state.clickSamplesLeft > 0 {
                     let progress = 1 - Double(state.clickSamplesLeft) / Double(state.clickLength)
                     let envelope = exp(-progress * 6)
                     sample = Float(sin(state.clickPhase) * envelope * 0.8)
@@ -98,34 +125,10 @@ final class ClickSynth: @unchecked Sendable {
                     buffer.mData?.assumingMemoryBound(to: Float.self)[frame] = muted ? 0 : sample
                 }
             }
-            return beat
+            return beat.map { ($0, state.settings.generation) }
         }
-        if let reportedBeat { onBeat(reportedBeat) }
+        if let (beat, generation) = reportedBeat { onBeat(beat, generation) }
     }
-}
-
-enum ToneTimbre: String, CaseIterable, Identifiable, Sendable {
-    case clarinet, piano, tone
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .clarinet: "Clarinet"
-        case .piano: "Piano"
-        case .tone: "Tone"
-        }
-    }
-
-    var harmonics: [Double] {
-        switch self {
-        case .clarinet: [1, 0, 0.5, 0, 0.3, 0, 0.15]
-        case .piano: [1, 0.5, 0.3, 0.2, 0.1, 0.05]
-        case .tone: [1]
-        }
-    }
-
-    var decaySeconds: Double { self == .piano ? 0.85 : 0 }
 }
 
 /// A reference tone with a short attack and release so starting, stopping and retuning never click.
@@ -146,14 +149,14 @@ final class ToneSynth: @unchecked Sendable {
 
     init(sampleRate: Double) { self.sampleRate = sampleRate }
 
-    func set(frequency: Double, timbre: ToneTimbre, playing: Bool, repeats: Bool) {
-        let harmonics = timbre.harmonics
+    func set(frequency: Double, voice: PitchPlayback, playing: Bool) {
+        let harmonics = voice.style.harmonics
         let total = harmonics.reduce(0, +)
         lock.withLock { state in
             state.frequency = frequency
             state.harmonics = harmonics.map { $0 / total }
-            state.decaySeconds = timbre.decaySeconds
-            state.repeatSeconds = repeats ? 2 : 0
+            state.decaySeconds = voice.style == .piano ? 0.85 : 0
+            state.repeatSeconds = voice.repeats ? PitchPlayback.duration : 0
             if playing && state.targetGain == 0 { state.age = 0 }
             state.targetGain = playing ? 0.45 : 0
         }

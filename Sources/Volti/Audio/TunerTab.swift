@@ -21,7 +21,7 @@ struct TunerTab: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             inputMenu
-                .position(x: UtilityPanelMetrics.margin + 18, y: 96)
+                .position(x: 30.5, y: 94)
 
             noteDisplay
 
@@ -75,7 +75,7 @@ struct TunerTab: View {
         let ink = readoutColor
         return ZStack(alignment: .topLeading) {
             Text(reading?.letter ?? "A")
-                .font(.system(size: 150, weight: .regular))
+                .font(.system(size: 150, weight: .medium, design: .rounded))
                 .foregroundStyle(ink)
                 .position(x: 160, y: 210)
                 .accessibilityIdentifier("menu.metronome.tuner.note")
@@ -84,7 +84,7 @@ struct TunerTab: View {
                 .foregroundStyle(ink)
                 .position(x: 242, y: 166)
             Text(reading.map { "\($0.octave)" } ?? "4")
-                .font(.system(size: 30, weight: .regular))
+                .font(.system(size: 32, weight: .regular, design: .rounded))
                 .foregroundStyle(Theme.utility.mutedText)
                 .position(x: 241, y: 250)
         }
@@ -107,7 +107,7 @@ struct TunerTab: View {
         } label: {
             HStack(spacing: 2) {
                 Image(systemName: "ellipsis").rotationEffect(.degrees(90)).font(.system(size: 13, weight: .bold))
-                Image(systemName: "mic").font(.system(size: 24))
+                Image(systemName: "mic.fill").font(.system(size: 21))
             }
             .foregroundStyle(Theme.utility.text)
             .frame(width: 44, height: 44)
@@ -120,7 +120,7 @@ struct TunerTab: View {
     private var transposition: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(PitchName.transpositions[audio.transposition])
-                .font(.system(size: 24, weight: .semibold))
+                .font(.system(size: 22, weight: .semibold, design: .rounded))
                 .accessibilityIdentifier("menu.metronome.tuner.transposition")
             PanelStepper(
                 canDecrement: audio.transposition > 0, canIncrement: audio.transposition < 11,
@@ -128,13 +128,13 @@ struct TunerTab: View {
             ) { audio.transposition += $0 }
         }
         .frame(width: 120, alignment: .leading)
-        .position(x: UtilityPanelMetrics.margin + 60, y: 460)
+        .position(x: 76.5, y: 461)
     }
 
     private var reference: some View {
         VStack(alignment: .trailing, spacing: 10) {
             Text(verbatim: "\(Int(audio.referenceA4)) Hz")
-                .font(.system(size: 24, weight: .semibold))
+                .font(.system(size: 22, weight: .semibold, design: .rounded))
                 .accessibilityIdentifier("menu.metronome.tuner.reference")
             PanelStepper(
                 canDecrement: audio.referenceA4 > 415, canIncrement: audio.referenceA4 < 466,
@@ -142,6 +142,6 @@ struct TunerTab: View {
             ) { audio.referenceA4 += Double($0) }
         }
         .frame(width: 120, alignment: .trailing)
-        .position(x: UtilityPanelMetrics.size.width - UtilityPanelMetrics.margin - 60, y: 460)
+        .position(x: UtilityPanelMetrics.size.width - 76.5, y: 461)
     }
 }

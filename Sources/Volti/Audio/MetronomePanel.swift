@@ -2,7 +2,7 @@ import SwiftUI
 
 enum UtilityPanelMetrics {
     static let size = CGSize(width: 320, height: 510)
-    static let cornerRadius: CGFloat = 31
+    static let cornerRadius: CGFloat = 14
     static let margin: CGFloat = 14
 }
 
@@ -18,7 +18,7 @@ struct MetronomePanel: View {
             case .tuner: TunerTab()
             }
             UtilityTabs(selection: $audio.utility)
-                .padding(.top, 14)
+                .padding(.top, 13)
         }
         .frame(width: UtilityPanelMetrics.size.width, height: UtilityPanelMetrics.size.height)
         .background(Theme.utility.background)
@@ -32,6 +32,7 @@ struct MetronomePanel: View {
 }
 
 private struct UtilityTabs: View {
+    @Environment(\.colorScheme) private var scheme
     @Binding var selection: AudioUtility
 
     var body: some View {
@@ -39,10 +40,11 @@ private struct UtilityTabs: View {
             ForEach(AudioUtility.allCases) { utility in
                 Button { selection = utility } label: {
                     Text(utility.title)
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(Theme.utility.text)
-                        .padding(.horizontal, 10)
-                        .frame(height: 33)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(selection == utility ? Theme.utility.toggleOnText : Theme.utility.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(width: utility == .metronome ? 87 : utility == .pitch ? 48 : 52, height: 32)
                         .background(selection == utility ? Theme.utility.accent : .clear, in: Capsule())
                         .contentShape(Capsule())
                 }
@@ -51,9 +53,10 @@ private struct UtilityTabs: View {
                 .accessibilityIdentifier("menu.metronome.tab.\(utility.rawValue)")
             }
         }
-        .padding(2)
-        .background(Theme.utility.switcherBackground, in: Capsule())
-        .overlay(Capsule().strokeBorder(Theme.utility.switcherOutline, lineWidth: 1))
+        .padding(3)
+        .background(Theme.utility.text.opacity(scheme == .dark ? 0.14 : 0.02), in: Capsule())
+        .background(Theme.utility.background, in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.utility.text.opacity(scheme == .dark ? 0.14 : 0.08), lineWidth: 0.5))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("menu.metronome.tabs")
     }
@@ -72,9 +75,9 @@ struct PanelSegmented<Value: Hashable & Identifiable>: View {
             ForEach(items) { item in
                 Button { selection = item } label: {
                     Text(title(item))
-                        .font(.system(size: 16, weight: .medium))
+                        .font(.system(size: 13, weight: .medium))
                         .frame(maxWidth: .infinity)
-                        .frame(height: 30)
+                        .frame(height: 27)
                         .background(selection == item ? Theme.utility.segmentSelection : .clear, in: Capsule())
                         .contentShape(Capsule())
                 }
@@ -83,7 +86,7 @@ struct PanelSegmented<Value: Hashable & Identifiable>: View {
                 .accessibilityIdentifier(identifier(item))
             }
         }
-        .padding(3)
+        .padding(2)
         .background(Theme.utility.control, in: Capsule())
     }
 }
@@ -97,20 +100,20 @@ struct PanelStepper: View {
     var body: some View {
         HStack(spacing: 0) {
             Button { change(-1) } label: {
-                Image(systemName: "minus").frame(width: 46, height: 34).contentShape(Rectangle())
+                Image(systemName: "minus").frame(width: 46, height: 32).contentShape(Rectangle())
             }
             .disabled(!canDecrement)
             .accessibilityLabel("Decrease")
             .accessibilityIdentifier("\(identifier).decrement")
             Rectangle().fill(Theme.utility.divider).frame(width: 1, height: 18)
             Button { change(1) } label: {
-                Image(systemName: "plus").frame(width: 46, height: 34).contentShape(Rectangle())
+                Image(systemName: "plus").frame(width: 46, height: 32).contentShape(Rectangle())
             }
             .disabled(!canIncrement)
             .accessibilityLabel("Increase")
             .accessibilityIdentifier("\(identifier).increment")
         }
-        .font(.system(size: 18, weight: .medium))
+        .font(.system(size: 16, weight: .medium))
         .buttonStyle(.plain)
         .foregroundStyle(Theme.utility.text)
         .background(Theme.utility.control, in: Capsule())

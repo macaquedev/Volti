@@ -6,13 +6,12 @@ enum MetronomePreferences {
     static let tint = "setting.metronome.tint"
     static let size = "setting.metronome.size"
 
-    static func borderWidth(size: Int, downbeat: Bool) -> CGFloat {
-        let scale: CGFloat = switch size {
-        case 1: 1.5
-        case 2: 2
-        default: 1
+    static func borderWidth(size: Int) -> CGFloat {
+        switch size {
+        case 1: 7.5
+        case 2: 10
+        default: 5
         }
-        return (downbeat ? 14 : 8) * scale
     }
 
     // Store only a relative filename so preferences survive container moves.

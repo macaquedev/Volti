@@ -3,11 +3,29 @@ import Foundation
 @main
 struct MetronomeChecks {
     static func main() throws {
+        checkPianoLayout()
+        checkPitchPipe()
+        var playback = MetronomePlayback()
+        playback.select(.visible)
+        playback.select(.off)
+        playback.setTempo("88")
+        precondition(playback.start(tempo: 0) == .visible && playback.tempoOverride == 88)
+        playback.setTempo("")
+        precondition(playback.tempoOverride == nil)
+        precondition(playback.start(tempo: 60) == .visible && playback.tempoOverride == 60)
+        playback.setTempo("nan")
+        precondition(playback.tempoOverride == 60)
+        playback.select(.off)
+        precondition(playback.start(tempo: 0) == .visible && playback.tempoOverride == nil)
+        playback.select(.both)
+        precondition(playback.start(tempo: Int.max) == .both && playback.tempoOverride == 300)
+        playback.select(.audible)
+        precondition(playback.lastMode == .audible && playback.tempoOverride == 300)
+        playback.setTempo("1")
+        precondition(playback.tempoOverride == 20)
         let width = MetronomePreferences.borderWidth
-        precondition(width(0, true) == 14 && width(0, false) == 8)
-        precondition(width(1, true) == 21 && width(1, false) == 12)
-        precondition(width(2, true) == 28 && width(2, false) == 16)
-        precondition(width(-1, true) == 14 && width(Int.max, false) == 8)
+        precondition(width(0) == 5 && width(1) == 7.5 && width(2) == 10)
+        precondition(width(-1) == 5 && width(Int.max) == 5)
 
         let capacity = MetronomeSample.capacity
         precondition(capacity(48_000, Int64.max, 2) == 48_000)
