@@ -143,6 +143,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         undoObservers += [Notification.Name.NSUndoManagerWillUndoChange, .NSUndoManagerWillRedoChange].map { name in
             NotificationCenter.default.addObserver(forName: name, object: canvas.undoManager, queue: nil) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    self?.pendingInk = nil
                     // Floating copies have their own undo action, including a redo at the last drag position.
                     if self?.selection?.isCopy != true { self?.cancelSelection() }
                 }
@@ -165,9 +166,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     }
 
     func loadDrawing() {
-        isLoading = true
-        canvas.drawing = model.drawing(layerID: layerID, page: page).transformed(using: toView)
-        isLoading = false
+        setDrawingSilently(model.drawing(layerID: layerID, page: page).transformed(using: toView))
     }
 
     func reloadImage() {
@@ -302,10 +301,37 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
 
     // MARK: PKCanvasViewDelegate
 
-    private var strokeStart: Int?
+    // PencilKit undo targets the original strokes. Replacing canvas.drawing
+    // to encode overlay blending breaks that history. Track only mismatches
+    // for this editor, including across undo/redo and masked lasso fragments.
+    private struct StrokeKey: Hashable {
+        let date: Date
+        let seed: UInt64
+
+        init(_ stroke: PKStroke) {
+            date = stroke.path.creationDate
+            seed = UInt64(stroke.randomSeed)
+        }
+    }
+
+    private var inkOverrides: [StrokeKey: PKInk.InkType] = [:]
+    private var pendingInk: (start: Int, type: PKInk.InkType)?
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
-        strokeStart = canvasView.tool is PKInkingTool ? canvasView.drawing.strokes.count : nil
+        pendingInk = canvasView.tool is PKInkingTool
+            ? (canvasView.drawing.strokes.count, model.selectedPreset?.overlay == true ? .monoline : .pen)
+            : nil
+    }
+
+    private func persistedStrokes(_ strokes: [PKStroke]) -> [PKStroke] {
+        guard !inkOverrides.isEmpty else { return strokes }
+        var result = strokes
+        for (index, stroke) in strokes.enumerated() {
+            if let type = inkOverrides[StrokeKey(stroke)], stroke.ink.inkType != type {
+                result[index].ink = PKInk(type, color: stroke.ink.color)
+            }
+        }
+        return result
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
@@ -314,22 +340,14 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         // original it hides no strokes, so keep edits underneath it for retry.
         if let selection, !selection.isCopy || model.tool == .lasso { return }
         var drawing = canvasView.drawing
-        // The persisted ink type records overlay blending independently of
-        // whether the user drew with a pressure-sensitive tool.
-        if let start = strokeStart, drawing.strokes.count > start {
-            strokeStart = nil
-            let type: PKInk.InkType = model.selectedPreset?.overlay == true ? .monoline : .pen
-            var changed = false
-            for index in start..<drawing.strokes.count {
-                let ink = drawing.strokes[index].ink
-                if ink.inkType != type {
-                    drawing.strokes[index].ink = PKInk(type, color: ink.color)
-                    changed = true
-                }
-            }
-            if changed { setDrawingSilently(drawing) }
-        }
         selection?.originalDrawing = drawing
+        if let pendingInk, drawing.strokes.count > pendingInk.start {
+            self.pendingInk = nil
+            for stroke in drawing.strokes.dropFirst(pendingInk.start) where stroke.ink.inkType != pendingInk.type {
+                inkOverrides[StrokeKey(stroke)] = pendingInk.type
+            }
+        }
+        if !inkOverrides.isEmpty { drawing.strokes = persistedStrokes(drawing.strokes) }
         model.setDrawing(drawing.transformed(using: toPage), layerID: layerID, page: page)
     }
 
@@ -345,6 +363,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     }
 
     private func setDrawingSilently(_ drawing: PKDrawing) {
+        pendingInk = nil
         isLoading = true
         canvas.drawing = drawing
         isLoading = false
@@ -475,7 +494,8 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
             setDrawingSilently(remaining)
         }
         let lifted = LiftedSelection(
-            pageWidth: bounds.width, outline: outline, originalDrawing: original, strokes: strokes,
+            pageWidth: bounds.width, outline: outline, originalDrawing: original,
+            strokes: persistedStrokes(strokes),
             pixels: pixels, pixelOutline: pixelOutline, pixelRect: pixelRect,
             pixelsPerPoint: CGFloat(shownImage?.width ?? 1) / max(1, bounds.width), marks: marks)
         selection = lifted
