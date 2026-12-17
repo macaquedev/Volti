@@ -43,8 +43,17 @@ private final class StampDrawingModel: NSObject, PKCanvasViewDelegate {
     private(set) var canUndo = false
     private(set) var canRedo = false
 
-    override init() {
+    let original: UIImage?
+
+    init(original: UIImage?) {
+        self.original = original
         super.init()
+        underlay = original
+        if let original {
+            brush.diameter = 52
+            showsPreview = true
+            preview = original
+        }
         canvas.localHistory = UndoManager()
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
@@ -67,6 +76,15 @@ private final class StampDrawingModel: NSObject, PKCanvasViewDelegate {
 
     var isEmpty: Bool { underlay == nil && canvas.drawing.strokes.isEmpty }
 
+    // The source is immutable. Every raster edit creates a new image, and
+    // Undo and Revert restore the original reference along with the strokes.
+    var hasChanges: Bool { underlay !== original || !canvas.drawing.strokes.isEmpty }
+
+    func revert() {
+        guard let original, hasChanges else { return }
+        replace(drawing: PKDrawing(), underlay: original)
+    }
+
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         updatePreview()
         refreshHistory()
@@ -88,13 +106,43 @@ private final class StampDrawingModel: NSObject, PKCanvasViewDelegate {
         refreshHistory()
     }
 
+    // Use the same square for editing and saving. Never trim or add a margin
+    // to an existing stamp, even when only a small part of it is visible.
+    let outputScale: CGFloat = 2
+
+    /// Remove the same shape from the image and native ink in a single undo step.
+    func erase(_ outline: CGPath) {
+        guard let underlay, let image = artwork(scale: outputScale, includeInk: false)?.cgImage else { return }
+        var scale = CGAffineTransform(scaleX: outputScale, y: outputScale)
+        guard let path = outline.copy(using: &scale),
+              let rect = RasterImage.pixelRect(path.boundingBoxOfPath, in: image),
+              let patch = RasterImage.patch(of: image, in: rect, clip: path) else { return }
+        let clipped = LassoInk.partition(canvas.drawing.strokes, in: outline)
+        var edited: UIImage? = underlay
+        if !RasterImage.isTransparent(patch) {
+            guard let result = RasterImage.edited(image, { context in
+                context.setBlendMode(.clear)
+                context.addPath(path)
+                context.fillPath()
+            }) else { return }
+            edited = RasterImage.isTransparent(result) ? nil : UIImage(cgImage: result, scale: outputScale, orientation: .up)
+        } else if clipped.inside.isEmpty {
+            return
+        }
+        replace(drawing: PKDrawing(strokes: clipped.outside), underlay: edited)
+    }
+
     /// Keep the checkerboard out of the saved PNG, preview tiles, and colour samples.
-    func artwork(scale: CGFloat) -> UIImage? {
+    func artwork(scale: CGFloat, includeInk: Bool = true) -> UIImage? {
         let bounds = canvas.bounds
         guard !bounds.isEmpty, !isEmpty else { return nil }
+        if !includeInk, let underlay, underlay.size == bounds.size, underlay.scale == scale,
+           underlay.imageOrientation == .up, underlay.cgImage != nil { return underlay }
         var ink: UIImage?
-        UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
-            ink = canvas.drawing.image(from: bounds, scale: scale)
+        if includeInk {
+            UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+                ink = canvas.drawing.image(from: bounds, scale: scale)
+            }
         }
         guard let underlay else { return ink }
         let size = bounds.size.fittingPage(aspect: underlay.size.width / max(1, underlay.size.height))
@@ -127,18 +175,102 @@ private final class StampDrawingModel: NSObject, PKCanvasViewDelegate {
 }
 
 private struct StampCanvas: UIViewRepresentable {
-    let canvas: BrushCanvas
-    func makeUIView(context: Context) -> BrushCanvas { canvas }
-    func updateUIView(_ view: BrushCanvas, context: Context) {}
+    let model: StampDrawingModel
+    func makeUIView(context: Context) -> Surface { Surface(model: model) }
+
+    func updateUIView(_ view: Surface, context: Context) {
+        view.image.image = model.underlay
+        let eraseBoth = model.original != nil && model.underlay != nil && model.brush.isErasing
+        model.canvas.isUserInteractionEnabled = !eraseBoth
+        view.eraser.isEnabled = eraseBoth
+    }
+
+    /// Mask both layers during the drag. The checkerboard stays outside this view.
+    final class Surface: UIView {
+        let image = UIImageView()
+        let eraser = StrokeTracker()
+        private let maskLayer = ImageMaskLayer()
+        private var path: CGMutablePath?
+
+        init(model: StampDrawingModel) {
+            super.init(frame: .zero)
+            image.contentMode = .scaleAspectFit
+            for child in [image, model.canvas] as [UIView] {
+                child.frame = bounds
+                child.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                addSubview(child)
+            }
+            addGestureRecognizer(eraser)
+            eraser.onBegan = { [weak self, weak model] point in
+                guard let self, let model, bounds.contains(point) else { return }
+                let stroke = CGMutablePath()
+                stroke.move(to: point)
+                stroke.addLine(to: point)
+                path = stroke
+                maskLayer.frame = bounds
+                maskLayer.contentsScale = traitCollection.displayScale
+                maskLayer.lineWidth = model.brush.diameter
+                maskLayer.stroke = stroke
+                layer.mask = maskLayer
+                maskLayer.setNeedsDisplay()
+            }
+            eraser.onMoved = { [weak self] points in
+                guard let self, let path else { return }
+                for point in points { path.addLine(to: point) }
+                maskLayer.setNeedsDisplay()
+            }
+            eraser.onCancelled = { [weak self] in self?.resetMask() }
+            eraser.onEnded = { [weak self, weak model] in
+                guard let self, let path else { return }
+                let diameter = maskLayer.lineWidth
+                let outline = path.boundingBoxOfPath.size == .zero
+                    ? CGPath(ellipseIn: CGRect(origin: path.currentPoint, size: .zero)
+                        .insetBy(dx: -diameter / 2, dy: -diameter / 2), transform: nil)
+                    : path.copy(strokingWithWidth: diameter, lineCap: .round, lineJoin: .round, miterLimit: 1)
+                model?.erase(outline)
+                image.image = model?.underlay
+                resetMask()
+            }
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        private func resetMask() {
+            layer.mask = nil
+            maskLayer.stroke = nil
+            path = nil
+        }
+    }
+}
+
+extension Stamp {
+    /// Existing raster stamps keep their transparent margins and original resolution.
+    /// Use the same paths as the score and PDF exporter for stock artwork.
+    @MainActor var editableArtwork: UIImage? {
+        if case .image(let url) = artwork { return UIImage(contentsOfFile: url.path) }
+        let side: CGFloat = 520
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 2
+        return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { _ in
+            AnnotationRenderer.drawStamp(self, centre: CGPoint(x: side / 2, y: side / 2),
+                                         box: side, colour: .black, tinted: false)
+        }
+    }
 }
 
 struct StampDrawingSheet: View {
-    let onSave: (Data) -> Void
+    let onSave: (Data) -> Bool
     @Environment(\.dismiss) private var dismiss
-    @State private var model = StampDrawingModel()
+    @State private var model: StampDrawingModel
     @State private var confirmingDiscard = false
+    @State private var saveFailed = false
 
     private let size = CGSize(width: 880, height: 690)
+
+    init(original: UIImage? = nil, onSave: @escaping (Data) -> Bool) {
+        _model = State(initialValue: StampDrawingModel(original: original))
+        self.onSave = onSave
+    }
 
     var body: some View {
         CenteredCard(width: size.width, height: size.height) {
@@ -161,6 +293,7 @@ struct StampDrawingSheet: View {
         .ignoresSafeArea()
         .background(Theme.panel.scrim.ignoresSafeArea())
         .tint(Theme.panel.accent)
+        .alert("Couldn’t Save Stamp", isPresented: $saveFailed) { Button("OK") {} }
         .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidCloseUndoGroup, object: model.canvas.undoManager)) { _ in model.refreshHistory() }
         .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidUndoChange, object: model.canvas.undoManager)) { _ in model.refreshHistory() }
         .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidRedoChange, object: model.canvas.undoManager)) { _ in model.refreshHistory() }
@@ -175,7 +308,7 @@ struct StampDrawingSheet: View {
             HStack(spacing: 12) {
                 CircleIconButton(symbol: "xmark", label: "Cancel", fill: Theme.panel.segmentSelection) {
                     if model.sampling { model.sampling = false }
-                    else if model.isEmpty { dismiss() }
+                    else if !model.hasChanges { dismiss() }
                     else { confirmingDiscard = true }
                 }
                 .accessibilityIdentifier("stampDraw.cancel")
@@ -206,7 +339,13 @@ struct StampDrawingSheet: View {
                     .font(.system(size: 21, weight: .medium))
                     .background(Theme.panel.segmentSelection, in: Capsule())
                     FilledCheckButton(label: "Done") {
-                        if let data = model.artwork(scale: 2)?.pngData() { onSave(data) }
+                        if model.hasChanges, !model.isEmpty {
+                            guard let image = model.artwork(scale: model.outputScale),
+                                  let data = image.pngData(), onSave(data) else {
+                                saveFailed = true
+                                return
+                            }
+                        }
                         dismiss()
                     }
                     .accessibilityIdentifier("stampDraw.done")
@@ -222,8 +361,7 @@ struct StampDrawingSheet: View {
         VStack(alignment: .trailing, spacing: 12) {
             ZStack {
                 background
-                if let image = model.underlay { Image(uiImage: image).resizable().scaledToFit() }
-                StampCanvas(canvas: model.canvas)
+                StampCanvas(model: model)
                     .allowsHitTesting(!model.sampling)
                 if model.sampling {
                     Color.clear.contentShape(Rectangle()).onTapGesture { point in model.sample(at: point) }
@@ -292,6 +430,12 @@ struct StampDrawingSheet: View {
                     Divider()
                     Button("Clear", systemImage: "trash", role: .destructive) {
                         if !model.isEmpty { model.replace(drawing: PKDrawing(), underlay: nil) }
+                    }
+                    if model.original != nil {
+                        Button("Revert", systemImage: "arrow.uturn.backward", role: .destructive) {
+                            model.revert()
+                        }
+                        .accessibilityIdentifier("stampDraw.revert")
                     }
                 } label: { Image(systemName: "ellipsis").frame(width: 32, height: 32) }
                 .foregroundStyle(Theme.panel.accent)

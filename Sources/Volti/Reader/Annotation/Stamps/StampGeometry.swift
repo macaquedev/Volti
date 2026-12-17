@@ -15,7 +15,7 @@ enum StampGeometry {
         let scale = glyph.scale * box / unit
         let target = CGPoint(x: centre.x + glyph.offset.x * box, y: centre.y + glyph.offset.y * box)
         let placement = CGAffineTransform(translationX: target.x, y: target.y)
-            .scaledBy(x: scale, y: -scale)
+            .scaledBy(x: scale * glyph.horizontalScale, y: -scale)
             .translatedBy(x: -ink.midX, y: -ink.midY)
         return outline.copy(using: [placement]) ?? outline
     }

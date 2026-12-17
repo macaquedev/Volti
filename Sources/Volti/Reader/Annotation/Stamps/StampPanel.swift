@@ -15,12 +15,19 @@ struct StampPanel: View {
     @State private var showsPhotos = false
     @State private var showsFiles = false
     @State private var showsBrowser = false
-    @State private var showsDrawing = false
+    @State private var drawing: Drawing?
     @State private var showsSymbolPrompt = false
     @State private var symbolName = ""
     @State private var photo: PhotosPickerItem?
 
     private enum EditMode { case none, select, rearrange }
+
+    private struct Drawing: Identifiable {
+        let id = UUID()
+        let selection: String
+        var source: String?
+        var artwork: UIImage?
+    }
 
     private var columns: [GridItem] {
         panel.tiled ? [GridItem(.adaptive(minimum: 58), spacing: 0)]
@@ -103,9 +110,13 @@ struct StampPanel: View {
         .sheet(isPresented: $showsBrowser) {
             StampImageBrowser { data in use(custom.addImage(data)) }
         }
-        .fullScreenCover(isPresented: $showsDrawing) {
-            StampDrawingSheet { data in use(custom.addImage(data), size: 40) }
-                .panelOverlay()
+        .fullScreenCover(item: $drawing) { draft in
+            StampDrawingSheet(original: draft.artwork) { data in
+                guard panel.current?.stamp == draft.selection else { return false }
+                if let source = draft.source { return publish(data, from: source, replacing: true) }
+                return use(custom.addImage(data), size: 40)
+            }
+            .panelOverlay()
         }
         .onChange(of: photo) { _, item in importPhoto(item) }
         .fileImporter(isPresented: $showsFiles, allowedContentTypes: [.image]) { importFile($0) }
@@ -121,7 +132,7 @@ struct StampPanel: View {
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 0) {
-                    ForEach(stamps) { stamp in cell(stamp, selectedID: selectedID) }
+                    ForEach(stamps) { stamp in cell(stamp, index: index, selectedID: selectedID) }
                 }
                 .padding(.horizontal, panel.tiled ? 0 : -4)
                 .padding(.bottom, editMode == .none ? 94 : 0)
@@ -151,7 +162,7 @@ struct StampPanel: View {
         HStack {
             Menu {
                 Section("Add Stamp") {
-                    Button("Draw", systemImage: "scribble") { showsDrawing = true }
+                    Button("Draw", systemImage: "scribble") { drawing = Drawing(selection: panel.value.stamp) }
                     Button("Photo Library", systemImage: "photo") { showsPhotos = true }
                     Button("Files", systemImage: "folder") { showsFiles = true }
                     Button("Browse Images", systemImage: "doc") { showsBrowser = true }
@@ -220,7 +231,7 @@ struct StampPanel: View {
     }
 
     @ViewBuilder
-    private func cell(_ stamp: Stamp, selectedID: String) -> some View {
+    private func cell(_ stamp: Stamp, index: Int, selectedID: String) -> some View {
         let selected = editMode == .select ? chosen.contains(stamp.id) :
             editMode == .none && selectedID == stamp.id
         let tile = StampGlyph(stamp: stamp, colour: .primary, inPicker: true)
@@ -236,6 +247,10 @@ struct StampPanel: View {
                         guard values.count == 1, let value = values.first, value.hasPrefix(prefix) else { return false }
                         return custom.place(String(value.dropFirst(prefix.count)), relativeTo: stamp.id, including: Self.musicIDs)
                     }
+            } else if editMode == .none && selected {
+                Menu { actions(stamp, index: index) } label: { tile }
+                    .menuOrder(.fixed)
+                    .buttonStyle(.plain)
             } else {
                 // iPadOS expands tap targets inside nested scroll views. Even
                 // a tap on the indicator can be routed to the tile below it.
@@ -246,12 +261,62 @@ struct StampPanel: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { tap(stamp) }
+                .contextMenu { if editMode == .none { actions(stamp, index: index) } }
             }
         }
         .frame(height: 58)
         .accessibilityLabel(stamp.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("annotation.stamp.\(stamp.id)")
+    }
+
+    @ViewBuilder
+    private func actions(_ stamp: Stamp, index: Int) -> some View {
+        if index == 0 {
+            Button("Edit", systemImage: "scribble") {
+                guard let selection = panel.current?.stamp, isPersonal(stamp.id),
+                      let artwork = stamp.editableArtwork else { return }
+                drawing = Drawing(selection: selection, source: stamp.id, artwork: artwork)
+            }
+            Button("Duplicate", systemImage: "plus.square.on.square") {
+                guard let data = stamp.editableArtwork?.pngData() else { return }
+                publish(data, from: stamp.id, replacing: false)
+            }
+            PanelDeleteMenu { if isPersonal(stamp.id) { remove([stamp.id]) } }
+        } else {
+            Button("Copy", systemImage: "doc.on.doc") {
+                guard editMode == .none, page == index, current.stamps.contains(stamp),
+                      let data = stamp.editableArtwork?.pngData() else { return }
+                use(custom.storePNG(data), size: 20, afterSelection: false)
+            }
+        }
+    }
+
+    private func isPersonal(_ id: String) -> Bool {
+        editMode == .none && page == 0 && custom.orderedIDs(including: Self.musicIDs).contains(id)
+    }
+
+    // A drawing can outlive the stamp or preset that opened it. Preserve prior
+    // artwork for existing marks and publish only into a current palette.
+    @discardableResult
+    private func publish(_ data: Data, from source: String, replacing: Bool) -> Bool {
+        guard var original = panel.current, isPersonal(source) else { return false }
+        original.stamp = source
+        return use(custom.publish(data, source: source, replacing: replacing, including: Self.musicIDs),
+                   size: original.stampSize, afterSelection: false, scroll: false)
+    }
+
+    private func remove(_ ids: Set<String>) {
+        let order = custom.orderedIDs(including: Self.musicIDs)
+        let remaining = order.filter { !ids.contains($0) }
+        guard let current = panel.current, !remaining.isEmpty,
+              custom.remove(ids, including: Self.musicIDs) else { return }
+        let selected = StampLibrary.stamp(id: current.stamp).id
+        if ids.contains(selected), let index = order.firstIndex(of: selected) {
+            let previous = order[..<index].last { !ids.contains($0) }
+            panel.update { $0.stamp = previous ?? remaining[0] }
+        }
+        show(StampLibrary.sets[0])
     }
 
     private var editHeader: some View {
@@ -266,8 +331,7 @@ struct StampPanel: View {
                     .confirmationDialog(chosen.count == 1 ? "Are you sure you want to delete this item?" :
                         "Are you sure you want to delete these items?", isPresented: $confirmingDeletion, titleVisibility: .visible) {
                         Button("Delete", role: .destructive) {
-                            guard canDelete, custom.remove(chosen) else { return }
-                            show(StampLibrary.sets[0])
+                            if canDelete { remove(chosen) }
                         }
                     }
                 }
@@ -292,16 +356,21 @@ struct StampPanel: View {
         }
     }
 
-    private func use(_ id: String?, size: Double? = nil) {
-        guard let id else { return }
+    @discardableResult
+    private func use(_ makeID: @autoclosure () -> String?, size: Double? = nil,
+                     afterSelection: Bool = true, scroll: Bool = true) -> Bool {
+        guard panel.current != nil, let id = makeID() else { return false }
         panel.update(activate: true) { updated in
-            let selected = StampLibrary.stamp(id: updated.stamp).id
-            custom.place(id, relativeTo: selected, after: true, including: Self.musicIDs)
+            if afterSelection {
+                let selected = StampLibrary.stamp(id: updated.stamp).id
+                custom.place(id, relativeTo: selected, after: true, including: Self.musicIDs)
+            }
             show(StampLibrary.sets[0])
             updated.stamp = id
-            newStampID = id
+            if scroll { newStampID = id }
             if let size { updated.stampSize = size }
         }
+        return true
     }
 
     private func importPhoto(_ item: PhotosPickerItem?) {

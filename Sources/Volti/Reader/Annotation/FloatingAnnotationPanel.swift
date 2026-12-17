@@ -18,7 +18,7 @@ struct AnnotationToolPanel: View {
         }
         .id(preset.id)
         .padding(.top, tiled ? 0 : 20)
-        .padding(.bottom, tiled ? 5 : 28)
+        .padding(.bottom, tiled ? 0 : 28)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Theme.annotationBar.icon.opacity(preset.kind == .stamp ? 0.04 : 0.06))
         .background(Theme.annotationBar.toolRow)
@@ -35,10 +35,15 @@ struct PanelPreset {
 
     // Pickers and imports can outlive the row that opened them. Read the latest
     // version by ID, and never redirect a pending change to the active pen.
-    func update(activate: Bool = false, _ edit: (inout AnnotationPreset) -> Void) {
+    var current: AnnotationPreset? {
         guard annotations.isEditing, tiled || annotations.selectedPreset?.id == value.id,
               let current = annotations.presets.first(where: { $0.id == value.id }),
-              current.kind == value.kind else { return }
+              current.kind == value.kind else { return nil }
+        return current
+    }
+
+    func update(activate: Bool = false, _ edit: (inout AnnotationPreset) -> Void) {
+        guard let current else { return }
         var updated = current
         edit(&updated)
         if updated != current { annotations.update(updated) }

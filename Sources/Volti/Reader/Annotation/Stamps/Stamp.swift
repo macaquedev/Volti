@@ -19,6 +19,7 @@ struct MusicGlyph: Hashable, Sendable {
     var scale: CGFloat
     var offset: CGPoint
     var dot: CGPoint?
+    var horizontalScale: CGFloat = 1
 }
 
 struct Stamp: Identifiable, Hashable, Sendable {
@@ -34,9 +35,10 @@ struct Stamp: Identifiable, Hashable, Sendable {
 
     static func music(
         _ name: String, _ title: String, _ font: StampFont, _ text: String,
-        scale: CGFloat, offset: CGPoint, dot: CGPoint? = nil
+        scale: CGFloat, offset: CGPoint, dot: CGPoint? = nil, horizontalScale: CGFloat = 1
     ) -> Stamp {
-        Stamp(id: "music.\(name)", title: title, artwork: .music(MusicGlyph(font: font, text: text, scale: scale, offset: offset, dot: dot)))
+        Stamp(id: "music.\(name)", title: title, artwork: .music(MusicGlyph(
+            font: font, text: text, scale: scale, offset: offset, dot: dot, horizontalScale: horizontalScale)))
     }
 
     static func symbol(_ name: String) -> Stamp {

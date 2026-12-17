@@ -2,7 +2,7 @@ import CoreGraphics
 
 extension StampLibrary {
     static let musicStamps: [Stamp] = [
-        .music("flat", "Flat", .bravura, "\u{E260}", scale: 0.9949, offset: CGPoint(x: -0.0035, y: 0.0)),
+        .music("flat", "Flat", .bravura, "\u{E260}", scale: 0.984, offset: CGPoint(x: -0.0005, y: 0), horizontalScale: 0.81),
         .music("sharp", "Sharp", .bravura, "\u{E262}", scale: 0.9949, offset: CGPoint(x: 0.0, y: -0.0069)),
         .music("natural", "Natural", .bravura, "\u{E261}", scale: 0.9949, offset: CGPoint(x: 0.0, y: -0.0104)),
         .music("doubleFlat", "Double Flat", .bravura, "\u{E264}", scale: 0.9949, offset: CGPoint(x: 0.0, y: -0.0035)),
@@ -58,7 +58,7 @@ extension StampLibrary {
         .music("caesura", "Caesura", .bravura, "\u{E4D1}", scale: 0.9103, offset: CGPoint(x: 0.0, y: 0.0)),
         .music("whole", "Whole Note", .leland, "\u{E1D2}", scale: 1.117, offset: CGPoint(x: 0.0, y: 0.0174)),
         .music("dottedWhole", "Dotted Whole Note", .leland, "\u{E1D2}", scale: 1.117, offset: CGPoint(x: 0.1006, y: 0.0174), dot: CGPoint(x: 0.1184, y: 0.0028)),
-        .music("half", "Half Note", .leland, "\u{E1D3}", scale: 0.9232, offset: CGPoint(x: -0.0382, y: -0.0104)),
+        .music("half", "Half Note", .leland, "\u{E1D3}", scale: 0.9232, offset: CGPoint(x: -0.0382, y: -0.0104), horizontalScale: 0.9),
         .music("dottedHalf", "Dotted Half Note", .leland, "\u{E1D3}", scale: 0.9232, offset: CGPoint(x: 0.0357, y: -0.0104), dot: CGPoint(x: 0.0601, y: 0.0066)),
         .music("halfDown", "Half Note (Stem Down)", .leland, "\u{E1D4}", scale: 0.9232, offset: CGPoint(x: 0.0382, y: 0.0104)),
         .music("dottedHalfDown", "Dotted Half Note (Stem Down)", .leland, "\u{E1D4}", scale: 0.9232, offset: CGPoint(x: 0.1102, y: 0.0104), dot: CGPoint(x: 0.0562, y: 0.0166)),

@@ -104,5 +104,93 @@ struct StampDrawingChecks {
         let after = try fm.contentsOfDirectory(atPath: folder.path).sorted()
         precondition(before == after && reopened.ids == [second])
         print("PASS: placed stamp artwork survives palette deletion, failed index replacement rolls back")
+
+        try checkPublication(in: folder.appendingPathComponent("edits"), stock: builtIns)
+        try checkConflicts(in: folder.appendingPathComponent("stale"), stock: builtIns)
+    }
+
+    @MainActor private static func checkPublication(in folder: URL, stock: [String]) throws {
+        let palette = CustomStamps(directory: folder)
+        let index = folder.appendingPathComponent("index.json")
+        let order = folder.appendingPathComponent("order.json")
+        let original = Data([42])
+        let edited = Data([43])
+        let first = palette.storePNG(original)!
+        let copy = palette.publish(original, source: first, replacing: false, including: stock)!
+        precondition(copy != first && palette.ids == [first, copy])
+        let changed = palette.publish(edited, source: first, replacing: true, including: stock)!
+        precondition(changed != first && palette.orderedIDs(including: stock) == stock + [changed, copy])
+        let legacy = try JSONDecoder().decode([String].self, from: Data(contentsOf: order))
+        precondition(legacy == stock + [changed, copy])
+        precondition(palette.publish(edited, source: first, replacing: true, including: stock) == nil)
+
+        let duplicate = palette.publish(original, source: stock[0], replacing: false, including: stock)!
+        let replacement = palette.publish(edited, source: stock[1], replacing: true, including: stock)!
+        let expected = [stock[0], duplicate, replacement, stock[2], changed, copy]
+        let reopened = CustomStamps(directory: folder)
+        precondition(reopened.orderedIDs(including: stock) == expected)
+        precondition(!reopened.remove([stock[0]]))
+        precondition(!reopened.remove([stock[1], changed], including: stock))
+        precondition(reopened.publish(edited, source: stock[1], replacing: false, including: stock) == nil)
+        precondition(reopened.remove([stock[0], copy], including: stock))
+        precondition(reopened.place(changed, relativeTo: duplicate, including: stock))
+        precondition(reopened.remove([changed]))
+        let kept = CustomStamps(directory: folder)
+        precondition(kept.orderedIDs(including: stock) == [duplicate, replacement, stock[2]])
+        let members = try JSONDecoder().decode([String].self, from: Data(contentsOf: index))
+        precondition(members == [duplicate, replacement])
+        precondition(kept.resetOrder() && kept.orderedIDs(including: stock) == stock + members)
+        for (id, bytes) in [(first, original), (copy, original), (changed, edited), (duplicate, original), (replacement, edited)] {
+            let archived = try Data(contentsOf: kept.imageURL(for: id))
+            precondition(archived == bytes)
+        }
+
+        // A symbol assigned to the personal grid can be edited into a PNG.
+        let symbol = "sf.eyeglasses"
+        try JSONEncoder().encode([symbol]).write(to: index)
+        let symbols = CustomStamps(directory: folder)
+        let image = symbols.publish(edited, source: symbol, replacing: true, including: stock)!
+        precondition(symbols.ids == [image])
+        precondition(symbols.remove([stock[1]], including: stock))
+        precondition(CustomStamps(directory: folder).orderedIDs(including: stock) == [stock[0], stock[2], image])
+        for damaged in [#"{"version":9,"ids":[],"hidden":["music.flat"]}"#,
+                        #"{"version":1,"ids":["music.flat"],"hidden":["music.flat"]}"#] {
+            try Data(damaged.utf8).write(to: order)
+            precondition(CustomStamps(directory: folder).orderedIDs(including: stock) == stock + [image])
+        }
+        print("PASS: stamp edits, duplication, mixed removal, archived artwork, stock reset and order recovery")
+    }
+
+    @MainActor private static func checkConflicts(in folder: URL, stock: [String]) throws {
+        let fm = FileManager.default
+        let bytes = Data([21])
+        let order = folder.appendingPathComponent("order.json")
+        let palette = CustomStamps(directory: folder)
+        let first = palette.storePNG(bytes)!
+        func reject(_ stale: CustomStamps) throws {
+            let before = try fm.contentsOfDirectory(atPath: folder.path).sorted()
+            precondition(stale.publish(bytes, source: first, replacing: true, including: stock) == nil)
+            precondition(stale.publish(bytes, source: stock[0], replacing: false, including: stock) == nil)
+            precondition(!stale.remove([first, stock[0]], including: stock) && !stale.resetOrder())
+            let after = try fm.contentsOfDirectory(atPath: folder.path).sorted()
+            precondition(before == after)
+        }
+        let staleIndex = CustomStamps(directory: folder)
+        let second = palette.storePNG(bytes)!
+        try reject(staleIndex)
+        let staleOrder = CustomStamps(directory: folder)
+        precondition(palette.place(second, relativeTo: stock[0], including: stock))
+        try reject(staleOrder)
+        let live = CustomStamps(directory: folder)
+        precondition(live.orderedIDs(including: stock) == [second] + stock + [first])
+        try fm.removeItem(at: live.imageURL(for: first))
+        precondition(live.publish(bytes, source: first, replacing: true, including: stock) == nil)
+        precondition(live.publish(bytes, source: first, replacing: false, including: stock) == nil)
+        precondition(live.publish(Data(), source: second, replacing: true, including: stock) == nil)
+        try fm.removeItem(at: order)
+        try fm.createDirectory(at: order, withIntermediateDirectories: false)
+        try reject(CustomStamps(directory: folder))
+        precondition(CustomStamps(directory: folder).ids == [first, second])
+        print("PASS: stale membership and order, missing artwork and unwritable order leave the palette intact")
     }
 }
