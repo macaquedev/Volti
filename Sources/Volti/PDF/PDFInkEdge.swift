@@ -8,6 +8,125 @@ struct PDFInkEdge {
     let paths: [[CGPoint]]
     let width: CGFloat
 
+    /// Each continuous centreline range belongs to one connected component.
+    /// Leave complex or ambiguous masks on the ordinary single-annotation path.
+    static func edgeComponents(
+        count: Int, ranges: [ClosedRange<CGFloat>], componentAt: (CGFloat) -> Int?
+    ) -> IndexSet {
+        guard (2...8).contains(count), ranges.count <= 16 else { return [] }
+        var edges = IndexSet(integersIn: 0..<count)
+        for range in ranges {
+            guard let i = componentAt((range.lowerBound + range.upperBound) / 2) else { return [] }
+            edges.remove(i)
+            if edges.isEmpty { break }
+        }
+        return edges
+    }
+
+    /// Core Graphics may return only the first segment of a long polyline
+    /// that is wholly inside the mask. Clip one segment at a time so a
+    /// sub-sample gap can still split the ink without losing the rest.
+    func clippingSegments(intersect: (CGPoint, CGPoint) -> [(CGPoint, CGPoint)]) -> Self? {
+        var clipped: [[CGPoint]] = []
+        for path in paths {
+            if path.count == 1 {
+                clipped.append(path)
+                continue
+            }
+            var run: [CGPoint] = []
+            for (a, b) in zip(path, path.dropFirst()) {
+                for (start, end) in intersect(a, b) {
+                    if let last = run.last, hypot(start.x - last.x, start.y - last.y) > 0.001 {
+                        clipped.append(run)
+                        run = []
+                    }
+                    if run.isEmpty { run.append(start) }
+                    run.append(end)
+                }
+            }
+            if !run.isEmpty { clipped.append(run) }
+        }
+        return clipped.isEmpty ? nil : Self(paths: clipped, width: width)
+    }
+
+    /// A straight line can keep its centreline while losing a strip along
+    /// one side. Fit the editable border to the remaining nib. Project the
+    /// entire mask so a local notch never narrows a full-width line.
+    static func clippedLine(
+        _ samples: [Sample], maskExtent: (CGPoint) -> ClosedRange<CGFloat>?
+    ) -> (points: [CGPoint], width: CGFloat)? {
+        guard let first = samples.first, let last = samples.last else { return nil }
+        let dx = last.location.x - first.location.x, dy = last.location.y - first.location.y
+        let length = hypot(dx, dy)
+        guard length > first.width else { return nil }
+        let normal = CGPoint(x: -dy / length, y: dx / length)
+        func project(_ p: CGPoint) -> CGFloat { p.x * normal.x + p.y * normal.y }
+        let centre = project(first.location)
+        let tolerance: CGFloat = 0.01
+        let straight = samples.allSatisfy {
+            abs($0.width - first.width) <= tolerance && abs(project($0.location) - centre) <= tolerance
+        }
+        guard straight, let extent = maskExtent(normal), extent.contains(centre) else { return nil }
+        let low = max(centre - first.width / 2, extent.lowerBound)
+        let high = min(centre + first.width / 2, extent.upperBound)
+        let width = high - low
+        guard width > tolerance, width < first.width - tolerance else { return nil }
+        let offset = (low + high) / 2 - centre
+        let points = samples.map {
+            CGPoint(x: $0.location.x + normal.x * offset, y: $0.location.y + normal.y * offset)
+        }
+        return (points, width)
+    }
+
+    /// Only used if the normal sweep missed the entire mask. The minimum
+    /// diameter fits inside every rendered segment, including round end caps.
+    static func nearestNib(_ samples: [Sample], to bounds: CGRect) -> Sample? {
+        guard samples.count > 1 else { return nil }
+        let target = CGPoint(x: bounds.midX, y: bounds.midY)
+        var nearest: CGPoint?
+        var distance = CGFloat.infinity
+        var width = CGFloat.infinity
+        for (a, b) in zip(samples, samples.dropFirst()) {
+            width = min(width, a.width, b.width)
+            let dx = b.location.x - a.location.x, dy = b.location.y - a.location.y
+            let lengthSquared = dx * dx + dy * dy
+            guard lengthSquared > 0 else { continue }
+            let dot = (target.x - a.location.x) * dx + (target.y - a.location.y) * dy
+            let t = max(0, min(1, dot / lengthSquared))
+            let point = CGPoint(x: a.location.x + t * dx, y: a.location.y + t * dy)
+            let offset = hypot(point.x - target.x, point.y - target.y)
+            if offset < distance {
+                nearest = point
+                distance = offset
+            }
+        }
+        guard let nearest, bounds.insetBy(dx: -width / 2, dy: -width / 2).contains(nearest) else { return nil }
+        return (nearest, width)
+    }
+
+    /// Measure the longer axis and its thickness inside the actual clipped
+    /// nib. Never infer visible ink from overlapping bounding boxes alone.
+    static func isolated(
+        bounds: CGRect, intersect: (CGPoint, CGPoint) -> [(CGPoint, CGPoint)]
+    ) -> Self? {
+        guard !bounds.isEmpty else { return nil }
+        func section(horizontal: Bool, through p: CGPoint) -> [(CGPoint, CGPoint)] {
+            horizontal
+                ? intersect(CGPoint(x: bounds.minX, y: p.y), CGPoint(x: bounds.maxX, y: p.y))
+                : intersect(CGPoint(x: p.x, y: bounds.minY), CGPoint(x: p.x, y: bounds.maxY))
+        }
+        let horizontal = bounds.width >= bounds.height
+        let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+        let pieces = section(horizontal: horizontal, through: centre)
+        guard pieces.count == 1, let (a, b) = pieces.first else { return nil }
+        let middle = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+        let across = section(horizontal: !horizontal, through: middle)
+        guard across.count == 1, let (c, d) = across.first else { return nil }
+        let width = 2 * min(hypot(c.x - middle.x, c.y - middle.y), hypot(d.x - middle.x, d.y - middle.y))
+        guard width > 0.001, hypot(a.x - b.x, a.y - b.y) > 0.001 else { return nil }
+        return Self(paths: [[a, b]], width: width)
+    }
+
     /// All coordinates, including the mask, are already in page space. Sweep
     /// across the nib, never across the page or the area of its bounding box.
     static func project(

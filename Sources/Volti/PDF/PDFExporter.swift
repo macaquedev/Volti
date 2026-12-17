@@ -151,9 +151,8 @@ private extension PDFAnnotationExport {
                     if let drawings {
                         let drawing = try PKDrawing(data: drawings)
                         for (index, stroke) in drawing.strokes.enumerated() {
-                            if let draft = AnnotationAppearance.ink(stroke, layerID: id, page: destination, index: index) {
-                                drafts.append(draft)
-                            }
+                            drafts.append(contentsOf: AnnotationAppearance.ink(
+                                stroke, layerID: id, page: destination, index: index))
                         }
                     }
                     for mark in marks[key] ?? [] {

@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Check a synthetic, additive iPad lasso export against its original PDF.
+
+Example: scripts/check-ink-roundtrip source.pdf export.pdf --page 2 --expect-ink 4 --expect-paths 4
+For straight strokes with distinct editable pieces. Use the known count to
+detect missing pieces, since absent ink has no original appearance to compare.
+Use --expect-paths to catch small lost or rejoined pieces within a mark.
+MuPDF regenerates standard round caps. Allow up to 10% area loss or gain
+per new stroke. This optional check never saves changes to either file.
+"""
+import argparse
+import hashlib
+from pathlib import Path
+
+import pymupdf as pdf
+
+
+def footprint(annot, zoom):
+    """Threshold isolated annotation alpha so the score and ink colour cancel out."""
+    if (annot.rect * zoom).get_area() > 16_000_000:
+        raise ValueError("Use a small synthetic stroke fixture")
+    image = annot.get_pixmap(matrix=zoom, colorspace=pdf.csGRAY, alpha=True)
+    alpha = image.samples[1::2]
+    peak = max(alpha, default=0)
+    if not peak:
+        raise ValueError(f"Ink {annot.xref} has no visible appearance")
+    return pdf.IRect(image.irect), alpha.translate(bytes(v > peak / 2 for v in range(256)))
+
+
+def compare(before, after):
+    # Rebuilding AP changes Rect. Compare in absolute page pixels.
+    a, left = before
+    b, right = after
+    common = a & b
+    overlap = 0
+    for y in range(common.y0, common.y1):
+        i = (y - a.y0) * a.width + common.x0 - a.x0
+        j = (y - b.y0) * b.width + common.x0 - b.x0
+        overlap += sum(u & v for u, v in zip(left[i:i + common.width], right[j:j + common.width]))
+    area = left.count(1)
+    return 1 - overlap / area, (right.count(1) - overlap) / area
+
+
+def original_annotation(doc, ref):
+    # An incremental update can replace just the normal appearance stream
+    # while leaving its reference and the annotation dictionary unchanged.
+    kind, normal = doc.xref_get_key(ref, "AP/N")
+    appearance = None
+    if kind == "xref":
+        target = int(normal.split()[0])
+        appearance = doc.xref_object(target), doc.xref_stream(target)
+    return doc.xref_object(ref), appearance
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("export", type=Path)
+    parser.add_argument("--page", type=int, required=True, help="One-based page number")
+    parser.add_argument("--expect-ink", type=int, required=True, help="Expected number of new Ink objects")
+    parser.add_argument("--expect-paths", type=int, help="Expected total subpaths in new Ink objects")
+    parser.add_argument("--sha256", help="Expected SHA-256 of the source")
+    args = parser.parse_args()
+    source = args.source.read_bytes()
+    data = args.export.read_bytes()
+    if args.sha256 and hashlib.sha256(source).hexdigest() != args.sha256.lower():
+        parser.error("Wrong source SHA-256")
+    if not source or not data.startswith(source):
+        parser.error("Export does not preserve the original PDF prefix")
+    if args.expect_ink < 1:
+        parser.error("Expected ink count must be positive")
+    if args.expect_paths is not None and args.expect_paths < args.expect_ink:
+        parser.error("Each expected Ink object needs at least one path")
+    number = args.page - 1
+    errors = []
+    with pdf.open(stream=source, filetype="pdf") as original, pdf.open(stream=data, filetype="pdf") as edited:
+        if not 0 <= number < len(original) or len(original) != len(edited):
+            parser.error("Invalid page number or different page counts")
+        # Incremental exports keep the existing object numbers. Never select
+        # pre-existing marks by name, location, or colour.
+        existing = {ref for ref, *_ in original[number].annot_xrefs()}
+        page = edited[number]
+        present = {ref for ref, *_ in page.annot_xrefs()}
+        for ref in sorted(existing):
+            if ref not in present:
+                errors.append(f"Missing original annotation {ref}")
+            elif original_annotation(original, ref) != original_annotation(edited, ref):
+                errors.append(f"Changed original annotation {ref}")
+        inks = [a for a in page.annots(types=[pdf.PDF_ANNOT_INK]) if a.xref not in existing]
+        if len(inks) != args.expect_ink:
+            errors.append(f"Expected {args.expect_ink} new Ink objects, found {len(inks)}")
+        refs = [a.xref for a in inks]
+        paths = 0
+        for a in inks:
+            vertices = a.vertices
+            if not vertices or not all(vertices):
+                parser.error(f"Ink {a.xref} has no editable paths")
+            paths += len(vertices)
+            a.set_colors(stroke=(0, 1, 0) if tuple(a.colors["stroke"] or ()) != (0, 1, 0) else (1, 0, 0))
+            a.update()
+        if args.expect_paths is not None and paths != args.expect_paths:
+            errors.append(f"Expected {args.expect_paths} editable paths, found {paths}")
+        regenerated = edited.tobytes()
+
+    with pdf.open(stream=data, filetype="pdf") as before, pdf.open(stream=regenerated, filetype="pdf") as after:
+        first, second = before[number], after[number]
+        for ref in refs:
+            ink = first.load_annot(ref)
+            # One pixel of rounding is material on sub-point slivers. Use
+            # the same finer grid on both sides, regardless of Rect changes.
+            scale = 32 if max(ink.rect.width, ink.rect.height) <= 16 else 8
+            zoom = pdf.Matrix(scale, scale)
+            lost, added = compare(footprint(ink, zoom), footprint(second.load_annot(ref), zoom))
+            result = f"Ink {ref} lost {lost:.1%}, added {added:.1%} of original area"
+            print(result)
+            if max(lost, added) > 0.10:
+                errors.append(f"Geometry changed on recolor: {result}")
+    if errors:
+        raise SystemExit("\n".join(errors))
+    print(f"PASS page {args.page}, {len(refs)} editable Ink objects, {paths} paths and preserved source prefix")
+
+
+if __name__ == "__main__":
+    main()
