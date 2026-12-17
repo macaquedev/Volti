@@ -20,7 +20,7 @@ struct AnnotationToolChecks {
         let blue = HSBA(hue: 0.665, saturation: 0.76, brightness: 0.8)
         var single = SelectionPalette()
         single.add(red, area: 112)
-        precondition(single.initial == red && single.adjustment(for: red) == nil)
+        precondition(single.initial == red && single.adjustment(for: red) == red)
         var changed = red
         changed.opacity = HSBA.dragged(from: red.opacity, by: -66, width: 272)
         precondition(single.adjustment(for: changed)?.opacity == 0.75)
@@ -36,7 +36,18 @@ struct AnnotationToolChecks {
                                   (0.8, 217), (1, 272), (1.1, 272)] {
             precondition(HSBA.fillWidth(for: value, width: 272) == expected)
         }
-        precondition(single.adjustment(for: red) == nil)
+        let yellow = HSBA(hue: 0.18056, saturation: 0.864, brightness: 250.0 / 255, opacity: 0.5)
+        var highlight = SelectionPalette()
+        highlight.add(yellow, area: 200)
+        let sample = highlight.initial
+        precondition(sample.opacity == 1 && sample.brightness == 125.0 / 255)
+        precondition(highlight.adjustment(for: sample)?.applied(toOpacity: yellow.opacity).opacity == 0.5)
+        var dimmed = sample
+        dimmed.opacity = 0.5
+        precondition(dimmed.applied(toOpacity: yellow.opacity).opacity == 0.25)
+        precondition(dimmed.applied(toOpacity: 1).opacity == 0.5)
+        precondition(dimmed.applied(toOpacity: 0).opacity == 0)
+        precondition(dimmed.applied(toOpacity: 0.5).selectionSample.brightness == 125.0 / 1020)
         for colours in [[blue, red], [red, blue]] {
             var mixed = SelectionPalette()
             for colour in colours { mixed.add(colour, area: 120) }

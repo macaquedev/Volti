@@ -11,7 +11,8 @@ struct RGBA: Codable, Hashable, Sendable {
     static let white = RGBA(red: 1, green: 1, blue: 1)
     static let red = RGBA(red: 0.8, green: 0.2, blue: 0.2)
     static let blue = RGBA(red: 49.0 / 255, green: 0.2, blue: 0.8)
-    static let yellow = RGBA(red: 0.89, green: 0.973, blue: 0, alpha: 0.43)
+    static let yellow = RGBA(red: 232.0 / 255, green: 250.0 / 255, blue: 34.0 / 255, alpha: 0.5)
+    static let previousYellow = RGBA(red: 0.89, green: 0.973, blue: 0, alpha: 0.43)
     static let legacyYellow = RGBA(red: 1, green: 0.93, blue: 0.2, alpha: 0.6)
 
     var uiColor: UIColor { UIColor(red: red, green: green, blue: blue, alpha: alpha) }
@@ -155,6 +156,7 @@ enum PresetLibrary {
     private static let stampDefaultKey = "annotation.presets.halfNoteStampDefault"
     private static let shapeKey = "annotation.presets.shapeScale"
     private static let brushKey = "annotation.presets.brushScale"
+    private static let highlighterKey = "annotation.presets.highlighterCoverage"
 
     // A continuous slider changes at frame rate. Compare the encoded data
     // with defaults to avoid decoding the palette on every movement.
@@ -178,11 +180,25 @@ enum PresetLibrary {
             save(presets)
             UserDefaults.standard.set(true, forKey: shapeKey)
             UserDefaults.standard.set(true, forKey: brushKey)
+            UserDefaults.standard.set(true, forKey: highlighterKey)
             UserDefaults.standard.set(true, forKey: stampDefaultKey)
             return presets
         }
         cache = (data, presets)
         var updated = migratingBrushes(migratingOldStampDefault(presets))
+        if !UserDefaults.standard.bool(forKey: highlighterKey) {
+            // Limit this one-time change to the factory highlighter in its
+            // original slot. Existing strokes carry their own ink colour.
+            let defaults = AnnotationPreset.defaults()
+            if updated.map(\.kind) == defaults.map(\.kind),
+               let index = defaults.firstIndex(where: { $0.kind == .highlighter }),
+               updated[index].colour == .previousYellow,
+               updated[index].width == defaults[index].width, updated[index].overlay {
+                updated[index].colour = defaults[index].colour
+                save(updated)
+            }
+            UserDefaults.standard.set(true, forKey: highlighterKey)
+        }
         // Width 2 was the original shape default and is also a valid new
         // slider choice. Upgrade it only once, retaining colours and IDs.
         if !UserDefaults.standard.bool(forKey: shapeKey) {
@@ -202,7 +218,7 @@ enum PresetLibrary {
         UserDefaults.standard.set(true, forKey: brushKey)
         let original: [(RGBA, Double)] = [
             (RGBA(red: 0.86, green: 0.1, blue: 0.1), 1.5), (RGBA(red: 0.1, green: 0.2, blue: 0.85), 1.5),
-            (.black, 1.5), (.black, 6), (.white, 14), (.yellow, 16),
+            (.black, 1.5), (.black, 6), (.white, 14), (.previousYellow, 16),
         ]
         let defaults = AnnotationPreset.defaults()
         guard presets.count == defaults.count else { return presets }

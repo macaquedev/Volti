@@ -5,6 +5,16 @@ struct HSBA: Hashable, Sendable {
     var brightness: Double
     var opacity: Double = 1
 
+    /// Adjust samples premultiplied ink. Its opacity slider starts full and
+    /// scales each original mark, including translucent highlighters.
+    var selectionSample: HSBA {
+        HSBA(hue: hue, saturation: saturation, brightness: brightness * opacity)
+    }
+
+    func applied(toOpacity original: Double) -> HSBA {
+        HSBA(hue: hue, saturation: saturation, brightness: brightness, opacity: opacity * original)
+    }
+
     static func dragged(from start: Double, by distance: Double, width: Double) -> Double {
         // The 272 pt lasso rail has 264 pt of travel from touch-down.
         let travel = width - 8
@@ -26,7 +36,7 @@ struct SelectionPalette {
 
     mutating func add(_ colour: HSBA, area: Double) {
         guard area.isFinite, area > 0 else { return }
-        coverage[colour, default: 0] += area
+        coverage[colour.selectionSample, default: 0] += area
     }
 
     mutating func includePixels(_ sample: HSBA?) {
@@ -44,10 +54,10 @@ struct SelectionPalette {
         }?.key ?? HSBA(hue: 0.5, saturation: 0.5, brightness: 0.5, opacity: 0.5)
     }
 
-    /// Opening Adjust unifies mixed inks. Empty outlines still show controls.
+    /// Opening Adjust applies the sampled colour to ink, even before a drag.
     /// A raster patch retains its original colours until an actual adjustment.
     func adjustment(for colour: HSBA) -> HSBA? {
-        guard hasPixels || !coverage.isEmpty else { return nil }
-        return coverage.count > 1 || colour != initial ? colour : nil
+        if hasPixels { return colour == initial ? nil : colour }
+        return coverage.isEmpty ? nil : colour
     }
 }

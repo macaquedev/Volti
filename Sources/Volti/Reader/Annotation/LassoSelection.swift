@@ -111,9 +111,10 @@ struct LiftedSelection {
 
     var shownStrokes: [PKStroke] {
         guard let adjustment else { return strokes }
-        let colour = RGBA(hsb: adjustment).uiColor
         return strokes.map { stroke in
-            LassoInk.rebuilt(stroke, ink: PKInk(stroke.ink.inkType, color: colour), mask: stroke.mask?.copy() as? UIBezierPath)
+            let colour = RGBA(hsb: adjustment.applied(toOpacity: RGBA(stroke.ink.color).alpha))
+            return LassoInk.rebuilt(stroke, ink: PKInk(stroke.ink.inkType, color: colour.uiColor),
+                                    mask: stroke.mask?.copy() as? UIBezierPath)
         }
     }
 
@@ -129,10 +130,10 @@ struct LiftedSelection {
     var shownStamps: [AnnotationMark] {
         let stamps = marks.filter { $0.kind == .stamp }
         guard let adjustment else { return stamps }
-        let colour = RGBA(hsb: adjustment).hex
         return stamps.map { stamp in
             var changed = stamp
-            changed.colour = colour
+            let alpha = stamp.tinted == false ? 1 : RGBA(hex: stamp.colour).alpha
+            changed.colour = RGBA(hsb: adjustment.applied(toOpacity: alpha)).hex
             changed.tinted = true
             return changed
         }
