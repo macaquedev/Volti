@@ -1,0 +1,116 @@
+#!/usr/bin/env python3
+"""Run Volti host checks. With no targets, run every group."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# Deliberate allowlist. Other check-* scripts drive devices or inspect supplied documents.
+GROUPS = {
+    "app": ("behaviour", "status-bar", "stg-profiles", "profiles", "tool-shortcuts", "link-size",
+            "metronome", "midi-messages", "midi-pane", "midi-send"),
+    "scores": ("audio-picker", "library", "library-order", "metadata", "playback", "setlist-export",
+               "share-import", "text-documents", "indexes"),
+    "pages": ("note-reminders", "reader", "reader-pages", "annotation", "crop", "scan", "rearrange-draft"),
+    "reflow": ("reflow-controls", "reflow-detection", "reflow-editor", "reflow-layout"),
+    "pdf": ("pdf-visibility", "pdf-export", "ink-components", "pdf-assembly", "pdf-layout", "bookmark-pdf", "templates"),
+    "storage": ("collections", "rescan"),
+}
+
+
+def parse():
+    parser = argparse.ArgumentParser(description=__doc__, epilog=(
+        "Requires Swift 6, Python 3.10+, PyMuPDF and qpdf. Storage uses an existing "
+        ".build/checkouts/GRDB.swift. Fixture paths are relative to the calling directory."))
+    parser.add_argument("targets", nargs="*", help="group or individual check names from --list")
+    parser.add_argument("--list", action="store_true", help="show groups and exit")
+    parser.add_argument("--skip-storage", action="store_true", help="omit both SwiftPM storage checks")
+    parser.add_argument("-j", "--jobs", type=int, default=1,
+                        help="concurrent checks, excluding storage (default 1)")
+    parser.add_argument("--share-prefix", type=Path, help="share-import fixture filename prefix")
+    parser.add_argument("--reference-score", type=Path, help="setlist-export reference 4sc file")
+    parser.add_argument("--rescan-sample", type=Path, action="append", help="extra 4sc or 4ss file (repeatable)")
+    parser.add_argument("--text-files", nargs="+", type=Path, metavar="FILE",
+                        help="text-documents references in order: Type Bold [Long Rich [Fonts [Word [Word.docx]]]]")
+    args = parser.parse_args()
+    if args.list:
+        for group, names in GROUPS.items():
+            print(f"{group}: {' '.join(names)}")
+        parser.exit()
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
+    names = [name for group in GROUPS.values() for name in group]
+    selected = set()
+    for target in args.targets or GROUPS:
+        if target not in GROUPS and target not in names:
+            parser.error(f"unknown host target {target!r}, see --list")
+        selected.update(GROUPS.get(target, (target,)))
+    if args.skip_storage:
+        selected.difference_update(GROUPS["storage"])
+    if not selected:
+        parser.error("no checks selected")
+    if args.text_files and len(args.text_files) not in (2, 4, 5, 6, 7):
+        parser.error("--text-files expects 2, 4, 5, 6 or 7 files")
+    extra = {
+        "share-import": [args.share_prefix.absolute()] if args.share_prefix else [],
+        "setlist-export": ["--reference-score", args.reference_score.absolute()] if args.reference_score else [],
+        "rescan": [p.absolute() for p in args.rescan_sample or []],
+        "text-documents": [p.absolute() for p in args.text_files or []],
+    }
+    for name, paths in extra.items():
+        if paths and name not in selected:
+            parser.error(f"fixture supplied for unselected check {name}")
+    return args.jobs, {name: extra.get(name, []) for name in names if name in selected}
+
+
+def run(item):
+    name, args = item
+    start = time.monotonic()
+    print(f"Running {name}", flush=True)
+    if name in GROUPS["storage"] and not (ROOT / ".build/checkouts/GRDB.swift/Package.swift").is_file():
+        return name, False, "Missing local GRDB.swift checkout. Prepare it first or use --skip-storage.\n"
+    try:
+        # Several Python fixtures use assert, including those launched by shell checks.
+        result = subprocess.run([ROOT / "scripts" / f"check-{name}", *args], cwd=ROOT,
+                                env={**os.environ, "PYTHONOPTIMIZE": "0"},
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+        output = result.stdout
+        if result.returncode:
+            output += f"\n{name} exited with status {result.returncode}\n"
+        return name, result.returncode == 0, output + f"{name} took {time.monotonic() - start:.1f}s\n"
+    except OSError as error:
+        return name, False, f"{error}\n"
+
+
+def main():
+    jobs, checks = parse()
+    start = time.monotonic()
+    failures = []
+    # Keep SwiftPM's two large, internally parallel builds out of the worker pool.
+    for storage in (False, True):
+        batch = [item for item in checks.items() if (item[0] in GROUPS["storage"]) == storage]
+        if not batch:
+            continue
+        with ThreadPoolExecutor(max_workers=1 if storage else jobs) as pool:
+            try:
+                for name, passed, log in pool.map(run, batch):
+                    print(f"--- {name} ---\n{log}", end="", flush=True)
+                    if not passed:
+                        failures.append(name)
+            except KeyboardInterrupt:
+                pool.shutdown(cancel_futures=True)
+                return 130
+    print(f"{len(checks) - len(failures)}/{len(checks)} passed in {time.monotonic() - start:.1f}s")
+    if failures:
+        print("Failed checks:", *failures, file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
