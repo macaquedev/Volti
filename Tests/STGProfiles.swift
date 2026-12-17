@@ -125,11 +125,53 @@ enum STGProfiles {
         checkDefaults()
         precondition(SettingsProfiles.names == ["Custom", "Initial"])
         precondition(prefs.bool(forKey: "restriction.deleting") && prefs.integer(forKey: "library.example") == 7)
+        checkShortcutProfileRoundTrip(settings)
         checkShortcutRouting()
         checkAnnotationShortcuts()
         checkThemeProfiles(settings)
         print("PASS: profile defaults, live settings, search order, turn direction, shortcut overrides and reset boundaries")
     }
+}
+
+@MainActor
+private func checkShortcutProfileRoundTrip(_ settings: ViewingSettings) {
+    let prefs = TestPreferences.standard
+    let store = ShortcutStore.shared
+    let bindingsKey = "shortcuts.bindings"
+    let pedal = KeyBinding("profile-pedal")
+    let find = KeyBinding.command("f")
+    defer { settings.resetToDefaults() }
+
+    settings.rightToLeft = true
+    let rtlNext = [.arrowLeft] + Array(ShortcutAction.nextPage.defaultBindings.dropFirst())
+    loadLegacyOverrides([.previousPage: [], .nextPage: rtlNext + [pedal], .goBack: [.arrowRight], .search: []])
+    let oldData = prefs.data(forKey: bindingsKey)
+    precondition(store.bindings(for: .previousPage).defaults.isEmpty)
+    precondition(store.bindings(for: .nextPage).custom == [pedal])
+    precondition(store.action(for: .arrowLeft) == .nextPage && store.action(for: .arrowRight) == .goBack)
+    settings.rightToLeft = false
+    store.reload()
+    precondition(prefs.data(forKey: bindingsKey) == oldData)
+    precondition(store.action(for: .arrowLeft) == .nextPage && store.action(for: .arrowRight) == .goBack)
+    precondition(store.action(for: pedal) == .nextPage)
+    precondition(store.add(find, to: .search) == nil)
+    precondition(store.add(pedal, to: .goBack) == .nextPage)
+    SettingsProfiles.save(named: "Legacy shortcuts")
+    let editedData = prefs.data(forKey: bindingsKey)
+
+    SettingsProfiles.apply(named: "Initial", to: settings)
+    precondition(store.action(for: pedal) == nil && store.action(for: .arrowLeft) == .previousPage)
+    SettingsProfiles.apply(named: "Legacy shortcuts", to: settings)
+    precondition(prefs.data(forKey: bindingsKey) == editedData)
+    precondition(store.bindings(for: .search).defaults.isEmpty)
+    precondition(store.bindings(for: .search).custom == [find] && store.add(find, to: .goBack) == .search)
+    store.remove(.arrowRight, from: .goBack, expected: [.arrowRight])
+    store.remove(find, from: .search, expected: [find])
+    store.reload()
+    precondition(store.action(for: .arrowLeft) == nil && store.action(for: .arrowRight) == .nextPage)
+    precondition(store.action(for: find) == nil && store.action(for: pedal) == .nextPage)
+    precondition(Set(store.allBindings).count == store.allBindings.count)
+    print("PASS: RTL legacy prefixes, explicit-only profiles, inherited fallback and persisted removal")
 }
 
 @MainActor
