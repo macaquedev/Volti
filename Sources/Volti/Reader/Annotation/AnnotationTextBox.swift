@@ -36,7 +36,7 @@ final class AnnotationTextBox: UIView, UITextViewDelegate {
         text.textAlignment = .left
         text.isScrollEnabled = false
         text.textContainer.lineFragmentPadding = 0
-        text.autocapitalizationType = .sentences
+        text.autocapitalizationType = .none
         text.accessibilityIdentifier = "annotation.text.field"
         text.delegate = self
         addSubview(text)
