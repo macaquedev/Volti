@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -f "$tmp/check-reflow-layout"; rmdir "$tmp"' EXIT
+swiftc -swift-version 6 Sources/Volti/Reader/Reflow/ReflowLayout.swift Tests/ReflowLayoutChecks.swift -o "$tmp/check-reflow-layout"
+"$tmp/check-reflow-layout"
