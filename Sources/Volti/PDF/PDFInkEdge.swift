@@ -49,16 +49,11 @@ struct PDFInkEdge {
         return clipped.isEmpty ? nil : Self(paths: clipped, width: width)
     }
 
-    /// A straight line can keep its centreline while losing a strip along
-    /// one side. Fit the editable border to the remaining nib. Project the
-    /// entire mask so a local notch never narrows a full-width line.
-    static func clippedLine(
-        _ samples: [Sample], maskExtent: (CGPoint) -> ClosedRange<CGFloat>?
-    ) -> (points: [CGPoint], width: CGFloat)? {
+    private static func straightNormal(_ samples: [Sample]) -> CGPoint? {
         guard let first = samples.first, let last = samples.last else { return nil }
         let dx = last.location.x - first.location.x, dy = last.location.y - first.location.y
         let length = hypot(dx, dy)
-        guard length > first.width else { return nil }
+        guard first.width > 0, length.isFinite, length > first.width else { return nil }
         let normal = CGPoint(x: -dy / length, y: dx / length)
         func project(_ p: CGPoint) -> CGFloat { p.x * normal.x + p.y * normal.y }
         let centre = project(first.location)
@@ -66,7 +61,68 @@ struct PDFInkEdge {
         let straight = samples.allSatisfy {
             abs($0.width - first.width) <= tolerance && abs(project($0.location) - centre) <= tolerance
         }
-        guard straight, let extent = maskExtent(normal), extent.contains(centre) else { return nil }
+        return straight ? normal : nil
+    }
+
+    /// Subtract the mask from the whole straight stroke in its local coordinates.
+    /// A wide, shallow rectangular cut leaves a continuous band and two shoulders.
+    /// Keep these together in one InkList so their shared opacity is applied once.
+    static func notchedLine(
+        _ samples: [Sample], cut: (CGPoint, CGRect) -> [CGPoint]?
+    ) -> Self? {
+        guard let first = samples.first, let last = samples.last,
+              let n = straightNormal(samples) else { return nil }
+        func along(_ p: CGPoint) -> CGFloat { p.x * n.y - p.y * n.x }
+        let start = along(first.location), end = along(last.location)
+        let centre = first.location.x * n.x + first.location.y * n.y
+        let diameter = first.width
+        let envelope = CGRect(x: start, y: centre, width: end - start, height: 0)
+            .insetBy(dx: -diameter / 2, dy: -diameter / 2)
+        guard end - start > 4 * diameter,
+              zip(samples, samples.dropFirst()).allSatisfy({ along($0.location) <= along($1.location) }),
+              let polygon = cut(n, envelope), var previous = polygon.last else { return nil }
+        var bounds = CGRect.null
+        var twiceArea: CGFloat = 0
+        for point in polygon {
+            guard point.x.isFinite, point.y.isFinite else { return nil }
+            bounds = bounds.union(CGRect(origin: point, size: .zero))
+            twiceArea += previous.x * point.y - point.x * previous.y
+            previous = point
+        }
+        // Avoid changing short nicks, clipped ends, cuts through the centre
+        // or irregular masks. Allow slight taper at either end of the cut.
+        let depth = bounds.height
+        let tolerance: CGFloat = 0.01
+        let low = abs(bounds.minY - envelope.minY) <= tolerance
+        guard low || abs(bounds.maxY - envelope.maxY) <= tolerance,
+              depth > tolerance, depth < diameter / 2 - tolerance,
+              bounds.width > 2 * diameter, bounds.minX > start + diameter, bounds.maxX < end - diameter,
+              abs(bounds.width * depth - abs(twiceArea) / 2) <= depth * depth else { return nil }
+
+        let width = diameter - depth
+        let offset = low ? depth / 2 : -depth / 2
+        func point(_ x: CGFloat, _ delta: CGFloat) -> CGPoint {
+            CGPoint(x: first.location.x + (x - start) * n.y + delta * n.x,
+                    y: first.location.y - (x - start) * n.x + delta * n.y)
+        }
+        // Inset only the two cut ends so their round caps cannot refill the gap.
+        return Self(paths: [
+            [point(start, offset), point(end, offset)],
+            [point(start, -offset), point(bounds.minX - width / 2, -offset)],
+            [point(bounds.maxX + width / 2, -offset), point(end, -offset)]
+        ], width: width)
+    }
+
+    /// A straight line can keep its centreline while losing a strip along
+    /// one side. Fit the editable border to the remaining nib. Project the
+    /// entire mask so a local notch never narrows a full-width line.
+    static func clippedLine(
+        _ samples: [Sample], maskExtent: (CGPoint) -> ClosedRange<CGFloat>?
+    ) -> (points: [CGPoint], width: CGFloat)? {
+        guard let first = samples.first, let normal = straightNormal(samples) else { return nil }
+        let centre = first.location.x * normal.x + first.location.y * normal.y
+        let tolerance: CGFloat = 0.01
+        guard let extent = maskExtent(normal), extent.contains(centre) else { return nil }
         let low = max(centre - first.width / 2, extent.lowerBound)
         let high = min(centre + first.width / 2, extent.upperBound)
         let width = high - low

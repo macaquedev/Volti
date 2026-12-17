@@ -137,15 +137,21 @@ enum AnnotationAppearance {
             paths = edge.paths.map {
                 PDFAnnotationDraft.editablePath($0, trimStart: true, trimEnd: true, width: width)
             }
+        } else if spans.count == 1, spans[0].range == full, let clip,
+                  let notch = PDFInkEdge.notchedLine(spans[0].samples, cut: { normal, envelope in
+                      guard polygon(clip) != nil, let mask = aligned(clip, normal: normal) else { return nil }
+                      let body = CGPath(rect: envelope, transform: nil)
+                      return polygon(body.subtracting(mask.normalized(using: rule)))
+                  }) {
+            width = notch.width
+            paths = notch.paths.map { ($0, notch.width) }
         } else {
             width = widthSum / CGFloat(count)
             paths = spans.map { span in
                 var line: (points: [CGPoint], width: CGFloat)?
                 if spans.count == 1, let clip {
                     line = PDFInkEdge.clippedLine(span.samples) { normal in
-                        var rotation = CGAffineTransform(a: normal.y, b: normal.x, c: -normal.x,
-                                                         d: normal.y, tx: 0, ty: 0)
-                        guard let box = clip.copy(using: &rotation)?.boundingBoxOfPath,
+                        guard let box = aligned(clip, normal: normal)?.boundingBoxOfPath,
                               !box.isEmpty else { return nil }
                         return box.minY...box.maxY
                     }
@@ -165,6 +171,27 @@ enum AnnotationAppearance {
             bounds: bounds,
             appearance: PDFAppearanceDraft(content: Data(content.utf8), opacity: min(1, colour.alpha), multiply: marker),
             colour: [colour.red, colour.green, colour.blue], inkList: paths.map { $0.points }, lineWidth: Double(editableWidth))
+    }
+
+    private static func aligned(_ mask: CGPath, normal: CGPoint) -> CGPath? {
+        var rotation = CGAffineTransform(a: normal.y, b: normal.x, c: -normal.x, d: normal.y, tx: 0, ty: 0)
+        return mask.copy(using: &rotation)
+    }
+
+    /// Reject curved, disjoint or complex gaps rather than joining them.
+    private static func polygon(_ path: CGPath) -> [CGPoint]? {
+        var points: [CGPoint] = []
+        var valid = true
+        path.applyWithBlock { element in
+            guard valid else { return }
+            switch element.pointee.type {
+            case .moveToPoint where points.isEmpty, .addLineToPoint where points.count < 64:
+                points.append(element.pointee.points[0])
+            case .closeSubpath: break
+            default: valid = false
+            }
+        }
+        return valid ? points : nil
     }
 
     private static func inkEdge(_ samples: [InkSample], in mask: CGPath) -> PDFInkEdge? {

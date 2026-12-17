@@ -42,6 +42,7 @@ struct PDFInkComponentChecks {
         precondition(dots.map(\.width) == [4, 4])
         precondition(dots.flatMap(\.paths) == [[CGPoint(x: 106, y: 100)], [CGPoint(x: 100, y: 106)]])
         checkClippedLine()
+        checkNotchedLine()
         checkProjectedSegments()
         checkIsolatedFragments()
         print("PASS disconnected ink, centreline preservation, bounded fallback, clipped dots and straight strokes")
@@ -97,6 +98,48 @@ struct PDFInkComponentChecks {
         precondition(split?.paths.count == 3 && split?.paths[0].last == left)
         precondition(split?.paths[1].first == right && split?.paths[1].last == points.last)
         precondition(split?.paths[2] == [dot])
+    }
+
+    static func checkNotchedLine() {
+        let samples: [PDFInkEdge.Sample] = [(CGPoint(x: 0, y: 100), 16), (CGPoint(x: 300, y: 100), 16)]
+        // The adapter returns only the gap inside the nib. The broad lower band
+        // and two shorter upper bands share one width and overlap by eight.
+        let cut = [CGPoint(x: 60, y: 92), CGPoint(x: 100, y: 92), CGPoint(x: 220, y: 92),
+                   CGPoint(x: 216, y: 96), CGPoint(x: 60, y: 96)]
+        let expected = [
+            [CGPoint(x: 0, y: 102), CGPoint(x: 300, y: 102)],
+            [CGPoint(x: 0, y: 98), CGPoint(x: 54, y: 98)],
+            [CGPoint(x: 226, y: 98), CGPoint(x: 300, y: 98)]]
+        for offset in cut.indices {
+            let shifted = Array(cut[offset...] + cut[..<offset])
+            for polygon in [shifted, Array(shifted.reversed())] {
+                let line = PDFInkEdge.notchedLine(samples) { normal, envelope in
+                    precondition(normal == CGPoint(x: 0, y: 1))
+                    precondition(envelope == CGRect(x: -8, y: 92, width: 316, height: 16))
+                    return polygon
+                }
+                precondition(line?.width == 12 && line?.paths == expected)
+            }
+        }
+        let vertical = samples.map { (CGPoint(x: -$0.location.y, y: $0.location.x), $0.width) }
+        let rotated = PDFInkEdge.notchedLine(vertical) { _, _ in cut }
+        precondition(rotated?.paths == expected.map { $0.map { CGPoint(x: -$0.y, y: $0.x) } })
+        let bottom = cut.map { CGPoint(x: $0.x, y: 200 - $0.y) }
+        precondition(PDFInkEdge.notchedLine(samples) { _, _ in bottom }?.paths[0][0].y == 98)
+        let reverse = PDFInkEdge.notchedLine(samples.reversed()) { _, _ in cut.map { CGPoint(x: -$0.x, y: -$0.y) } }
+        precondition(reverse?.width == 12 && reverse?.paths.first?.first == expected[0][1])
+        for gap in [[], Array(cut.prefix(3)), Array(cut.dropLast()),
+                    cut.map({ CGPoint(x: $0.x, y: $0.y + 1) }),
+                    cut.map({ CGPoint(x: $0.x - 50, y: $0.y) }),
+                    cut.map({ CGPoint(x: $0.x / 10 + 50, y: $0.y) }),
+                    cut.map({ CGPoint(x: $0.x, y: 92 + 2 * ($0.y - 92)) })] {
+            precondition(PDFInkEdge.notchedLine(samples) { _, _ in gap } == nil)
+        }
+        for middle: PDFInkEdge.Sample in [(CGPoint(x: 100, y: 101), 16), (CGPoint(x: 100, y: 100), 12),
+                                           (CGPoint(x: -10, y: 100), 16)] {
+            precondition(PDFInkEdge.notchedLine([samples[0], middle, samples[1]]) { _, _ in cut } == nil)
+        }
+        print("PASS notched ink, shared width, cap clearances, winding, rotation and conservative fallback")
     }
 
     static func checkClippedLine() {
