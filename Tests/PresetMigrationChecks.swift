@@ -6,10 +6,25 @@ struct PresetMigrationChecks {
     static let defaults = UserDefaults(suiteName: suite)!
     private static let key = SettingsReset.drawingPresetsKey
 
+    private static func checkOverlay() {
+        for kind in AnnotationPreset.Kind.allCases {
+            var brush = AnnotationPreset(kind: kind, colour: .yellow, width: 16, overlay: true)
+            precondition(!brush.replacesInk)
+            brush.overlay = false
+            precondition(brush.replacesInk == (kind == .pen || kind == .highlighter))
+            for opacity in [0.0, 1.0] {
+                brush.colour.alpha = opacity
+                precondition(!brush.replacesInk)
+            }
+        }
+        print("PASS: only translucent pens with Overlay off replace ink")
+    }
+
     static func main() throws {
         defer { defaults.removePersistentDomain(forName: suite) }
         try checkShapeSettings()
         try checkStampTint()
+        checkOverlay()
         var legacy = AnnotationPreset.defaults()
         let brushes: [(RGBA, Double)] = [
             (RGBA(red: 0.86, green: 0.1, blue: 0.1), 1.5),

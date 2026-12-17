@@ -98,6 +98,12 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
         return shapeFills[shape.rawValue] ?? (shape == .rectangle)
     }
 
+    /// Overlay-off ink replaces just the footprint on its own layer.
+    /// A fully transparent stroke must never erase earlier work.
+    var replacesInk: Bool {
+        (kind == .pen || kind == .highlighter) && !overlay && colour.alpha > 0 && colour.alpha < 1
+    }
+
     var fillsShape: Bool { isFilled(shape) }
 
     func colour(for shape: AnnotationShape) -> RGBA {

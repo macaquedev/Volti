@@ -294,7 +294,8 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         }
         touchLayer.isUserInteractionEnabled = usesTouchLayer
         canvas.isUserInteractionEnabled = !usesTouchLayer
-        fingerPen.isEnabled = !usesTouchLayer && !model.pencilOnly && variation != .off
+        let handInk = variation != .off || model.selectedPreset?.replacesInk == true
+        fingerPen.isEnabled = !usesTouchLayer && !model.pencilOnly && handInk
         canvas.setInput(pencilOnly: model.pencilOnly, customFingerInk: fingerPen.isEnabled)
         eraseTracker.isEnabled = model.tool == .eraser
         ruledPen.isEnabled = useGuide
@@ -372,37 +373,10 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
 
     // MARK: PKCanvasViewDelegate
 
-    // PencilKit undo targets the original strokes. Replacing canvas.drawing
-    // to encode overlay blending breaks that history. Track only mismatches
-    // for this editor, including across undo/redo and masked lasso fragments.
-    private struct StrokeKey: Hashable {
-        let date: Date
-        let seed: UInt64
-
-        init(_ stroke: PKStroke) {
-            date = stroke.path.creationDate
-            seed = UInt64(stroke.randomSeed)
-        }
-    }
-
-    private var inkOverrides: [StrokeKey: PKInk.InkType] = [:]
-    private var pendingInk: (start: Int, type: PKInk.InkType)?
+    private var pendingInk: Int?
 
     func canvasViewDidBeginUsingTool(_ canvasView: PKCanvasView) {
-        pendingInk = canvasView.tool is PKInkingTool
-            ? (canvasView.drawing.strokes.count, model.selectedPreset?.overlay == true ? .monoline : .pen)
-            : nil
-    }
-
-    private func persistedStrokes(_ strokes: [PKStroke]) -> [PKStroke] {
-        guard !inkOverrides.isEmpty else { return strokes }
-        var result = strokes
-        for (index, stroke) in strokes.enumerated() {
-            if let type = inkOverrides[StrokeKey(stroke)], stroke.ink.inkType != type {
-                result[index].ink = PKInk(type, color: stroke.ink.color)
-            }
-        }
-        return result
+        pendingInk = canvasView.tool is PKInkingTool ? canvasView.drawing.strokes.count : nil
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
@@ -411,15 +385,9 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         // original it hides no strokes, so keep edits underneath it for retry.
         if let selection, !selection.isCopy || model.tool == .lasso { return }
         publishedDrawing = canvasView.drawing
-        var drawing = publishedDrawing
+        let drawing = publishedDrawing
         selection?.originalDrawing = drawing
-        if let pendingInk, drawing.strokes.count > pendingInk.start {
-            self.pendingInk = nil
-            for stroke in drawing.strokes.dropFirst(pendingInk.start) where stroke.ink.inkType != pendingInk.type {
-                inkOverrides[StrokeKey(stroke)] = pendingInk.type
-            }
-        }
-        if !inkOverrides.isEmpty { drawing.strokes = persistedStrokes(drawing.strokes) }
+        if let pendingInk, drawing.strokes.count > pendingInk { self.pendingInk = nil }
         model.setDrawing(drawing.transformed(using: toPage), layerID: layerID, page: page)
     }
 
@@ -579,7 +547,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         }
         let lifted = LiftedSelection(
             pageWidth: bounds.width, outline: outline, originalDrawing: original,
-            strokes: persistedStrokes(strokes),
+            strokes: strokes,
             pixels: pixels, pixelOutline: pixelOutline, pixelRect: pixelRect,
             pixelsPerPoint: CGFloat(shownImage?.width ?? 1) / max(1, bounds.width), marks: marks)
         selection = lifted
@@ -1101,7 +1069,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         guard fingerStroke != nil else { return }
         fingerStroke?.finish()
         let samples = fingerStroke?.samples ?? []
-        cancelFingerStroke()
+        defer { cancelFingerStroke() }
         guard !samples.isEmpty, let preset = model.selectedPreset, window != nil, !isHidden,
               model.isEditing, model.editingPage == page, model.activeLayerID == layerID else { return }
         let points = samples.map { strokePoint($0.point, time: $0.time, diameter: $0.diameter) }
@@ -1141,8 +1109,11 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     }
 
     private func appendInk(_ path: PKStrokePath, preset: AnnotationPreset) {
-        let ink = PKInk(preset.overlay ? .monoline : .pen, color: preset.colour.uiColor)
-        append([PKStroke(ink: ink, path: path, transform: toView)])
+        // PencilKit can decode monoline as pen. Apply the brush operation
+        // here while its settings and view-space footprint are both known.
+        let ink = PKInk(.pen, color: preset.colour.uiColor)
+        let stroke = PKStroke(ink: ink, path: path, transform: toView)
+        append([stroke], replacing: preset.replacesInk ? shapePreview.path : nil)
     }
 
     private func previewStrokes(_ strokes: [ShapeStroke], colour: RGBA) {
@@ -1177,9 +1148,15 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     }
 
     // A multi-part figure enters the drawing and its undo history in one operation.
-    private func append(_ strokes: [PKStroke]) {
+    private func append(_ strokes: [PKStroke], replacing footprint: CGPath? = nil) {
         guard !strokes.isEmpty else { return }
         var drawing = canvas.drawing
+        if let footprint, !footprint.isEmpty, !drawing.strokes.isEmpty {
+            // Preserve masks from earlier erasures. The old and new paths
+            // share one undo operation, independent of the page underneath.
+            let coverage = footprint.normalized(using: .winding)
+            drawing.strokes = LassoInk.partition(drawing.strokes, in: coverage).outside
+        }
         drawing.strokes.append(contentsOf: strokes)
         replaceDrawing(drawing)
     }
