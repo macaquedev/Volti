@@ -185,7 +185,8 @@ extension ShellModel {
     }
 
     func request(_ request: ReaderRequest) {
-        menu = nil
+        if request == .annotate { dismissForReading() }
+        else { menu = nil }
         panels.sharing = nil
         panels.panel = nil
         readerRequest = request

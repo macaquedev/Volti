@@ -2,10 +2,8 @@ import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The floating panel forScore opens when the selected stamp tool is tapped again.
 struct StampPanel: View {
-    let annotations: AnnotationModel
-    @State private var revealSelection = true
+    let panel: PanelPreset
     @State private var newStampID: String?
     @State private var confirmingDeletion = false
     @State private var dragSession = UUID()
@@ -24,12 +22,16 @@ struct StampPanel: View {
 
     private enum EditMode { case none, select, rearrange }
 
-    private static let columns = 5
+    private var columns: [GridItem] {
+        panel.tiled ? [GridItem(.adaptive(minimum: 58), spacing: 0)]
+                    : Array(repeating: GridItem(.flexible(), spacing: 0), count: 5)
+    }
+
     private static let musicIDs = StampLibrary.musicStamps.map(\.id)
 
-    init(annotations: AnnotationModel) {
-        self.annotations = annotations
-        let initial = StampLibrary.set(containing: annotations.selectedPreset?.stamp ?? StampLibrary.defaultID)
+    init(panel: PanelPreset) {
+        self.panel = panel
+        let initial = StampLibrary.set(containing: panel.value.stamp)
         _page = State(initialValue: Self.pageIndex(for: initial))
     }
 
@@ -37,10 +39,8 @@ struct StampPanel: View {
         StampLibrary.sets.firstIndex { $0.id == option.id } ?? 0
     }
 
-    private var preset: AnnotationPreset? { annotations.selectedPreset }
-
     private var current: StampSet { StampLibrary.sets[page] }
-    private var selectedID: String? { preset.map { StampLibrary.stamp(id: $0.stamp).id } }
+    private var selectedID: String { StampLibrary.stamp(id: panel.value.stamp).id }
 
     private var pages: [[Stamp]] {
         // One vertically scrolling grid per category. Only the first category is editable.
@@ -59,8 +59,13 @@ struct StampPanel: View {
                 if editMode == .none { header } else { editHeader }
             }
             .padding(.horizontal, 2)
-            .padding(.top, 5)
+            .padding(.top, panel.tiled ? 0 : 5)
             .padding(.bottom, 9)
+            .background {
+                if panel.tiled && editMode == .none {
+                    Theme.annotationBar.toolRow.padding(.horizontal, -8).ignoresSafeArea(edges: .top)
+                }
+            }
             Divider().padding(.horizontal, -8)
             ZStack(alignment: .bottom) {
                 // Keep the personal grid mounted when the other categories go
@@ -90,7 +95,9 @@ struct StampPanel: View {
         }
         .padding(.horizontal, 8)
         .background {
-            if editMode != .none { Color(uiColor: .systemBackground).padding(.vertical, -28) }
+            if editMode != .none {
+                Color(uiColor: .systemBackground).padding(.vertical, panel.tiled ? 0 : -28)
+            }
         }
         .photosPicker(isPresented: $showsPhotos, selection: $photo, matching: .images)
         .sheet(isPresented: $showsBrowser) {
@@ -113,18 +120,11 @@ struct StampPanel: View {
         let selectedID = self.selectedID
         return ScrollViewReader { proxy in
             ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: Self.columns), spacing: 0) {
+                LazyVGrid(columns: columns, spacing: 0) {
                     ForEach(stamps) { stamp in cell(stamp, selectedID: selectedID) }
                 }
-                .padding(.horizontal, -4)
+                .padding(.horizontal, panel.tiled ? 0 : -4)
                 .padding(.bottom, editMode == .none ? 94 : 0)
-            }
-            .onAppear {
-                guard index == page, revealSelection else { return }
-                revealSelection = false
-                guard let selectedID, let slot = stamps.firstIndex(where: { $0.id == selectedID }) else { return }
-                // Keep a row of context above the selected stamp where possible.
-                proxy.scrollTo(stamps[max(0, slot - Self.columns)].id, anchor: .top)
             }
             .onChange(of: newStampID) { _, id in
                 // Centre a new drawing above the bottom controls.
@@ -184,11 +184,15 @@ struct StampPanel: View {
             .tint(.primary)
             .accessibilityIdentifier("annotation.stampSet.menu")
             Spacer()
-            Button { annotations.showsToolPanel = false } label: { circleLabel("xmark") }
-                .buttonStyle(.plain)
-                .tint(.primary)
-                .accessibilityLabel("Close")
-                .accessibilityIdentifier("annotation.stampPanel.close")
+            if panel.tiled {
+                Color.clear.frame(width: 44, height: 44).allowsHitTesting(false)
+            } else {
+                Button { panel.annotations.showsToolPanel = false } label: { circleLabel("xmark") }
+                    .buttonStyle(.plain)
+                    .tint(.primary)
+                    .accessibilityLabel("Close")
+                    .accessibilityIdentifier("annotation.stampPanel.close")
+            }
         }
     }
 
@@ -216,7 +220,7 @@ struct StampPanel: View {
     }
 
     @ViewBuilder
-    private func cell(_ stamp: Stamp, selectedID: String?) -> some View {
+    private func cell(_ stamp: Stamp, selectedID: String) -> some View {
         let selected = editMode == .select ? chosen.contains(stamp.id) :
             editMode == .none && selectedID == stamp.id
         let tile = StampGlyph(stamp: stamp, colour: .primary, inPicker: true)
@@ -283,22 +287,21 @@ struct StampPanel: View {
     private func tap(_ stamp: Stamp) {
         if editMode == .select {
             if !chosen.insert(stamp.id).inserted { chosen.remove(stamp.id) }
-        } else if editMode == .none, var updated = preset {
-            updated.stamp = stamp.id
-            annotations.update(updated)
+        } else if editMode == .none {
+            panel.update(activate: true) { $0.stamp = stamp.id }
         }
     }
 
     private func use(_ id: String?, size: Double? = nil) {
         guard let id else { return }
-        guard var updated = preset else { return }
-        let selected = StampLibrary.stamp(id: updated.stamp).id
-        custom.place(id, relativeTo: selected, after: true, including: Self.musicIDs)
-        show(StampLibrary.sets[0])
-        updated.stamp = id
-        newStampID = id
-        if let size { updated.stampSize = size }
-        annotations.update(updated)
+        panel.update(activate: true) { updated in
+            let selected = StampLibrary.stamp(id: updated.stamp).id
+            custom.place(id, relativeTo: selected, after: true, including: Self.musicIDs)
+            show(StampLibrary.sets[0])
+            updated.stamp = id
+            newStampID = id
+            if let size { updated.stampSize = size }
+        }
     }
 
     private func importPhoto(_ item: PhotosPickerItem?) {
@@ -323,13 +326,9 @@ struct StampPanel: View {
     private var controls: some View {
         HStack(spacing: 8) {
             PercentageSlider(title: "Stamps", value: sizeBinding, id: "annotation.stampPanel.size") { value in
-                guard var updated = preset else { return }
-                updated.scaleAllStamps(to: value)
-                annotations.update(updated)
+                panel.update { $0.scaleAllStamps(to: value) }
             }
-            .padding(.leading, 18)
-            .padding(.trailing, 12)
-            .stampControl()
+            .panelSlider()
             HStack(spacing: 28) {
                 Button { toggleTint() } label: {
                     Image(systemName: tints ? "paintbrush.fill" : "paintbrush").font(.system(size: 22))
@@ -355,32 +354,30 @@ struct StampPanel: View {
         .padding(.horizontal, 2)
     }
 
-    private var tints: Bool { preset?.tintsStamps ?? true }
+    private var tints: Bool { panel.value.tintsStamps }
 
     private func toggleTint() {
-        guard var updated = preset else { return }
-        updated.tintsStamps.toggle()
-        annotations.update(updated)
+        panel.update { $0.tintsStamps.toggle() }
     }
 
     private var sizeBinding: Binding<Double> {
-        Binding(
-            get: { preset?.stampSize ?? 20 },
-            set: { value in
-                guard var updated = preset else { return }
-                updated.stampSize = value
-                annotations.update(updated)
-            })
+        Binding(get: { panel.value.stampSize }, set: { value in
+            panel.update { $0.stampSize = value }
+        })
     }
 
     private var colourBinding: Binding<RGBA> {
-        Binding(
-            get: { preset?.colour ?? .black },
-            set: { value in
-                guard var updated = preset else { return }
-                updated.colour = value
-                annotations.update(updated)
-            })
+        Binding(get: { panel.value.colour }, set: { value in
+            panel.update { $0.colour = value }
+        })
+    }
+}
+
+extension PercentageSlider {
+    func panelSlider() -> some View {
+        padding(.leading, 18)
+            .padding(.trailing, 12)
+            .stampControl()
     }
 }
 

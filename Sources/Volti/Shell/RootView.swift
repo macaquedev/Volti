@@ -27,13 +27,19 @@ struct RootView: View {
         .style(for: menu, splitView: splitView, fullscreenMenus: fullscreenMenus, secondary: app.isSecondaryWindow)
     }
 
+    private var statusMenu: ToolbarMenu? {
+        let menu = shell.menus.statusSurface(annotating: tabs.editingAnnotations != nil,
+                                            tiledLayers: tabs.tiledAnnotations != nil && tabs.tiledPreset == nil)
+        return presentation(menu) == .floating ? nil : menu
+    }
+
     /// Read the appearance only when the window has no override. The reader
     /// can then request black status icons without changing System menus.
     private var windowPreference: ColorScheme? {
         if settings.interfaceStyle == .system, systemScheme == nil { return nil }
         return Theme.statusBarScheme(
             panelScheme: settings.interfaceStyle.colorScheme,
-            menu: presentation(shell.menus.statusSurface) == .floating ? nil : shell.menus.statusSurface,
+            menu: statusMenu,
             panel: shell.panels.panel, sharing: shell.panels.sharing != nil,
             displayOptions: shell.showsDisplayOptions, annotations: tabs.active?.annotations,
             systemScheme: systemScheme)
@@ -54,23 +60,9 @@ struct RootView: View {
                 }
                 .ignoresSafeArea(.keyboard)
             GeometryReader { proxy in
-                let viewport = CGSize(width: proxy.size.width - shell.dockedWidth,
-                                      height: proxy.size.height + proxy.safeAreaInsets.bottom)
-                let fits = ViewingOptions.fitsBelowControls(bestFit: bestFitControls,
-                                                            halfPageTurns: settings.halfPageTurns, in: viewport)
-                let dim = shell.controlsVisible && !settings.performanceMode &&
-                    tabs.active?.annotations?.isEditing != true && !fits
-                Rectangle().fill(Theme.reader.chromeDim).blendMode(.multiply).opacity(dim ? 1 : 0)
+                Rectangle().fill(Theme.reader.chromeDim).blendMode(.multiply)
+                    .opacity(dimPaper(in: proxy) ? 1 : 0)
                     .ignoresSafeArea()
-                if settings.showStatusBar, Theme.needsStatusBackdrop(
-                    scheme: interfaceScheme, menu: shell.menus.statusSurface,
-                    docked: shell.dockedWidth > 0, dimmed: dim, panel: shell.panels.panel,
-                    sharing: shell.panels.sharing != nil, displayOptions: shell.showsDisplayOptions
-                ) {
-                    Theme.panel.scrim
-                        .frame(height: proxy.safeAreaInsets.top)
-                        .offset(y: -proxy.safeAreaInsets.top)
-                }
             }
             .allowsHitTesting(false)
             ChromeLayer().chromeSurface()
@@ -80,6 +72,20 @@ struct RootView: View {
                 .animation(.easeInOut(duration: 0.25), value: bottomInset)
                 .animation(Motion.sidebar(opening: shell.dockedWidth > 0), value: shell.dockedWidth)
                 .ignoresSafeArea(.keyboard)
+            // Place this above the annotation toolbar, which extends behind the
+            // right-hand status icons when a dark Layers panel is tiled.
+            GeometryReader { proxy in
+                if settings.showStatusBar, Theme.needsStatusBackdrop(
+                    scheme: interfaceScheme, menu: statusMenu,
+                    docked: shell.dockedWidth > 0, dimmed: dimPaper(in: proxy), panel: shell.panels.panel,
+                    sharing: shell.panels.sharing != nil, displayOptions: shell.showsDisplayOptions
+                ) {
+                    Theme.panel.scrim
+                        .frame(height: proxy.safeAreaInsets.top)
+                        .offset(y: -proxy.safeAreaInsets.top)
+                }
+            }
+            .allowsHitTesting(false)
             if settings.performanceMode, !tabs.isEmpty {
                 VStack {
                     HStack {
@@ -96,6 +102,11 @@ struct RootView: View {
                 }
             }
             MenuOverlay(presentation: presentation)
+            if let annotations = tabs.editingAnnotations, annotations.showsDiscardPrompt {
+                AnnotationDiscardPrompt(annotations: annotations)
+                    .ignoresSafeArea(.keyboard)
+                    .transition(.opacity)
+            }
             if shell.showsScoreOptions, let model = tabs.active {
                 TitleMenu(model: model, mode: .overlay).chromeSurface()
             }
@@ -110,6 +121,14 @@ struct RootView: View {
             if let observed { systemScheme = observed }
         }
         .persistentSystemOverlays(.hidden)
+    }
+
+    private func dimPaper(in proxy: GeometryProxy) -> Bool {
+        guard shell.controlsVisible, !settings.performanceMode, tabs.editingAnnotations == nil else { return false }
+        let viewport = CGSize(width: proxy.size.width - shell.dockedWidth,
+                              height: proxy.size.height + proxy.safeAreaInsets.bottom)
+        return !ViewingOptions.fitsBelowControls(bestFit: bestFitControls,
+                                                halfPageTurns: settings.halfPageTurns, in: viewport)
     }
 
     private var observedLayers: some View {
@@ -187,6 +206,9 @@ struct RootView: View {
         .onChange(of: app.restoringLibrary) { refreshReaderState() }
         .onChange(of: settings.keepAwake) { refreshReaderState() }
         .onChange(of: shell.menu) { _, menu in if menu == nil { tabs.active?.reclaimKeyboardFocus() } }
+        .onChange(of: tabs.tiledAnnotations != nil) { _, editing in
+            if editing { tabs.active?.reclaimKeyboardFocus() }
+        }
         .onChange(of: shell.readerRequest) { _, request in
             guard let request else { return }
             shell.readerRequest = nil

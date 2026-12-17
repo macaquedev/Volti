@@ -83,6 +83,9 @@ enum StatusBarChecks {
         precondition(!needsBacking(.dark))
         for sidebar in [ToolbarMenu.scores, .bookmarks, .setlists] {
             menus.show(sidebar, docked: true)
+            precondition(menus.statusSurface(annotating: false, tiledLayers: false) == sidebar)
+            precondition(menus.statusSurface(annotating: true, tiledLayers: true) == sidebar)
+            precondition(menus.statusSurface(annotating: true, tiledLayers: false) == nil)
             precondition(needsBacking(.dark) && !needsBacking(.light))
             precondition(!needsBacking(.dark, docked: false) && !needsBacking(.dark, dimmed: true))
             precondition(!needsBacking(.dark, panel: .services) && !needsBacking(.dark, panel: .settings(.root)))
@@ -172,6 +175,23 @@ enum StatusBarChecks {
                 precondition(menus.active == (docked ? .bookmarks : nil))
                 menus.show(nil, docked: docked)
                 precondition(menus.active == nil)
+            }
+        }
+        // Tools → Annotate dismisses before the reader confirms entry. A paper
+        // hold goes straight to the second dismissal. Neither should close a tile.
+        for docked in [false, true] {
+            for sidebar: ToolbarMenu? in [nil, .scores, .bookmarks, .setlists] {
+                var route = ToolbarPresentation()
+                route.show(sidebar, docked: docked)
+                let expected = docked ? sidebar : nil
+                var direct = route
+                direct.dismissForReading(docked: docked)
+                precondition(direct.active == expected)
+                route.show(.tools, docked: docked)
+                route.dismissForReading(docked: docked)
+                precondition(route.overlay == nil && route.sidebar == expected)
+                route.dismissForReading(docked: docked)
+                precondition(route.active == direct.active)
             }
         }
         print("PASS: sidebar size, docked selection, overlay routing and status surface")

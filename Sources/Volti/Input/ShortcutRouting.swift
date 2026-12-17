@@ -6,13 +6,15 @@ extension AppModel {
     func performShortcut(_ action: ShortcutAction, inReader: ((ShortcutAction) -> Void)? = nil) {
         guard !restoringLibrary, action.isAvailable, shell.sheet == nil, !shell.showingImporter,
               !settings.performanceMode || action.allowedDuringPerformance else { return }
-        if action == .search, shell.requestFind() { return }
+        // Tiled annotation borrows the sidebar without closing its library route.
+        let hiddenSidebar = tabs.active?.annotations?.isEditing == true && shell.menu?.isSidebar == true
+        if !hiddenSidebar, action == .search, shell.requestFind() { return }
         if action == .closeScore {
             perform(action)
             return
         }
         guard !shell.panels.isPresented, !shell.showsScoreOptions, !shell.showsDisplayOptions else { return }
-        if let menu = shell.menu {
+        if !hiddenSidebar, let menu = shell.menu {
             switch (menu, action) {
             case (.scores, .setlists):
                 shell.present(.libraries, keepingMenu: true)

@@ -4,6 +4,7 @@ import SwiftUI
 struct MenuOverlay: View {
     @Environment(AppModel.self) private var app
     @Environment(ShellModel.self) private var shell
+    @Environment(TabsModel.self) private var tabs
     let presentation: (ToolbarMenu?) -> MenuPresentation
     @State private var shownMenu: ToolbarMenu?
     private static let toolsWidth: CGFloat = 240
@@ -46,7 +47,7 @@ struct MenuOverlay: View {
 
     @ViewBuilder
     private var sidebarMenus: some View {
-        if showsScrim {
+        if showsScrim && tabs.editingAnnotations == nil {
             Theme.panel.lightScrim
                 .ignoresSafeArea()
                 .onTapGesture { shell.dismissMenu() }
@@ -121,7 +122,36 @@ struct MenuOverlay: View {
             SecondaryLibrary(width: sidebarWidth) { leftContent }
                 .panelSurface()
         } else {
+            // Keep the library mounted so a scrolled list returns to the same
+            // place. It stays inert through discard, save and window resizing.
+            let editing = tabs.editingAnnotations != nil
             LeftSidebar(width: sidebarWidth) { leftContent }
+                .opacity(editing ? 0 : 1)
+                .allowsHitTesting(!editing)
+                .accessibilityHidden(editing)
+                .overlay {
+                    if let annotations = tabs.tiledAnnotations, let reader = tabs.active {
+                        annotationSidebar(reader: reader, annotations: annotations)
+                            .allowsHitTesting(!annotations.showsDiscardPrompt)
+                            .accessibilityHidden(annotations.showsDiscardPrompt)
+                    }
+                }
+        }
+    }
+
+    private func annotationSidebar(reader: ReaderModel, annotations: AnnotationModel) -> some View {
+        Group {
+            if let preset = tabs.tiledPreset {
+                AnnotationToolPanel(annotations: annotations, preset: preset, tiled: true)
+            } else {
+                LayersPanel(reader: reader, annotations: annotations, tiled: true)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .trailing) {
+            Theme.annotationBar.hairline.frame(width: 0.5)
+                .ignoresSafeArea(.container, edges: .vertical)
+                .allowsHitTesting(false)
         }
     }
 

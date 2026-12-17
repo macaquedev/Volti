@@ -1,5 +1,53 @@
 import SwiftUI
 
+/// Both presentations edit the preset displayed in the palette. A tiled
+/// palette can remain visible while a different drawing tool is active.
+struct AnnotationToolPanel: View {
+    let annotations: AnnotationModel
+    let preset: AnnotationPreset
+    let tiled: Bool
+
+    var body: some View {
+        let panel = PanelPreset(annotations: annotations, value: preset, tiled: tiled)
+        Group {
+            switch preset.kind {
+            case .arc: ShapesPanel(panel: panel)
+            case .stamp: StampPanel(panel: panel)
+            case .pen, .highlighter: EmptyView()
+            }
+        }
+        .id(preset.id)
+        .padding(.top, tiled ? 0 : 20)
+        .padding(.bottom, tiled ? 5 : 28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Theme.annotationBar.icon.opacity(preset.kind == .stamp ? 0.04 : 0.06))
+        .background(Theme.annotationBar.toolRow)
+        .tint(Theme.annotationBar.accent)
+        .annotationBarSurface()
+    }
+}
+
+@MainActor
+struct PanelPreset {
+    let annotations: AnnotationModel
+    let value: AnnotationPreset
+    let tiled: Bool
+
+    // Pickers and imports can outlive the row that opened them. Read the latest
+    // version by ID, and never redirect a pending change to the active pen.
+    func update(activate: Bool = false, _ edit: (inout AnnotationPreset) -> Void) {
+        guard annotations.isEditing, tiled || annotations.selectedPreset?.id == value.id,
+              let current = annotations.presets.first(where: { $0.id == value.id }),
+              current.kind == value.kind else { return }
+        var updated = current
+        edit(&updated)
+        if updated != current { annotations.update(updated) }
+        if activate, tiled, annotations.selectedPreset?.id != updated.id, annotations.presets.contains(updated) {
+            annotations.tool = .preset(updated.id)
+        }
+    }
+}
+
 /// Only the palette intercepts touches. The rest of the editor stays live while it is open.
 struct FloatingAnnotationPanel: View {
     let annotations: AnnotationModel
@@ -16,12 +64,8 @@ struct FloatingAnnotationPanel: View {
             let base = layout.fitted(placement ?? layout.initial)
             let frame = preview ?? base
             let outline = RoundedRectangle(cornerRadius: 16, style: .continuous)
-            content
-                .padding(.top, 20)
-                .padding(.bottom, 28)
+            AnnotationToolPanel(annotations: annotations, preset: preset, tiled: false)
                 .frame(width: frame.width, height: frame.height)
-                .background(Theme.annotationBar.icon.opacity(stamps ? 0.04 : 0.06))
-                .background(Theme.annotationBar.toolRow)
                 .clipShape(outline)
                 .contentShape(outline)
                 .overlay(alignment: .top) {
@@ -64,16 +108,7 @@ struct FloatingAnnotationPanel: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .padding(annotations.barAtBottom ? .bottom : .top, AnnotationToolbarMetrics.height)
-        .tint(Theme.annotationBar.accent)
         .annotationBarSurface()
-    }
-
-    @ViewBuilder private var content: some View {
-        switch preset.kind {
-        case .arc: ShapesPanel(annotations: annotations, preset: preset)
-        case .stamp: StampPanel(annotations: annotations)
-        case .pen, .highlighter: EmptyView()
-        }
     }
 
     private var grip: some View {

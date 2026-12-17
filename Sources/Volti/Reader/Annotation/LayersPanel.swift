@@ -1,10 +1,12 @@
 import SwiftUI
 
-private enum LayersMetrics {
+private struct LayersMetrics {
     static let width: CGFloat = 360
     static let thumbnail = CGSize(width: 84, height: 108)
     static let rowPadding: CGFloat = 6
-    static let leading: CGFloat = 16
+    let tiled: Bool
+    var inset: CGFloat { tiled ? 20 : 16 }
+    var spacing: CGFloat { tiled ? 15 : 12 }
     static let actionsWidth: CGFloat = 130
 }
 
@@ -26,43 +28,56 @@ private struct LayerAction {
 struct LayersPanel: View {
     let reader: ReaderModel
     let annotations: AnnotationModel
+    var tiled = false
+    private var metrics: LayersMetrics { LayersMetrics(tiled: tiled) }
     @State private var editMode: EditMode = .inactive
     @State private var revealedID: Int64?
     @State private var pending: LayerAction?
 
     var body: some View {
-        HStack(spacing: 0) {
-            Theme.panel.lightScrim
-                .ignoresSafeArea()
-                .contentShape(Rectangle())
-                .onTapGesture { close() }
-                .accessibilityIdentifier("annotation.layers.dismiss")
-            panel
-                .frame(width: LayersMetrics.width)
-                .background(Theme.panel.sidebar.ignoresSafeArea())
-                .transition(.move(edge: .trailing))
-        }
-        .ignoresSafeArea(edges: .horizontal)
-        .panelSurface()
-        .overlay {
-            if pending != nil {
-                Theme.panel.lightScrim.opacity(0.85).ignoresSafeArea()
+        surface
+            .panelSurface()
+            .background { confirmation }
+    }
+
+    @ViewBuilder
+    private var surface: some View {
+        if tiled {
+            panel.background(Theme.panel.sidebar.ignoresSafeArea(.container, edges: .vertical))
+        } else {
+            HStack(spacing: 0) {
+                Theme.panel.lightScrim
+                    .ignoresSafeArea()
+                    .contentShape(Rectangle())
+                    .onTapGesture { close() }
+                    .accessibilityIdentifier("annotation.layers.dismiss")
+                panel
+                    .frame(width: LayersMetrics.width)
+                    .background(Theme.panel.sidebar.ignoresSafeArea())
+                    .transition(.move(edge: .trailing))
             }
-        }
-        .background {
-            let showing = Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })
-            PanelPrompt(isPresented: showing, title: pending?.title ?? "",
-                        message: "Are you sure? This action cannot be undone.",
-                        action: pending?.kind.rawValue ?? "", destructive: true) { [pending] _ in
-                guard let pending else { return }
-                switch pending.kind {
-                case .merge: annotations.merge(pending.layer)
-                case .clear: annotations.clearLayer(pending.layer)
-                case .delete: annotations.delete(pending.layer)
+            .ignoresSafeArea(edges: .horizontal)
+            .overlay {
+                if pending != nil {
+                    Theme.panel.lightScrim.opacity(0.85).ignoresSafeArea()
                 }
             }
-            .frame(width: 0, height: 0)
         }
+    }
+
+    private var confirmation: some View {
+        let showing = Binding(get: { pending != nil }, set: { if !$0 { pending = nil } })
+        return PanelPrompt(isPresented: showing, title: pending?.title ?? "",
+                           message: "Are you sure? This action cannot be undone.",
+                           action: pending?.kind.rawValue ?? "", destructive: true) { [pending] _ in
+            guard let pending else { return }
+            switch pending.kind {
+            case .merge: annotations.merge(pending.layer)
+            case .clear: annotations.clearLayer(pending.layer)
+            case .delete: annotations.delete(pending.layer)
+            }
+        }
+        .frame(width: 0, height: 0)
     }
 
     private func close() {
@@ -75,7 +90,7 @@ struct LayersPanel: View {
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Theme.panel.primaryText)
                 .frame(maxWidth: .infinity)
-                .frame(height: 53)
+                .frame(height: tiled ? 44 : 53)
                 .overlay(alignment: .trailing) {
                     Button {
                         withAnimation(Motion.editToggle) {
@@ -102,6 +117,7 @@ struct LayersPanel: View {
                     .accessibilityIdentifier("annotation.layers.edit")
                     .padding(.trailing, 10)
                 }
+                .padding(.bottom, tiled ? 10 : 0)
             Rectangle().fill(Theme.panel.hairline).frame(height: 0.5)
             List {
                 pdfRow
@@ -118,7 +134,7 @@ struct LayersPanel: View {
         Section {
             ForEach(layers) { layer in
                 let isActive = layer.id == annotations.activeLayerID
-                LayerRow(layer: layer, annotations: annotations, isActive: isActive,
+                LayerRow(layer: layer, metrics: metrics, annotations: annotations, isActive: isActive,
                          canMerge: !scoreWide && layer.id != layers.first?.id,
                          editing: editMode.isEditing, revealedID: $revealedID) { kind in
                     revealedID = nil
@@ -146,8 +162,9 @@ struct LayersPanel: View {
             .textCase(nil)
             .padding(.top, 4)
             .padding(.bottom, 4)
+            .frame(height: tiled ? 50 : nil, alignment: .bottom)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .listRowInsets(EdgeInsets(top: 0, leading: LayersMetrics.leading, bottom: 0, trailing: 0))
+            .listRowInsets(EdgeInsets(top: 0, leading: metrics.inset, bottom: 0, trailing: 0))
     }
 
     private var pdfRow: some View {
@@ -158,7 +175,7 @@ struct LayersPanel: View {
                 revealedID = nil
                 annotations.selectPDFLayer()
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: metrics.spacing) {
                     LayerThumbnail(layer: annotations.pdfLayer, annotations: annotations,
                                    isActive: selected, renderer: reader.renderer)
                     Text("PDF").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
@@ -181,7 +198,7 @@ struct LayersPanel: View {
             .accessibilityIdentifier("annotation.layers.pdf.visibility")
         }
         .padding(.vertical, LayersMetrics.rowPadding)
-        .listRowInsets(EdgeInsets(top: 0, leading: LayersMetrics.leading, bottom: 0, trailing: LayersMetrics.leading))
+        .listRowInsets(EdgeInsets(top: 0, leading: metrics.inset, bottom: 0, trailing: metrics.inset))
         .listRowBackground(selected ? Theme.panel.control : Theme.panel.sidebar)
         .listRowSeparatorTint(Theme.panel.hairline)
         .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
@@ -214,6 +231,7 @@ struct LayersPanel: View {
 
 private struct LayerRow: View {
     let layer: AnnotationLayer
+    let metrics: LayersMetrics
     let annotations: AnnotationModel
     let isActive: Bool
     let canMerge: Bool
@@ -226,7 +244,7 @@ private struct LayerRow: View {
     private var revealed: Bool { editing && layer.id == revealedID }
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: metrics.spacing) {
             if editing {
                 Button {
                     isNaming = false
@@ -258,8 +276,8 @@ private struct LayerRow: View {
                 .padding(.trailing, editing ? 15 : 0)
             if !editing { controls.padding(.leading, 4) }
         }
-        .padding(.leading, LayersMetrics.leading)
-        .padding(.trailing, editing ? 18 : LayersMetrics.leading)
+        .padding(.leading, metrics.inset)
+        .padding(.trailing, editing ? 18 : metrics.inset)
         .frame(height: LayersMetrics.thumbnail.height + 2 * LayersMetrics.rowPadding)
         .offset(x: revealed ? -LayersMetrics.actionsWidth : 0)
         .overlay(alignment: .trailing) {

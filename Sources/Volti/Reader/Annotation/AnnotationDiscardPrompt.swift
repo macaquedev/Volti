@@ -3,7 +3,14 @@ import SwiftUI
 struct AnnotationDiscardPrompt: View {
     static let preference = "annotation.discardWithoutAsking"
     let annotations: AnnotationModel
+    @Environment(ShellModel.self) private var shell
     @State private var remember = false
+
+    private static let width: CGFloat = 300
+    private var inset: CGFloat {
+        let center = shell.dockedWidth + AnnotationToolbarMetrics.cancelCenter
+        return max(10, center - Self.width / 2)
+    }
 
     var body: some View {
         ZStack(alignment: annotations.barAtBottom ? .bottomLeading : .topLeading) {
@@ -28,10 +35,10 @@ struct AnnotationDiscardPrompt: View {
                 .accessibilityIdentifier("annotation.discard")
             }
             .padding(16)
-            .frame(width: 300, height: 248)
+            .frame(width: Self.width, height: 248)
             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 36))
             .shadow(color: Theme.shadow.opacity(0.22), radius: 20, y: 5)
-            .padding(.leading, 10)
+            .padding(.leading, inset)
             .padding(.vertical, 3)
             .accessibilityAddTraits(.isModal)
         }

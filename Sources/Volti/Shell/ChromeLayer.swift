@@ -15,10 +15,7 @@ struct ChromeLayer: View {
 
     @AppStorage("setting.showSingleTab") private var showSingleTab = false
 
-    private var editingAnnotations: AnnotationModel? {
-        guard let annotations = tabs.active?.annotations, annotations.isEditing else { return nil }
-        return annotations
-    }
+    private var editingAnnotations: AnnotationModel? { tabs.editingAnnotations }
 
     private var showsReadingChrome: Bool {
         guard !shell.showsDisplayOptions, editingAnnotations == nil else { return false }
@@ -157,12 +154,12 @@ struct ChromeLayer: View {
                     .accessibilityIdentifier("toast.upNext")
             }
             if let annotations = editingAnnotations, let reader = tabs.active {
-                if annotations.showsToolPanel, let preset = annotations.selectedPreset {
+                if tabs.tiledAnnotations == nil, annotations.showsToolPanel, let preset = annotations.selectedPreset {
                     FloatingAnnotationPanel(annotations: annotations, preset: preset)
                         .id(preset.id)
                         .transition(.opacity)
                 }
-                if annotations.showsLayers {
+                if tabs.tiledAnnotations == nil, annotations.showsLayers {
                     LayersPanel(reader: reader, annotations: annotations)
                         .transition(.opacity)
                 }
@@ -179,10 +176,6 @@ struct ChromeLayer: View {
                             try? await Task.sleep(for: .seconds(1.5))
                             if !Task.isCancelled { annotations.hiddenLayerWarning = false }
                         }
-                }
-                if annotations.showsDiscardPrompt {
-                    AnnotationDiscardPrompt(annotations: annotations)
-                        .transition(.opacity)
                 }
             }
             if showsUtilityPanel {

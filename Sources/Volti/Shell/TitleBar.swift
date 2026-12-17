@@ -239,7 +239,6 @@ private struct TitleToolButton: View {
     private func activate() {
         switch tool {
         case .annotate:
-            shell.dismissMenu()
             tabs.active?.beginAnnotating()
         case .services:
             shell.dismissMenu()

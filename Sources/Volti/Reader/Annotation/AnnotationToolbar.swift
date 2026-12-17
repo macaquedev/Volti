@@ -6,6 +6,9 @@ enum AnnotationToolbarMetrics {
     static let height: CGFloat = titleRowHeight + toolRowHeight + 1
     static let presetWidth: CGFloat = 44
     static let toolWidth: CGFloat = 44
+    static let gripWidth: CGFloat = 46
+    static let buttonWidth: CGFloat = 57
+    static let cancelCenter = gripWidth + buttonWidth / 2
 }
 
 struct AnnotationToolbar: View {
@@ -103,6 +106,8 @@ struct AnnotationToolbar: View {
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(Theme.annotationBar.icon)
                 .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: tabs.tiledAnnotations == nil ? .center : .leading)
+                .padding(.horizontal, tabs.tiledAnnotations == nil ? 0 : 110)
                 .accessibilityIdentifier("annotation.title")
             HStack(spacing: 0) {
                 grip
@@ -137,7 +142,7 @@ struct AnnotationToolbar: View {
         Image(systemName: "line.3.horizontal")
             .font(.system(size: 22, weight: .light))
             .foregroundStyle(Theme.annotationBar.grip)
-            .frame(width: 46, height: AnnotationToolbarMetrics.titleRowHeight)
+            .frame(width: AnnotationToolbarMetrics.gripWidth, height: AnnotationToolbarMetrics.titleRowHeight)
             .contentShape(Rectangle())
             .gesture(
                 DragGesture()
@@ -160,7 +165,7 @@ struct AnnotationToolbar: View {
             Image(systemName: symbol)
                 .font(.system(size: 24, weight: .medium))
                 .foregroundStyle(Theme.annotationBar.icon)
-                .frame(width: 57, height: AnnotationToolbarMetrics.titleRowHeight)
+                .frame(width: AnnotationToolbarMetrics.buttonWidth, height: AnnotationToolbarMetrics.titleRowHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -237,7 +242,11 @@ struct AnnotationToolbar: View {
             toolButton(count > 1 ? "square.3.layers.3d.top.filled" : "square.3.layers.3d",
                        label: "Layers", identifier: "annotation.layers",
                        isSelected: annotations.showsLayers, angle: .degrees(120)) {
-                withAnimation(Motion.layersPanel) { annotations.showsLayers.toggle() }
+                if tabs.tiledAnnotations != nil {
+                    shell.annotationPaletteID = nil
+                } else {
+                    withAnimation(Motion.layersPanel) { annotations.showsLayers.toggle() }
+                }
             }
             .overlay {
                 if count > 1 {
@@ -393,6 +402,7 @@ private struct PresetButton: View {
     let preset: AnnotationPreset
     let annotations: AnnotationModel
     @Binding var editingID: UUID?
+    @Environment(ShellModel.self) private var shell
 
     private var isSelected: Bool { annotations.tool == .preset(preset.id) }
     private var editing: Binding<Bool> {
@@ -402,7 +412,10 @@ private struct PresetButton: View {
     var body: some View {
         Button {
             if !isSelected { annotations.tool = .preset(preset.id) }
-            else if preset.kind == .stamp || preset.kind == .arc { annotations.showsToolPanel.toggle() }
+            else if preset.kind == .stamp || preset.kind == .arc {
+                if shell.dockedWidth > 0 { shell.annotationPaletteID = preset.id }
+                else { annotations.showsToolPanel.toggle() }
+            }
             else { editingID = preset.id }
         } label: {
             PresetGlyph(preset: preset)

@@ -48,6 +48,19 @@ final class TabsModel {
     }
 
     var active: ReaderModel? { placeholder == nil ? tabs.first { $0.id == activeID } : nil }
+    var editingAnnotations: AnnotationModel? {
+        guard let annotations = active?.annotations, annotations.isEditing else { return nil }
+        return annotations
+    }
+
+    var tiledAnnotations: AnnotationModel? {
+        shell.dockedWidth > 0 ? editingAnnotations : nil
+    }
+
+    var tiledPreset: AnnotationPreset? {
+        guard let id = shell.annotationPaletteID else { return nil }
+        return tiledAnnotations?.presets.first { $0.id == id && ($0.kind == .stamp || $0.kind == .arc) }
+    }
     var isEmpty: Bool { tabs.isEmpty && placeholder == nil }
 
     // Page editors read the active tab as their save target.
@@ -499,7 +512,7 @@ final class TabsModel {
         }
         model.onAnnotate = { [weak self] reader in
             guard let self, isActive(), canAnnotate(reader) else { return false }
-            shell.dismissMenu()
+            shell.dismissForReading()
             return true
         }
         model.performExternal = { [weak self] in if isActive() { self?.runExternalButton($0) } }

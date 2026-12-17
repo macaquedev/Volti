@@ -77,6 +77,9 @@ final class ShellModel {
     }
 
     var dockedWidth: CGFloat { menus.sidebar != nil && panels.usesDock ? panels.sidebarWidth : 0 }
+    // The tile stays on the last opened palette, independently of which
+    // brush is drawing. A missing or deleted preset falls back to Layers.
+    var annotationPaletteID: UUID?
     @ObservationIgnored private var restoreToolbar = false
     var showsDisplayOptions = false {
         didSet {

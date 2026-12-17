@@ -33,6 +33,13 @@ struct ToolbarPresentation {
     var active: ToolbarMenu? { overlay ?? sidebar }
     var statusSurface: ToolbarMenu? { overlay == .audio ? sidebar : active }
 
+    /// During annotation only Layers uses the sidebar's appearance. A tool
+    /// palette follows the light annotation bar, even in a dark library.
+    func statusSurface(annotating: Bool, tiledLayers: Bool) -> ToolbarMenu? {
+        if annotating, !tiledLayers, statusSurface?.isSidebar == true { return nil }
+        return statusSurface
+    }
+
     // Measured on iPad in portrait. y=224pt opens the menu and y=226pt turns.
     private static let topCornerHeight: CGFloat = 225
 
