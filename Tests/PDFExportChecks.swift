@@ -63,6 +63,42 @@ struct PDFExportChecks {
         }
     }
 
+    /// Repeat a stamp across a visible and hidden layer, then vary the mask
+    /// and tint independently. Only identical image data may share a stream.
+    static func checkRepeatedStamps(file: PDFFile, stamp: PDFAnnotationDraft, layers: [PDFLayerDraft]) throws {
+        var export = PDFAnnotationExport(layers: layers, aspect: .standard)
+        var copy = stamp
+        copy.appearance.images["Cue"]!.alpha = Data(repeating: 128, count: 256)
+        for page in 0..<4 {
+            var mark = copy
+            mark.page = page
+            mark.layerID = layers[page % 2].id
+            if page == 2 { mark.appearance.images["Cue"]!.alpha = nil }
+            if page == 3 { mark.appearance.images["Cue"]!.rgb[0] = 255 }
+            export.annotations.append(mark)
+        }
+        let delta = try PDFAnnotationWriter.update(for: file, export: export, compress: PDFFlate.compress)
+        let result = try PDFFile(bytes: file.bytes + delta)
+        let pages = try result.pages()
+        var forms = Set<PDFReference>()
+        var images: [PDFReference] = []
+        let groups = result.optionalContent
+        for (page, draft) in export.annotations.enumerated() {
+            let last = result.resolve(pages[page].dictionary["Annots"]).array?.last
+            let annotation = result.resolve(last).dictionary!
+            let layer = annotation["OC"]!
+            precondition((page.isMultiple(of: 2) ? groups.on : groups.off).contains(layer))
+            let form = annotation["AP"]!.dictionary!["N"]!.reference!
+            precondition(forms.insert(form).inserted)
+            let resources = result.object(form).dictionary!["Resources"]!.dictionary!
+            let image = resources["XObject"]!.dictionary!["Cue"]!.reference!
+            let hasMask = result.object(image).dictionary!["SMask"] != nil
+            precondition(hasMask == (draft.appearance.images["Cue"]!.alpha != nil))
+            images.append(image)
+        }
+        precondition(images[0] == images[1] && Set(images).count == 3)
+    }
+
     static func main() throws {
         try checkFlate()
         checkEditablePaths()
@@ -105,6 +141,7 @@ struct PDFExportChecks {
                     alpha: nil)]),
             contents: "Cue", stampName: "Approved"))
 
+        try checkRepeatedStamps(file: file, stamp: export.annotations.last!, layers: export.layers)
         let delta = try PDFAnnotationWriter.update(for: file, export: export, compress: PDFFlate.compress)
         precondition(!delta.isEmpty && Data(file.bytes) == bytes)
         try (bytes + delta).write(to: output, options: .withoutOverwriting)

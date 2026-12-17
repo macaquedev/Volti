@@ -76,7 +76,7 @@ struct PDFAppearanceDraft: Sendable {
 }
 
 /// 8-bit RGB samples with an optional 8-bit soft mask, row by row from the top.
-struct PDFImageDraft: Sendable {
+struct PDFImageDraft: Hashable, Sendable {
     var width: Int
     var height: Int
     var rgb: Data
@@ -152,6 +152,9 @@ enum PDFAnnotationWriter {
         guard draftsByPage.keys.allSatisfy(pages.indices.contains) else {
             throw PDFError("an annotation refers to a page outside the exported range")
         }
+        // Repeated stamps and repeated setlist pages may share immutable pixels.
+        // Keep the cache local to this update. Each mark owns its form and layer.
+        var imageReferences: [PDFImageDraft: PDFReference] = [:]
         for (index, source) in pages.enumerated() {
             let drafts = draftsByPage[index] ?? []
             let aspect = export.fixedSizePages.contains(index) ? nil : export.aspect
@@ -172,7 +175,7 @@ enum PDFAnnotationWriter {
                 }
                 let reference = add(
                     draft, page: page, layer: layerReferences[draft.layerID], layerName: layerNames[draft.layerID],
-                    date: dateValue, to: &update, compress: compress)
+                    date: dateValue, to: &update, imageReferences: &imageReferences, compress: compress)
                 annotations.append(.reference(reference))
             }
             var dictionary = page.dictionary
@@ -208,7 +211,7 @@ enum PDFAnnotationWriter {
 
     private static func add(
         _ draft: PDFAnnotationDraft, page: PDFPageEntry, layer: PDFReference?, layerName: String?, date: PDFValue,
-        to update: inout PDFUpdate, compress: (Data) -> Data?
+        to update: inout PDFUpdate, imageReferences: inout [PDFImageDraft: PDFReference], compress: (Data) -> Data?
     ) -> PDFReference {
         let geometry = page.geometry
         let scale = geometry.scale
@@ -260,18 +263,25 @@ enum PDFAnnotationWriter {
             if let name = draft.stampName { annotation["Name"] = .name(name) }
         }
         annotation["AP"] = .dictionary(PDFDictionary([
-            "N": .reference(appearance(draft.appearance, bounds: draft.bounds, geometry: geometry, to: &update, compress: compress)),
+            "N": .reference(appearance(draft.appearance, bounds: draft.bounds, geometry: geometry,
+                                      to: &update, imageReferences: &imageReferences, compress: compress)),
         ]))
         return update.add(.dictionary(annotation))
     }
 
     private static func appearance(
         _ draft: PDFAppearanceDraft, bounds: CGRect, geometry: PDFPageGeometry, to update: inout PDFUpdate,
-        compress: (Data) -> Data?
+        imageReferences: inout [PDFImageDraft: PDFReference], compress: (Data) -> Data?
     ) -> PDFReference {
         var images = PDFDictionary()
         for (name, image) in draft.images.sorted(by: { $0.key < $1.key }) {
-            images[name] = .reference(add(image, to: &update, compress: compress))
+            if let reference = imageReferences[image] {
+                images[name] = .reference(reference)
+            } else {
+                let reference = add(image, to: &update, compress: compress)
+                imageReferences[image] = reference
+                images[name] = .reference(reference)
+            }
         }
         let toUser = PDFSerializer.matrix(geometry.matrix)
         var resources = PDFDictionary()
