@@ -198,16 +198,12 @@ private final class EditableSetlist: NSObject, XMLParserDelegate {
 
     func parse(_ data: Data) throws -> ForScoreShare {
         let declaration = #"<?xml version="1.0" encoding="UTF-8" ?>"#
-        guard data.count <= 4 * 1024 * 1024, !data.contains(0),
+        guard data.count <= 4 * 1024 * 1024,
               data.starts(with: declaration.utf8) || data.starts(with: "<forScore".utf8),
-              data.range(of: Data("<!".utf8)) == nil, let text = String(data: data, encoding: .utf8) else {
-            throw ForScoreShare.invalid
-        }
-        // forScore writes literal "Cue & Pause" in its own editable placeholder.
-        let xml = text.replacingOccurrences(of: "& ", with: "&amp; ")
-        let parser = XMLParser(data: Data(xml.utf8))
-        parser.shouldResolveExternalEntities = false
-        parser.delegate = self
+              // forScore writes literal "Cue & Pause" in its own editable placeholder.
+              let parser = ImportXML.parser(data, delegate: self, normalize: {
+                  $0.replacingOccurrences(of: "& ", with: "&amp; ")
+              }) else { throw ForScoreShare.invalid }
         guard parser.parse(), parser.parserError == nil, depth == 0, let title else { throw ForScoreShare.invalid }
         return ForScoreShare(format: .editable, title: title, entries: entries)
     }

@@ -140,17 +140,11 @@ private final class WordReader: NSObject, XMLParserDelegate {
     private(set) var runs: [WordDocument.Run] = []
 
     func read(_ data: Data, as part: WordPart) throws {
-        // Reject declarations (including DTDs) before XMLParser sees any data.
-        guard !data.contains(0), data.range(of: Data("<!".utf8)) == nil,
-              String(data: data, encoding: .utf8) != nil else { throw invalidWordDocument }
+        guard let parser = ImportXML.parser(data, delegate: self) else { throw invalidWordDocument }
         self.part = part
         foundPart = false
-        let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = true
         parser.shouldReportNamespacePrefixes = part == .document
-        parser.shouldResolveExternalEntities = false
-        parser.externalEntityResolvingPolicy = .never
-        parser.delegate = self
         let success = parser.parse()
         try Task.checkCancellation()
         guard success, !failed, parser.parserError == nil, foundPart, stack.isEmpty else { throw invalidWordDocument }

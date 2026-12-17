@@ -94,6 +94,12 @@ enum ShareImportChecks {
         for invalid in ["../X.pdf", "/X.pdf", ".hidden.pdf", "X\\Y.pdf", "file:X.pdf", "a\u{0}.pdf", "X.txt"] {
             try rejects { try ForScoreShare.parse(ForScoreFile(pdf: pdf).data(filename: invalid, title: title)) }
         }
+        for byte: UInt8 in [0, 0xff] {
+            var malformed = editable
+            let cue = malformed.range(of: Data("Cue".utf8))!
+            malformed[cue.lowerBound] = byte
+            try rejects { try ForScoreShare.parse(malformed) }
+        }
         let badXML = [
             xml.replacingOccurrences(of: "score title", with: "unknown title"),
             xml.replacingOccurrences(of: "path=", with: "other="),

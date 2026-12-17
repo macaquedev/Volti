@@ -56,6 +56,7 @@ enum WordDocumentChecks {
         try reject(archive(full.replacingOccurrences(of: "<w:sectPr>", with: "<w:p/><w:sectPr>")))
         for invalid in [
             Data(), Data(repeating: 0, count: 2 * 1024 * 1024 + 1), data.dropLast(),
+            archive(textByte: 0), archive(textByte: 0xff),
             archive(extra: "word/document.xml"), archive(extra: "../notes"), archive(extra: "WORD/document.xml"),
             archive(method: 99), archive(flags: 1), archive(sizeDelta: -1), archive(sizeDelta: 1),
             archive(sizeDelta: 2 * 1024 * 1024), archive(corruptCRC: true), archive(extraCompressedByte: true),
@@ -92,7 +93,7 @@ enum WordDocumentChecks {
     private static func archive(_ xml: String = fixture, types: String = types, relationships: String = relationships,
                                 stored: Bool = false, descriptor: Bool = false, extra: String? = nil,
                                 method: Int = 8, flags: Int = 0, sizeDelta: Int = 0, corruptCRC: Bool = false,
-                                extraCompressedByte: Bool = false) -> Data {
+                                extraCompressedByte: Bool = false, textByte: UInt8? = nil) -> Data {
         func le16(_ n: Int) -> [UInt8] { [UInt8(truncatingIfNeeded: n), UInt8(truncatingIfNeeded: n >> 8)] }
         func le32(_ n: Int) -> [UInt8] { le16(n) + le16(n >> 16) }
         var files = [("[Content_Types].xml", types), ("_rels/.rels", relationships), ("word/document.xml", xml)]
@@ -100,8 +101,10 @@ enum WordDocumentChecks {
         var data = Data(), directory = Data()
         for (name, text) in files {
             let offset = data.count
-            let input = [UInt8](text.utf8)
+            var input = [UInt8](text.utf8)
             let document = name == "word/document.xml"
+            // Corrupt the XML text before computing a valid ZIP payload and checksum.
+            if document, let textByte { input[input.firstIndex(of: UInt8(ascii: "C"))!] = textByte }
             var payload = input
             if !stored {
                 var length = compressBound(uLong(input.count))

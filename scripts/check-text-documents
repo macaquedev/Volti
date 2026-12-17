@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-scripts/swiftc-zlib -swift-version 6 Sources/Volti/Import/{TextDocumentConverter,WordDocument,Inflate}.swift \
+scripts/swiftc-zlib -swift-version 6 Sources/Volti/Import/{ImportXML,TextDocumentConverter,WordDocument,Inflate}.swift \
     Tests/{TextDocumentChecks,WordDocumentChecks}.swift -o "$tmp/check"
 if [[ $# -eq 7 ]]; then
     "$tmp/check" "$7"

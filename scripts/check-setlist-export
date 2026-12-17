@@ -55,7 +55,7 @@ def score_fields(path):
 def check(tmp, reference=None):
     root = Path(__file__).resolve().parents[1]
     src = root / "Sources/Volti"
-    sources = [src / "Import" / (name + ".swift") for name in ("Gzip", "Gzip+Encode", "Inflate", "BinaryPlist", "ForScoreMetadata", "ForScoreBackup", "ForScoreButton", "ForScoreButton+MIDI", "ForScoreShare")]
+    sources = [src / "Import" / (name + ".swift") for name in ("ImportXML", "Gzip", "Gzip+Encode", "Inflate", "BinaryPlist", "ForScoreMetadata", "ForScoreBackup", "ForScoreButton", "ForScoreButton+MIDI", "ForScoreShare")]
     sources.append(src / "Storage/MusicalKey.swift")
     sources.append(src / "Settings/MIDICommand.swift")
     sources.append(src / "Audio/PitchPipeSetting.swift")
