@@ -409,6 +409,28 @@ extension LibraryModel {
         check(.metadata(.duration), [5, 0, 2, 4, 6, 1, 3])
     }
 
+    func checkFreshSiblings() {
+        let a = Score(id: 1, title: "A", lastOpenedAt: Date(timeIntervalSince1970: 1))
+        let b = Score(id: 2, title: "B", lastOpenedAt: Date(timeIntervalSince1970: 2))
+        updateIndexes([a, b])
+        setlists = [Setlist(id: 1, title: "Folder", isFolder: true),
+                    Setlist(id: 2, title: "Suite B", parentID: 1),
+                    Setlist(id: 3, title: "Suite A", parentID: 1),
+                    Setlist(id: 4, title: "Unplayed", parentID: 1),
+                    Setlist(id: 5, title: "Suite C", parentID: 1),
+                    Setlist(id: 6, title: "Suite outside", parentID: 99)]
+        setlistItems = [SetlistItem(setlistID: 2, scoreID: 2), SetlistItem(setlistID: 2, scoreID: 1),
+                        SetlistItem(setlistID: 3, scoreID: 1), SetlistItem(setlistID: 3, scoreID: 1),
+                        SetlistItem(setlistID: 4, scoreID: nil, placeholder: "Pause"), SetlistItem(setlistID: 4, scoreID: 99),
+                        SetlistItem(setlistID: 5, scoreID: 2), SetlistItem(setlistID: 6, scoreID: 2)]
+        precondition(setlists(in: nil, sort: .fresh).map(\.id) == [1, 6])
+        precondition(setlists(in: 1, sort: .fresh).map(\.id) == [4, 3, 2, 5])
+        var later = a
+        later.lastOpenedAt = .distantFuture
+        updateIndexes([later, b])
+        precondition(setlists(in: 1, sort: .fresh, matching: "suite").map(\.id) == [5, 2, 3])
+    }
+
     func checkIndependentOrders() {
         updateIndexes([Score(id: 1, title: "The Aria", lastOpenedAt: .now), Score(id: 2, title: "Bass")])
         setlists = [Setlist(id: 1, title: "The Aria"), Setlist(id: 2, title: "Bass"), Setlist(id: 3, title: "A Trio", parentID: 1)]
@@ -495,6 +517,7 @@ LibraryModel().checkFlatSetlists()
 LibraryModel().checkSortChoices()
 LibraryModel().checkSetlistMetadataOrder()
 LibraryModel().checkIndependentOrders()
+LibraryModel().checkFreshSiblings()
 LibraryModel().checkOrder()
 print("Passed live score payloads, stable ties, preference and locale invalidation, structural and ambiguous IDs")
 

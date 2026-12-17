@@ -25,13 +25,16 @@ extension LibraryModel {
         switch sort {
         case .manual, .alphabetical: return siblings
         case .fresh:
-            var played: [Int64: Date] = [:]
-            for item in setlistItems {
-                guard let date = score(id: item.scoreID)?.lastOpenedAt else { continue }
-                played[item.setlistID] = max(date, played[item.setlistID] ?? .distantPast)
+            // Only matching siblings contribute. Read the current score dates once
+            // per occurrence without scanning other folders or caching stale dates.
+            let dated = siblings.map { list in
+                var latest = Date.distantPast
+                for item in unsortedItems(in: list.id) {
+                    if let date = score(id: item.scoreID)?.lastOpenedAt { latest = max(latest, date) }
+                }
+                return (list, latest)
             }
-            func date(_ list: Setlist) -> Date { list.id.flatMap { played[$0] } ?? .distantPast }
-            return siblings.sorted { date($0) < date($1) }
+            return dated.sorted { $0.1 < $1.1 }.map { $0.0 }
         }
     }
 }
