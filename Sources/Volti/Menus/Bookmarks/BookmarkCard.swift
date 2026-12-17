@@ -1,3 +1,5 @@
+import Foundation
+import Observation
 import SwiftUI
 
 enum BookmarkKindMemory {
@@ -9,20 +11,31 @@ enum BookmarkKindMemory {
     }
 }
 
-struct BookmarkDraft: Identifiable {
-    let id = UUID()
+@MainActor
+@Observable
+final class BookmarkDraft: Identifiable {
+    nonisolated let id = UUID()
     let score: Score
     let pageCount: Int
-    var existing: PageBookmark?
+    private(set) var existing: PageBookmark?
     var title = ""
-    var startPage: Int
-    var endPage: Int?
+    var fromText: String
+    private(set) var isItem: Bool
+    // Keep the draft range when switching to Page and back. Only an Item
+    // exposes an end page for persistence.
+    private var itemEnd: String
+    var toText: String? { isItem ? itemEnd : nil }
+    private(set) var previewPage: Int
 
     init(score: Score, pageCount: Int, page: Int) {
         self.score = score
         self.pageCount = max(pageCount, 1)
-        startPage = page
-        endPage = BookmarkKindMemory.lastKindIsPage ? nil : page
+        existing = nil
+        let start = min(max(page, 0), self.pageCount - 1)
+        previewPage = start
+        fromText = String(start + 1)
+        itemEnd = String(start + 1)
+        isItem = !BookmarkKindMemory.lastKindIsPage
     }
 
     init(score: Score, pageCount: Int, bookmark: PageBookmark) {
@@ -30,92 +43,205 @@ struct BookmarkDraft: Identifiable {
         self.pageCount = max(pageCount, 1)
         existing = bookmark
         title = bookmark.title
-        startPage = bookmark.startPage
-        endPage = bookmark.endPage
+        previewPage = min(max(bookmark.startPage, 0), self.pageCount - 1)
+        fromText = String(bookmark.startPage + 1)
+        itemEnd = bookmark.endPage.map { String($0 + 1) } ?? ""
+        isItem = bookmark.isItem
+    }
+
+    var trimmedTitle: String { title.trimmingCharacters(in: .whitespacesAndNewlines) }
+    // SwiftUI may still read or commit the focused field as it disappears.
+    // Its binding must stay valid without turning a Page back into an Item.
+    var endField: String {
+        get { toText ?? "" }
+        set { if isItem { itemEnd = newValue } }
+    }
+    var startPage: Int? { pageIndex(fromText) }
+    var endPage: Int? { toText.flatMap(pageIndex) }
+
+    private func pageIndex(_ text: String) -> Int? {
+        guard let number = Int(text), (1...pageCount).contains(number) else { return nil }
+        return number - 1
+    }
+
+    func selectItem(_ item: Bool) {
+        guard item != isItem else { return }
+        isItem = item
+        if existing == nil { BookmarkKindMemory.lastKindIsPage = !item }
+    }
+
+    /// The arrows browse the PDF without changing the entered range.
+    func preview(_ page: Int) {
+        guard (0..<pageCount).contains(page) else { return }
+        previewPage = page
+    }
+
+    func selectPage(_ page: Int) {
+        guard (0..<pageCount).contains(page) else { return }
+        previewPage = page
+        if let endPage, endPage == startPage || endPage < page { itemEnd = String(page + 1) }
+        fromText = String(page + 1)
+    }
+
+    struct Issue {
+        let message: String
+        var title = false
+        var from = false
+        var to = false
+    }
+
+    var isValid: Bool { issue == nil }
+
+    var issue: Issue? {
+        if trimmedTitle.isEmpty { return Issue(message: "A title is required.", title: true) }
+        let from = Int(fromText) ?? 0
+        // New bookmarks still report an out-of-document To after switching
+        // to Page. Blank and reversed ranges only affect Item validation.
+        let to = isItem || existing == nil ? Int(itemEnd) ?? 0 : 0
+        if !isItem && from < 1 {
+            return Issue(message: "A “from” page number is required.", from: true)
+        }
+        if isItem && (from < 1 || to < 1) {
+            return Issue(message: "“From” and “To” fields can only contain positive numbers.",
+                         from: from < 1, to: to < 1)
+        }
+        if from > pageCount || to > pageCount {
+            return Issue(message: "Page numbers cannot be greater than the file’s page count.",
+                         from: from > pageCount, to: to > pageCount)
+        }
+        if isItem && to < from {
+            return Issue(message: "The last page is less than the first page.", from: true, to: true)
+        }
+        return nil
+    }
+
+    private(set) var isSaving = false
+    var saveError: String?
+
+    /// Claim the submission before creating the task. Save and + share this
+    /// gate, so a second tap cannot insert the same bookmark while awaiting SQL.
+    @discardableResult
+    func save(in store: CollectionsStore, addAnother: Bool, onSuccess: @escaping () -> Void) -> Task<Void, Never>? {
+        guard isValid, let start = startPage, !isSaving else { return nil }
+        guard let scoreID = score.id else {
+            saveError = "This score is no longer available."
+            return nil
+        }
+        let name = trimmedTitle
+        let end = endPage
+        isSaving = true
+        saveError = nil
+        return Task {
+            defer { isSaving = false }
+            do {
+                if let bookmark = existing {
+                    try await store.updateBookmark(bookmark, title: name, startPage: start, endPage: end)
+                } else {
+                    try await store.addBookmark(scoreID: scoreID, title: name, startPage: start, endPage: end)
+                }
+            } catch {
+                saveError = error.localizedDescription
+                return
+            }
+            if addAnother {
+                let next = existing == nil ? min((end ?? start) + 1, pageCount - 1) : 0
+                existing = nil
+                title = ""
+                fromText = String(next + 1)
+                itemEnd = fromText
+                previewPage = next
+            }
+            onSuccess()
+        }
     }
 }
 
 struct BookmarkCard: View {
-    @AppStorage("setting.bookmarkTextSearch") private var textSearch = true
+    @AppStorage(SearchCategory.bookmarkTextKey) private var textSearch = false
     @State private var matchingPages: [Int] = []
-    @State private var draft: BookmarkDraft
+    @State private var afterPlus = false
+    @Bindable var draft: BookmarkDraft
     @Environment(AppModel.self) private var app
     @Environment(ShellModel.self) private var shell
-    @FocusState private var titleFocused: Bool
-
-    init(draft: BookmarkDraft) {
-        _draft = State(initialValue: draft)
-    }
-
-    private var isItem: Bool { draft.endPage != nil }
-    private var trimmedTitle: String { draft.title.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var isValid: Bool { !trimmedTitle.isEmpty && (draft.endPage ?? draft.startPage) >= draft.startPage }
+    private enum Field { case title, from, to }
+    @FocusState private var focus: Field?
 
     var body: some View {
         VStack(spacing: 0) {
-            CardHeader(title: draft.existing == nil ? "New Bookmark" : "Edit Bookmark") {
-                CircleIconButton(symbol: "xmark", label: "Cancel", action: shell.dismissPanel)
+            CardHeader(title: draft.existing?.title ?? "New Bookmark", topInset: 10, horizontalInset: 10, height: 65) {
+                CircleIconButton(symbol: "xmark", label: "Cancel", iconSize: 22,
+                                 fill: Theme.panel.headerControl, action: shell.dismissPanel)
                     .accessibilityIdentifier("menu.bookmark.cancel")
             } trailing: {
-                if draft.existing == nil {
-                    CircleIconButton(symbol: "plus", label: "Save and Add Another", tint: isValid ? Theme.panel.primaryText : Theme.panel.disabledLabel) {
-                        saveAndContinue()
-                    }
-                    .disabled(!isValid)
-                    .accessibilityIdentifier("menu.bookmark.saveAndNew")
+                CircleIconButton(symbol: "plus", label: "Save and Add Another",
+                                 iconSize: 22, tint: draft.isValid ? Theme.panel.primaryText : Theme.panel.disabledText,
+                                 fill: Theme.panel.headerControl) {
+                    save(addAnother: true)
                 }
-                PillTextButton(title: "Save", isEnabled: isValid, isProminent: true) { saveAndClose() }
+                .disabled(!draft.isValid)
+                .background(Theme.panel.headerControl, in: Circle())
+                .accessibilityIdentifier("menu.bookmark.saveAndNew")
+                PillTextButton(title: "Save", isEnabled: draft.isValid, isProminent: true,
+                               disabledFill: Theme.panel.disabledAction) { save(addAnother: false) }
                     .accessibilityIdentifier("menu.bookmark.save")
             }
             kindPicker.padding(.top, 2)
-            fields.padding(.horizontal, 20).padding(.top, 18)
-            Spacer(minLength: 12)
-            preview
-            Spacer(minLength: 24)
+            fields.padding(.horizontal, 16).padding(.top, 10)
+            GeometryReader { geometry in
+                let height = max(0, min(300, geometry.size.height - 24, (geometry.size.width - 128) * 1.3))
+                if height > 0 {
+                    let bottom = min(50, max(0, geometry.size.height - height - 24))
+                    preview(size: CGSize(width: height * 23 / 30, height: height))
+                        .padding(.bottom, bottom)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
         }
-        .task(id: trimmedTitle) {
+        .disabled(draft.isSaving)
+        .alert("Could Not Save Bookmark", isPresented: Binding(
+            get: { draft.saveError != nil }, set: { if !$0 { draft.saveError = nil } }
+        )) { Button("OK", role: .cancel) {} } message: { Text(draft.saveError ?? "") }
+        .onChange(of: afterPlus) { _, active in
+            if active { focus = .title }
+        }
+        .onChange(of: draft.title) { if !draft.title.isEmpty { afterPlus = false } }
+        .task(id: draft.trimmedTitle) {
             matchingPages = []
-            let query = trimmedTitle
+            let query = draft.trimmedTitle
             guard textSearch, !query.isEmpty, draft.existing == nil else { return }
             try? await Task.sleep(for: .milliseconds(350))
             guard !Task.isCancelled else { return }
-            let results = await DocumentSearch.find(query, in: app.store.fileURL(for: draft.score))
-            guard !Task.isCancelled else { return }
+            guard let results = try? await DocumentSearch.find(query, in: app.store.pdfSource(for: draft.score)),
+                  !Task.isCancelled else { return }
             matchingPages = Set(results.map(\.page)).sorted()
         }
-        .task {
+        .task(id: draft.id) {
             try? await Task.sleep(for: .milliseconds(450))
-            titleFocused = true
+            guard !Task.isCancelled, focus == nil else { return }
+            focus = .title
         }
     }
 
     private var kindPicker: some View {
         HStack(spacing: 0) {
-            kindButton("Item", selected: isItem) {
-                draft.endPage = max(draft.startPage, draft.endPage ?? draft.startPage)
-                remember(isPage: false)
-            }
-            kindButton("Page", selected: !isItem) {
-                draft.endPage = nil
-                remember(isPage: true)
+            kindButton("Item", selected: draft.isItem) { draft.selectItem(true) }
+            kindButton("Page", selected: !draft.isItem) {
+                if focus == .to { focus = .from }
+                draft.selectItem(false)
             }
         }
         .padding(3)
-        .background(Theme.panel.recessed, in: Capsule())
+        .background(Theme.panel.selectedRow, in: Capsule())
+        .overlay(Capsule().strokeBorder(Theme.panel.controlOutline))
         .accessibilityIdentifier("menu.bookmark.kind")
-    }
-
-    private func remember(isPage: Bool) {
-        if draft.existing == nil { BookmarkKindMemory.lastKindIsPage = isPage }
     }
 
     private func kindButton(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.panel.primaryText)
-                .padding(.horizontal, 12)
-                .frame(height: 36)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(selected ? Theme.panel.sidebar : Theme.panel.primaryText)
+                .frame(width: 45, height: 32)
                 .background(selected ? Theme.panel.accent : Color.clear, in: Capsule())
         }
         .buttonStyle(.plain)
@@ -126,32 +252,36 @@ struct BookmarkCard: View {
     private static let itemNote = "No errors. This will create a virtual score in your library from the specified pages. The original PDF file will not be affected."
 
     private var fields: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .bottom, spacing: 10) {
+        let issue = draft.issue
+        return VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .bottom, spacing: 8) {
                 labelled("Title:") {
                     TextField("", text: $draft.title)
-                        .focused($titleFocused)
-                        .font(.system(size: 17))
+                        .focused($focus, equals: .title)
+                        .font(.system(size: 15))
                         .foregroundStyle(Theme.panel.primaryText)
-                        .padding(.horizontal, 10)
-                        .frame(height: 44)
-                        .background(Theme.panel.inset)
+                        .padding(.horizontal, 6)
+                        .frame(height: 34)
+                        .background { fieldBackground }
+                        .overlay(alignment: .topTrailing) { errorDot(issue?.title == true && focus != .title && !afterPlus) }
                         .accessibilityIdentifier("menu.bookmark.title")
                 }
-                labelled(draft.endPage == nil ? "Page:" : "From:") { pageField(Binding(get: { draft.startPage }, set: setStart), identifier: "from") }
-                    .frame(width: 66)
-                if let end = draft.endPage {
+                labelled(draft.isItem ? "From:" : "Page:") {
+                    pageField($draft.fromText, field: .from, invalid: issue?.from == true)
+                }
+                .frame(width: 50)
+                if draft.isItem {
                     labelled("To:") {
-                        pageField(Binding(get: { end }, set: { draft.endPage = clamp($0) }), identifier: "to")
+                        pageField($draft.endField, field: .to, invalid: issue?.to == true)
                     }
-                    .frame(width: 66)
+                    .frame(width: 50)
                 }
             }
             if !matchingPages.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack {
                         ForEach(matchingPages, id: \.self) { page in
-                            Button("Page \(page + 1)") { setStart(page) }
+                            Button("Page \(page + 1)") { draft.selectPage(page) }
                                 .buttonStyle(.bordered)
                                 .accessibilityIdentifier("menu.bookmark.match.\(page + 1)")
                         }
@@ -159,94 +289,78 @@ struct BookmarkCard: View {
                 }
                 .frame(height: 40)
             }
-            if trimmedTitle.isEmpty {
-                Text("A title is required.").font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
-            } else if let end = draft.endPage, end < draft.startPage {
-                Text("The last page must come after the first.").font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
-            } else {
-                Text(draft.endPage == nil ? Self.pageNote : Self.itemNote)
-                    .font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
-            }
+            Text(afterPlus ? " " : issue?.message ?? (draft.isItem ? Self.itemNote : Self.pageNote))
+                .font(.system(size: 15)).foregroundStyle(Theme.panel.primaryText)
+                .frame(minHeight: 36, alignment: .topLeading)
+        }
+    }
+
+    private var fieldBackground: some View {
+        let shape = RoundedRectangle(cornerRadius: 4)
+        return shape.fill(Theme.panel.inset)
+            .overlay(shape.strokeBorder(Theme.panel.hairline, lineWidth: 0.5))
+    }
+
+    @ViewBuilder
+    private func errorDot(_ invalid: Bool) -> some View {
+        if invalid {
+            Circle().fill(.red).frame(width: 14, height: 14)
+                .offset(x: 3, y: -5).allowsHitTesting(false)
         }
     }
 
     private func labelled<Field: View>(_ label: String, @ViewBuilder field: () -> Field) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label).font(.system(size: 13)).foregroundStyle(Theme.panel.secondaryText)
             field()
         }
     }
 
-    private func pageField(_ page: Binding<Int>, identifier: String) -> some View {
-        TextField("", value: Binding(get: { page.wrappedValue + 1 }, set: { page.wrappedValue = $0 - 1 }), format: .number)
+    private func pageField(_ text: Binding<String>, field: Field, invalid: Bool) -> some View {
+        TextField("", text: text)
+            .focused($focus, equals: field)
             .keyboardType(.numberPad)
-            .font(.system(size: 17))
+            .font(.system(size: 15))
             .foregroundStyle(Theme.panel.primaryText)
-            .padding(.horizontal, 10)
-            .frame(height: 44)
-            .background(Theme.panel.inset)
-            .accessibilityIdentifier("menu.bookmark.\(identifier)")
+            .padding(.horizontal, 6)
+            .frame(height: 34)
+            .background { fieldBackground }
+            .overlay(alignment: .topTrailing) { errorDot(invalid) }
+            .accessibilityIdentifier(field == .from ? "menu.bookmark.from" : "menu.bookmark.to")
     }
 
-    private var preview: some View {
-        HStack(spacing: 40) {
-            Button { setStart(draft.startPage - 1) } label: {
-                Image(systemName: "chevron.left").font(.system(size: 26, weight: .medium))
-                    .foregroundStyle(draft.startPage > 0 ? Theme.panel.accent : Theme.panel.disabledText)
+    private func preview(size: CGSize) -> some View {
+        HStack(spacing: 18) {
+            Button { draft.preview(draft.previewPage - 1) } label: {
+                Image(systemName: "chevron.left").font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(draft.previewPage > 0 ? Theme.panel.accent : Theme.panel.disabledText)
                     .frame(width: 44, height: 60)
             }
             .buttonStyle(.plain)
-            .disabled(draft.startPage == 0)
+            .disabled(draft.previewPage == 0)
             .accessibilityLabel("Previous page")
-            PageThumbnail(score: draft.score, page: draft.startPage, size: CGSize(width: 230, height: 300))
+            PageThumbnail(score: draft.score, page: draft.previewPage, size: size, showsAnnotations: true)
                 .shadow(color: Theme.shadow.opacity(0.4), radius: 4)
-            Button { setStart(draft.startPage + 1) } label: {
-                Image(systemName: "chevron.right").font(.system(size: 26, weight: .medium))
-                    .foregroundStyle(draft.startPage < draft.pageCount - 1 ? Theme.panel.accent : Theme.panel.disabledText)
+            Button { draft.preview(draft.previewPage + 1) } label: {
+                Image(systemName: "chevron.right").font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(draft.previewPage < draft.pageCount - 1 ? Theme.panel.accent : Theme.panel.disabledText)
                     .frame(width: 44, height: 60)
             }
             .buttonStyle(.plain)
-            .disabled(draft.startPage >= draft.pageCount - 1)
+            .disabled(draft.previewPage >= draft.pageCount - 1)
             .accessibilityLabel("Next page")
         }
     }
 
-    private func clamp(_ page: Int) -> Int { min(max(page, 0), draft.pageCount - 1) }
-
-    private func setStart(_ page: Int) {
-        let start = clamp(page)
-        if let end = draft.endPage, end == draft.startPage || end < start { draft.endPage = start }
-        draft.startPage = start
-    }
-
-    private func persist() {
-        guard isValid, let scoreID = draft.score.id else { return }
-        let collections = app.collections
-        let value = draft
-        let title = trimmedTitle
-        Task {
-            if var existing = value.existing {
-                existing.title = title
-                existing.startPage = value.startPage
-                existing.endPage = value.endPage
-                try? await collections.updateBookmark(existing)
+    private func save(addAnother: Bool) {
+        draft.save(in: app.collections, addAnother: addAnother) {
+            guard case .bookmark(let current) = shell.panels.panel, current.id == draft.id else { return }
+            if addAnother {
+                matchingPages = []
+                afterPlus = true
             } else {
-                try? await collections.addBookmark(scoreID: scoreID, title: title, startPage: value.startPage, endPage: value.endPage)
+                shell.dismissPanel()
             }
         }
-    }
-
-    private func saveAndClose() {
-        persist()
-        shell.dismissPanel()
-    }
-
-    private func saveAndContinue() {
-        persist()
-        let next = clamp((draft.endPage ?? draft.startPage) + 1)
-        draft.title = ""
-        draft.startPage = next
-        if draft.endPage != nil { draft.endPage = next }
-        titleFocused = true
     }
 }

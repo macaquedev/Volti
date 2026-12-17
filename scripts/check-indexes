@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Exercise the index browser, delimited text parser and mapper without a library.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+src=Sources/Volti
+{
+    echo 'import Foundation'
+    sed -n '/^struct DiskFile:/,/^}/p' "$src/Storage/ScoreScanner.swift"
+    sed -n '/^struct BookmarkIndexEntry:/,/^}/p' "$src/Collections/Setlist.swift"
+    echo 'enum SettingsKeys { static let ignoreArticles = "ignoreArticles" }'
+    echo 'struct Score { let title: String }'
+} >"$tmp/Models.swift"
+swiftc -whole-module-optimization -swift-version 6 "$tmp/Models.swift" "$src/Import/DelimitedText.swift" \
+    "$src/Library/SortKey.swift" "$src/Menus/Bookmarks/BookmarkIndex.swift" \
+    Tests/IndexBrowserChecks.swift Tests/IndexChecks.swift -o "$tmp/check"
+"$tmp/check"

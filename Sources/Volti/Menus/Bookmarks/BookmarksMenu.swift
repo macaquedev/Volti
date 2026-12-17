@@ -5,37 +5,53 @@ struct BookmarksMenu: View {
     @Environment(ShellModel.self) private var shell
     @Environment(TabsModel.self) private var tabs
     @Environment(LibraryModel.self) private var library
+    @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     @State private var query = ""
     @State private var findRevealed = false
     @AppStorage("bookmarks.allFlags") private var allFlags = false
+    @AppStorage("setting.itemMetadata") private var itemMetadata = RowMetadata.items
     @State private var pendingFlagDeletion: [PageFlag] = []
     @State private var isEditing = false
-    @State private var selection = Set<Int64>()
-    @State private var tocEntries: [TocEntry] = []
+    @State private var selection = ScoreSelection()
+    @State private var toc: (document: AnnotationDocument, entries: [TocEntry])?
+    @State private var importingIndexes = false
+    @State private var pendingOutline: AnnotationDocument?
+    @State private var filtering = false
+
+    private var tocDocument: AnnotationDocument? {
+        guard let score = document, let id = score.id else { return nil }
+        return AnnotationDocument(scoreID: id, sha256: score.sha256, addedAt: score.addedAt)
+    }
+
+    // A docked sidebar can outlive the active score.
+    private var tocEntries: [TocEntry] {
+        guard let toc, toc.document == tocDocument else { return [] }
+        return toc.entries
+    }
 
     private var state: BookmarksMenuState { shell.bookmarksMenu }
     private var model: ReaderModel? { tabs.active }
 
+    // Bookmark coordinates, flags and the table of contents belong to the
+    // physical score even when the active tab displays only a range of it.
+    private var document: Score? { model.flatMap { library.document(for: $0.score) } }
+
     private var bookmarks: [PageBookmark] {
-        let all = library.bookmarks(for: model?.score.id)
-        let filtered = query.isEmpty ? all : all.filter { $0.title.localizedCaseInsensitiveContains(query) }
-        switch state.sort {
-        case .page: return filtered
-        case .title: return filtered.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        }
+        state.visible(library.bookmarks(for: document?.id), query: query,
+                      ignoreArticles: library.ignoreArticles, filter: library.scoreFilter(state.filter),
+                      entry: library.entry(for:))
     }
 
     private var flags: [PageFlag] {
-        let source = allFlags ? library.flags : library.flags(for: model?.score.id)
-        return source.filter { flag in
+        let source = allFlags ? library.flags : library.flags(for: document?.id)
+        let filtered = source.filter { flag in
             guard let score = library.score(id: flag.scoreID) else { return false }
             return query.isEmpty || "Page \(flag.page + 1)".localizedCaseInsensitiveContains(query)
                 || (allFlags && score.title.localizedCaseInsensitiveContains(query))
-        }.sorted { lhs, rhs in
-            let left = library.score(id: lhs.scoreID)?.title ?? ""
-            let right = library.score(id: rhs.scoreID)?.title ?? ""
-            let order = left.localizedStandardCompare(right)
-            if order != .orderedSame { return order == .orderedAscending }
+        }
+        return SortKey.ordered(filtered, ignoreArticles: library.ignoreArticles, by: {
+            library.score(id: $0.scoreID)?.title ?? ""
+        }) { lhs, rhs in
             return lhs.scoreID == rhs.scoreID ? lhs.page < rhs.page : lhs.scoreID < rhs.scoreID
         }
     }
@@ -45,7 +61,11 @@ struct BookmarksMenu: View {
     private var flagSymbol: String { flagged ? "flag.fill" : "flag" }
 
     private var indexes: [TocEntry] {
-        query.isEmpty ? tocEntries : tocEntries.filter { $0.label.localizedCaseInsensitiveContains(query) }
+        let rows = query.isEmpty ? tocEntries : tocEntries.filter { $0.label.localizedCaseInsensitiveContains(query) }
+        switch state.tocSort {
+        case .page, .tempo: return rows.sorted { $0.page < $1.page }
+        case .title: return SortKey.ordered(rows, ignoreArticles: library.ignoreArticles, by: \.label)
+        }
     }
 
     var body: some View {
@@ -54,41 +74,108 @@ struct BookmarksMenu: View {
             SidebarTopBar(identifier: "bookmarks", isEditing: state.segment == .indexes ? nil : $isEditing) {
                 if isEditing { editActions } else { moreActions }
             }
-            List {
-                VStack(alignment: .leading, spacing: 16) {
-                    SidebarTitle(title: state.segment.title)
-                    if !isEditing && (findRevealed || !query.isEmpty) { FindField(text: $query, identifier: "menu.bookmarks.find") }
-                    IconSegmentBar(items: BookmarksSegment.items, selection: $state.segment)
+            .overlay(alignment: .leading) {
+                if app.isSecondaryWindow && state.segment != .indexes {
+                    CircleIconButton(symbol: state.segment == .flags ? flagSymbol : "plus",
+                                     label: state.segment == .flags ? flagTitle : "New Bookmark",
+                                     iconSize: 22, fill: Theme.panel.floatingControl, action: add)
+                        .disabled(model == nil)
+                        .padding(.leading, 10)
                 }
-                .padding(.top, 4)
-                .padding(.bottom, 10)
-                .padding(.trailing, 20)
-                .listRowSeparator(.hidden)
-                .panelListRow(insetLeading: 20)
+            }
+            .offset(y: app.isSecondaryWindow ? -4 : 0)
+            List {
+                menuHeader
+                    .id(FindAnchor.top)
+                    .padding(.trailing, 20)
+                    .listRowSeparator(.hidden)
+                    .panelListRow(insetLeading: 20)
 
                 switch state.segment {
                 case .bookmarks: bookmarkRows
-                case .flags: ForEach(flags) { flagRow($0) }
-                case .indexes: ForEach(indexes) { indexRow($0) }
+                case .flags: flagRows
+                case .indexes:
+                    if state.layout == .grid, let document {
+                        grid(indexes) { entry in
+                            BookmarkTile(document: document, page: entry.page, title: entry.label)
+                                .rowAction { jump(to: entry.page) }
+                                .accessibilityIdentifier("menu.bookmarks.toc.\(entry.page + 1)")
+                        }
+                    } else {
+                        ForEach(indexes) { indexRow($0) }
+                    }
                 }
-                Color.clear.frame(height: 72).listRowSeparator(.hidden).panelListRow()
             }
             .darkPanelList()
             .revealsFindOnPull($findRevealed)
+            .menuFind(isEditing ? nil : .bookmarks, reveal: $findRevealed)
+            .contentMargins(.bottom, app.isSecondaryWindow ? 0 : 18, for: .scrollContent)
+
+            // The list can intercept taps at the edges of floating controls.
+            // Keep its scrolling surface above the toolbar's hit targets.
+            if !app.isSecondaryWindow { bottomBar.padding(.top, 10) }
         }
-        .overlay(alignment: .bottom) { bottomBar }
-        .onChange(of: state.segment) { isEditing = false; query = "" }
+        .nestedCard(isPresented: $filtering, height: 660, backdrop: Theme.panel.scrim) {
+            SetlistFiltersCard(target: .picker($state.filter))
+        }
+        .onChange(of: state.segment) {
+            isEditing = false
+            query = ""
+            if state.segment == .indexes { findRevealed = true }
+        }
+        .background {
+            // PanelPrompt clears the binding before calling submit.
+            let target = pendingOutline
+            PanelPrompt(isPresented: Binding(
+                get: { pendingOutline != nil }, set: { if !$0 { pendingOutline = nil } }
+            ), title: "This will search the current PDF file for a table of contents, and import items that can be used as bookmarks. Would you like to continue?",
+                        action: "Import", style: .actionSheet, centerInWindow: true) { _ in
+                if let target { importIndexes(for: target) }
+            }
+            .allowsHitTesting(false)
+        }
         .confirmationDialog("Clear Flags", isPresented: Binding(
             get: { !pendingFlagDeletion.isEmpty }, set: { if !$0 { pendingFlagDeletion = [] } }
         ), titleVisibility: .visible, presenting: pendingFlagDeletion) { doomed in
             Button("Remove \(doomed.count) Flags", role: .destructive) { deleteFlags(doomed) }
             Button("Cancel", role: .cancel) {}
         }
-        .onChange(of: isEditing) { if !isEditing { selection = [] } }
-        .task(id: model?.score.id) {
-            guard let score = model?.score else { tocEntries = []; return }
-            tocEntries = await TableOfContents.load(url: app.store.fileURL(for: score))
+        .onChange(of: isEditing) { if !isEditing { selection = ScoreSelection() } }
+        .onChange(of: document?.id) { isEditing = false; selection = ScoreSelection() }
+        .onChange(of: library.membership.activeID) { selection = ScoreSelection() }
+        .task(id: tocDocument) {
+            guard let score = document, let identity = tocDocument else { toc = nil; return }
+            let entries = await TableOfContents.load(source: app.store.documentSource(for: score))
+            guard !Task.isCancelled, tocDocument == identity else { return }
+            toc = (identity, entries)
         }
+    }
+
+    private var sectioned: Bool {
+        state.segment == .flags || (state.segment == .bookmarks && state.sort == .title)
+    }
+
+    private var menuHeader: some View {
+        @Bindable var state = state
+        let secondary = app.isSecondaryWindow
+        let subtitle = library.activeLibrary?.title
+
+        return VStack(alignment: .leading, spacing: secondary ? 9 : 0) {
+            // SidebarTitle overlays the library name. Reserve its space before Find
+            // or the segment bar, including while editing hides Find.
+            SidebarTitle(title: SegmentTextLayout.title(state.segment.title), subtitle: subtitle)
+                .padding(.bottom, secondary ? 0 : subtitle == nil ? 8 : 24)
+            if !isEditing && (secondary || findRevealed || !query.isEmpty) {
+                FindField(text: $query, identifier: "menu.bookmarks.find", glass: secondary)
+                    .padding(.bottom, secondary ? 0 : 10)
+            }
+            if !secondary {
+                IconSegmentBar(items: BookmarksSegment.items, selection: $state.segment)
+                    .padding(.top, 10)
+            }
+        }
+        .padding(.top, secondary ? 4 : subtitle == nil ? 5 : 8.5)
+        .padding(.bottom, secondary ? 10 : sectioned ? 2 : 8)
     }
 
     // MARK: Rows
@@ -96,21 +183,55 @@ struct BookmarksMenu: View {
     @ViewBuilder
     private var bookmarkRows: some View {
         if state.sort == .title {
-            ForEach(bookmarkSections, id: \.letter) { section in
+            // Localized order can interleave initials (Air, Ändante, Apple).
+            // Use the first row of each run so repeated headers have distinct IDs.
+            ForEach(bookmarkSections, id: \.rows.first?.id) { section in
                 Section {
-                    ForEach(section.rows) { bookmarkRow($0) }
+                    bookmarkItems(section.rows)
                 } header: {
-                    PanelSectionHeader(title: section.letter, size: 16)
-                        .padding(.leading, 20)
-                        .padding(.top, 6)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Theme.panel.sidebar)
-                        .listRowInsets(EdgeInsets())
+                    PanelSectionHeader(title: section.letter, size: 17)
+                        .padding(.top, -7)
+                        .padding(.bottom, 7)
+                        .panelSectionHeader(leading: 20, background: Theme.panel.sidebar)
                 }
             }
         } else {
-            ForEach(bookmarks) { bookmarkRow($0) }
+            bookmarkItems(bookmarks)
         }
+    }
+
+    private func grid<Row: Identifiable, Cell: View>(_ rows: [Row], @ViewBuilder cell: @escaping (Row) -> Cell) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 2), spacing: 20) {
+            ForEach(rows, content: cell)
+        }
+        .padding(.horizontal, 30)
+        .padding(.top, sectioned ? 16 : 18)
+        .listRowSeparator(.hidden)
+        .panelListRow()
+    }
+
+    @ViewBuilder
+    private func bookmarkItems(_ rows: [PageBookmark]) -> some View {
+        if state.layout == .grid, let document {
+            grid(rows) { bookmark in
+                BookmarkTile(document: document, page: bookmark.startPage, title: bookmark.title,
+                             subtitle: bookmark.isItem ? library.entry(for: bookmark)?.composer : nil,
+                             current: bookmark.id != nil && model?.score.bookmarkID == bookmark.id,
+                             selected: isEditing ? selection.contains(bookmark.id) : nil,
+                             bookmark: bookmark, edit: { edit([bookmark]) })
+                    .rowAction { activate(bookmark) }
+                    .accessibilityIdentifier("menu.bookmarks.row.\(bookmark.title)")
+                    .pageContextMenu(score: document, page: bookmark.startPage, in: app) {
+                        if !isEditing { actions(for: [bookmark]) }
+                    }
+            }
+        } else {
+            ForEach(rows) { bookmarkRow($0) }
+        }
+    }
+
+    private func activate(_ bookmark: PageBookmark) {
+        if isEditing { selection.toggle(bookmark.id) } else { open(bookmark) }
     }
 
     private var bookmarkSections: [(letter: String, rows: [PageBookmark])] {
@@ -124,59 +245,119 @@ struct BookmarksMenu: View {
     }
 
     private func bookmarkRow(_ bookmark: PageBookmark) -> some View {
-        let isSelected = bookmark.id.map(selection.contains) ?? false
+        let isSelected = selection.contains(bookmark.id)
+        let entry = library.entry(for: bookmark)
+        let details = ScoreRowDetails(bookmark: bookmark, entry: entry, visible: itemMetadata)
+        let active = bookmark.id != nil && model?.score.bookmarkID == bookmark.id
         return HStack(spacing: 14) {
-            Button {
-                if isEditing { toggle(bookmark.id) }
-                else {
-                    RecentBookmarks.record(bookmark)
-                    jump(to: bookmark.startPage)
-                }
-            } label: {
+            Button { activate(bookmark) } label: {
                 HStack(spacing: 14) {
                     if isEditing { SelectionCircle(isSelected: isSelected) }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(bookmark.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
-                        Text(bookmark.pageDescription).font(.system(size: 13)).foregroundStyle(Theme.panel.secondaryText)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(bookmark.title).font(.system(size: 17))
+                            .foregroundStyle(active ? Theme.panel.accent : Theme.panel.primaryText)
+                        Text(details.subtitle).font(.system(size: 15))
+                            .foregroundStyle(active ? Theme.panel.accent : Theme.panel.secondaryText)
+                        ScoreBadgeLine(badges: details.badges)
                     }
                     .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                     Spacer(minLength: 4)
                 }
-                .padding(.vertical, 8)
+                .padding(.vertical, details.badges.isEmpty ? 7 : 6)
+                .frame(minHeight: details.minimumHeight)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("menu.bookmarks.row.\(bookmark.title)")
             if !isEditing {
-                InfoButton(symbol: bookmark.isItem ? "bookmark.circle" : "location.circle", identifier: "menu.bookmarks.edit") { edit(bookmark) }
+                InfoButton(symbol: bookmark.isItem ? "bookmark.circle" : "location.circle", identifier: "menu.bookmarks.edit") { edit([bookmark]) }
             }
         }
         .panelListRow(insetLeading: 20)
-        .padding(.trailing, 20)
-        .swipeActions(edge: .trailing) {
-            Button("Delete", systemImage: "trash", role: .destructive) { deleteBookmarks([bookmark]) }
+        .padding(.trailing, 11)
+        .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] - 20 }
+        .scoreSwipeActions(for: entry, in: app, enabled: !isEditing, addID: "menu.bookmarks.add") {
+            deleteBookmarks([bookmark])
         }
-        .pageContextMenu(score: model?.score, page: bookmark.startPage) {
-            if !isEditing {
-                Button("New Tab", systemImage: "plus.square.on.square") { openInTab(bookmark) }
-                Button("Edit", systemImage: "info.circle") { edit(bookmark) }
-                Button("Delete", systemImage: "trash", role: .destructive) { deleteBookmarks([bookmark]) }
+        .pageContextMenu(score: document, page: bookmark.startPage, in: app) {
+            if !isEditing { actions(for: [bookmark]) }
+        }
+    }
+
+    private enum Destination { case current, tab, window }
+
+    private func open(_ bookmark: PageBookmark, in destination: Destination = .current) {
+        guard let model, let document, bookmark.scoreID == document.id,
+              library.bookmarks(for: document.id).contains(bookmark) else { return }
+        let target: Score
+        let page: Int
+        if bookmark.isItem {
+            guard let entry = library.entry(for: bookmark), entry.isItemBookmark else { return }
+            target = entry
+            page = 0
+        } else {
+            target = document
+            page = bookmark.startPage
+        }
+        RecentBookmarks.record(bookmark)
+        switch destination {
+        case .current:
+            if model.score.id == target.id { jump(to: bookmark.startPage) }
+            else { app.open(target, startPage: page) }
+        case .tab:
+            if model.score.id == target.id {
+                app.open(target, playback: model.queue, inNewTab: true, startPage: page)
+            } else {
+                app.open(target, inNewTab: true, startPage: page)
+            }
+        case .window:
+            if model.score.id == target.id {
+                app.openWindow(model.queue.current, playback: model.queue, startPage: page)
+            } else {
+                app.openWindow(target, startPage: page)
             }
         }
     }
 
-    private func openInTab(_ bookmark: PageBookmark) {
-        guard let model else { return }
-        RecentBookmarks.record(bookmark)
-        app.open(model.score, queue: model.queue.items, position: model.queue.index,
-                 inNewTab: true, startPage: bookmark.startPage)
+    @ViewBuilder
+    private var flagRows: some View {
+        let rows = flags
+        if !rows.isEmpty {
+            Section {
+                if state.layout == .grid {
+                    grid(rows) { flag in
+                        if let score = library.score(id: flag.scoreID) {
+                            let page = "Page \(flag.page + 1)"
+                            BookmarkTile(document: score, page: flag.page, title: allFlags ? score.title : page,
+                                         subtitle: allFlags ? page : nil,
+                                         selected: isEditing ? selection.contains(flag.id) : nil)
+                                .rowAction { activate(flag) }
+                                .accessibilityIdentifier("menu.bookmarks.flag.\(flag.page + 1)")
+                        }
+                    }
+                } else {
+                    ForEach(rows) { flagRow($0) }
+                }
+            } header: {
+                Image(systemName: "flag.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Theme.panel.secondaryText)
+                    .offset(y: -5)
+                    .panelSectionHeader(leading: 20, background: Theme.panel.sidebar)
+            }
+        }
+    }
+
+    private func activate(_ flag: PageFlag) {
+        if isEditing { selection.toggle(flag.id) }
+        else if flag.scoreID == document?.id { jump(to: flag.page) }
+        else if let score = library.score(id: flag.scoreID) { app.open(score, startPage: flag.page) }
     }
 
     private func flagRow(_ flag: PageFlag) -> some View {
-        let isSelected = flag.id.map(selection.contains) ?? false
+        let isSelected = selection.contains(flag.id)
         return HStack(spacing: 14) {
             if isEditing { SelectionCircle(isSelected: isSelected) }
-            Image(systemName: "flag.fill").foregroundStyle(Theme.panel.accent).frame(width: 24)
             VStack(alignment: .leading, spacing: 2) {
                 if allFlags, let score = library.score(id: flag.scoreID) {
                     Text(score.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
@@ -188,18 +369,18 @@ struct BookmarksMenu: View {
             .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             Spacer()
         }
-        .frame(minHeight: 52)
+        .frame(minHeight: 56)
         .contentShape(Rectangle())
-        .rowAction {
-            if isEditing { toggle(flag.id) }
-            else if flag.scoreID == model?.score.id { jump(to: flag.page) }
-            else if let score = library.score(id: flag.scoreID) { app.open(score, startPage: flag.page) }
-        }
+        .rowAction { activate(flag) }
         .accessibilityIdentifier("menu.bookmarks.flag.\(flag.page + 1)")
         .panelListRow(insetLeading: 20)
         .padding(.trailing, 20)
+        .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] - 20 }
         .swipeActions(edge: .trailing) {
-            Button("Remove", systemImage: "flag.slash", role: .destructive) { deleteFlags([flag]) }
+            Button { deleteFlags([flag]) } label: {
+                PanelActionLabel("Unflag Page", systemImage: "flag.slash")
+            }
+            .tint(Theme.panel.removeAction)
         }
     }
 
@@ -226,134 +407,151 @@ struct BookmarksMenu: View {
     private var moreActions: some View {
         @Bindable var state = state
         if state.segment == .flags {
-            Picker("Show Flags", selection: $allFlags) {
-                Text("Current Score").tag(false)
-                Text("All Scores").tag(true)
-            }
-            .pickerStyle(.inline)
-        } else if state.segment == .bookmarks {
+            MenuChoice(title: "Current Score", symbol: "flag", value: false, selection: $allFlags)
+            MenuChoice(title: "All Scores", symbol: "flag.2.crossed", value: true, selection: $allFlags)
+        } else {
             Section("Sorting") {
-                Picker("Sorting", selection: $state.sort) {
-                    ForEach(BookmarkSort.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                ForEach(BookmarkSort.allCases) { sort in
+                    if state.segment == .bookmarks || sort != .tempo {
+                        MenuChoice(title: sort.title, symbol: sort.symbol, value: sort,
+                                   selection: state.segment == .indexes ? $state.tocSort : $state.sort)
+                    }
                 }
-                .pickerStyle(.inline)
+            }
+            if state.segment == .bookmarks {
+                FiltersMenuSection(isActive: state.filter.isActive, identifier: "menu.bookmarks.filters") {
+                    filtering = true
+                } reset: {
+                    state.filter = SetlistContentFilter()
+                }
             }
         }
-        Section {
-            Button(flagTitle, systemImage: flagSymbol) { flagCurrentPage() }
-                .disabled(model == nil)
-        }
+        LayoutMenuSection(selection: $state.layout)
     }
 
     @ViewBuilder
     private var editActions: some View {
         Section {
             Button("Select All", systemImage: "checkmark.circle") {
-                selection = Set(state.segment == .flags ? flags.compactMap(\.id) : bookmarks.compactMap(\.id))
+                if state.segment == .flags { selection.selectAll(flags) }
+                else { selection.selectAll(bookmarks) }
             }
-            Button("Select None", systemImage: "circle") { selection = [] }
+            Button("Select None", systemImage: "circle") { selection = ScoreSelection() }
         }
-        if state.segment == .bookmarks { bookmarkActions }
-        Section {
-            Button("Delete", systemImage: "trash", role: .destructive) {
-                if state.segment == .flags {
-                    deleteFlags(flags.filter { $0.id.map(selection.contains) ?? false })
-                } else {
-                    deleteBookmarks(bookmarks.filter { $0.id.map(selection.contains) ?? false })
+        if state.segment == .flags {
+            Section {
+                Button("Delete", systemImage: "trash", role: .destructive) {
+                    if let chosen = selection.completeSelection(in: flags) { deleteFlags(chosen) }
                 }
+                .disabled(selection.isEmpty)
             }
-            .disabled(selection.isEmpty)
+        } else if state.segment == .bookmarks {
+            bookmarkActions
         }
-    }
-
-    private var selectedBookmarks: [PageBookmark] {
-        bookmarks.filter { $0.id.map(selection.contains) ?? false }
     }
 
     @ViewBuilder
     private var bookmarkActions: some View {
-        let chosen = selectedBookmarks
-        let fileURL = model.map { app.store.fileURL(for: $0.score) }
-        Section {
-            Button("New Tab", systemImage: "plus.square.on.square") {
-                if let first = chosen.first { openInTab(first) }
-            }
-            .disabled(chosen.isEmpty || model == nil)
+        if let chosen = selection.completeSelection(in: bookmarks) {
+            actions(for: chosen)
         }
-        Section {
-            if let fileURL {
-                ShareLink(item: fileURL) { Label("Share", systemImage: "square.and.arrow.up") }
+    }
+
+    @ViewBuilder
+    private func actions(for chosen: [PageBookmark]) -> some View {
+        let entries = chosen.compactMap { library.entry(for: $0) }
+        let cloneDocument = tocDocument
+        let cloneLibrary = library.membership.activeID
+        let available = !chosen.isEmpty && entries.count == chosen.count
+        if chosen.count <= 1 {
+            Section {
+                if !app.isSecondaryWindow {
+                    Button("New Tab", systemImage: "plus.square.on.square") {
+                        if let first = chosen.first, selectionIsCurrent(chosen) { open(first, in: .tab) }
+                    }
                     .disabled(chosen.isEmpty)
-            }
-            Button("Edit", systemImage: "info.circle") { if let first = chosen.first { edit(first) } }
-                .disabled(chosen.isEmpty)
-            Button("Copy", systemImage: "doc.on.doc") {
-                if let fileURL { UIPasteboard.general.urls = [fileURL] }
-            }
-            .disabled(chosen.isEmpty || fileURL == nil)
-            Button("Clone", systemImage: "plus.square.on.square") { cloneBookmarks(chosen) }
-                .disabled(chosen.isEmpty)
-        }
-        Section {
-            if let recent = recentSetlist {
-                Button("Add To \u{201C}\(recent.title)\u{201D}", systemImage: "text.badge.checkmark") { addScore(to: recent) }
+                }
+                if supportsMultipleWindows {
+                    Button("New Window", systemImage: "macwindow.badge.plus") {
+                        if let first = chosen.first, selectionIsCurrent(chosen) { open(first, in: .window) }
+                    }
                     .disabled(chosen.isEmpty)
-            }
-            Menu("Add To Setlist\u{2026}", systemImage: "text.badge.plus") {
-                ForEach(library.setlists.filter { !$0.isFolder }) { setlist in
-                    Button(setlist.title) { addScore(to: setlist) }
                 }
             }
-            .disabled(chosen.isEmpty)
         }
-    }
-
-    private var recentSetlist: Setlist? {
-        let id = Int64(UserDefaults.standard.integer(forKey: TitleMenu.recentSetlistKey))
-        return library.setlists.first { $0.id == id && !$0.isFolder }
-    }
-
-    private func addScore(to setlist: Setlist) {
-        guard let setlistID = setlist.id, let scoreID = model?.score.id else { return }
-        let collections = app.collections
-        UserDefaults.standard.set(Int(setlistID), forKey: TitleMenu.recentSetlistKey)
-        Task { try? await collections.append(scoreIDs: [scoreID], to: setlistID) }
-    }
-
-    private func cloneBookmarks(_ source: [PageBookmark]) {
-        let collections = app.collections
-        Task {
-            for bookmark in source {
-                try? await collections.addBookmark(scoreID: bookmark.scoreID, title: bookmark.title, startPage: bookmark.startPage, endPage: bookmark.endPage)
+        Section {
+            if available, entries.count == 1, let entry = entries.first {
+                ScoreShareButton(score: entry)
+            } else {
+                OriginalPDFShareLink(scores: available ? entries : [], store: app.store)
             }
+            if chosen.isEmpty || state.canEdit(chosen) {
+                Button("Edit", systemImage: "info.circle") { edit(chosen) }
+                    .disabled(chosen.isEmpty)
+            }
+            Button("Copy", systemImage: "doc.on.doc") { ScoreClipboard.copy(entries, in: app) }
+                .disabled(!available)
+            Button("Clone", systemImage: "plus.square.on.square") {
+                guard let cloneDocument, cloneDocument == tocDocument, cloneLibrary == library.membership.activeID,
+                      selectionIsCurrent(chosen) else { return }
+                let collections = app.collections
+                Task {
+                    do { try await collections.cloneBookmarks(chosen, for: cloneDocument, activeID: cloneLibrary) }
+                    catch { app.errorMessage = error.localizedDescription }
+                }
+            }
+            .disabled(chosen.isEmpty || cloneDocument == nil)
         }
+        Section {
+            if let recent = app.recentSetlist {
+                Button("Add To \u{201C}\(recent.title)\u{201D}", systemImage: "text.badge.checkmark") {
+                    app.addToSetlist(entries, to: recent)
+                }
+                .disabled(!available)
+            }
+            Button("Add To Setlist…", systemImage: "text.badge.plus") { app.addToSetlist(entries) }
+                .disabled(!available)
+        }
+        Section {
+            PanelDeleteMenu { deleteBookmarks(chosen) }
+                .disabled(chosen.isEmpty || Restrictions.preventsDeleting)
+        }
+    }
+
+    private func add() {
+        if state.segment == .flags { flagCurrentPage() } else { newBookmark() }
+    }
+
+    private var canImportOutline: Bool {
+        !importingIndexes && toc != nil && toc?.document == tocDocument
     }
 
     private var bottomBar: some View {
-        SidebarBottomBar {
-            GlassButtonGroup {
-                GlassIcon(symbol: state.segment == .flags ? flagSymbol : "plus", label: state.segment == .flags ? flagTitle : "New Bookmark", identifier: "menu.bookmarks.new") {
-                    if state.segment == .flags { flagCurrentPage() } else { newBookmark() }
+        SidebarBottomBar { height in
+            if state.segment == .indexes {
+                GlassCircleButton(symbol: "square.and.arrow.down", label: "Import",
+                                  identifier: "menu.bookmarks.import", size: 44) {
+                    pendingOutline = tocDocument
                 }
-                .disabled(model == nil)
-                if state.segment == .flags {
-                    GlassIcon(symbol: "trash", label: "Clear Flags", identifier: "menu.bookmarks.clearFlags") {
-                        pendingFlagDeletion = flags
+                .disabled(!canImportOutline)
+            } else if state.segment == .flags && !isEditing {
+                GlassCircleButton(symbol: "flag", label: flagTitle, identifier: "menu.bookmarks.new",
+                                  size: 44, selected: flagged, action: flagCurrentPage)
+                    .disabled(model == nil)
+            } else {
+                GlassButtonGroup(height: height) {
+                    GlassIcon(symbol: state.segment == .flags ? flagSymbol : "plus",
+                              label: state.segment == .flags ? flagTitle : "New Bookmark",
+                              identifier: "menu.bookmarks.new", action: add)
+                        .disabled(model == nil)
+                    if state.segment == .flags {
+                        GlassIcon(symbol: "trash", label: "Clear Flags", identifier: "menu.bookmarks.clearFlags") {
+                            pendingFlagDeletion = flags
+                        }
+                        .disabled(flags.isEmpty)
+                    } else {
+                        BookmarkIndexesButton()
                     }
-                    .disabled(flags.isEmpty)
-                } else {
-                    Menu {
-                        Button("Import as Bookmarks", systemImage: "square.and.arrow.down") { importIndexes() }
-                            .disabled(tocEntries.isEmpty)
-                        Button("Show Indexes", systemImage: "list.bullet.rectangle") { shell.bookmarksMenu.segment = .indexes }
-                    } label: {
-                        Image(systemName: "tablecells.badge.ellipsis")
-                            .font(.system(size: 21))
-                            .foregroundStyle(Theme.panel.primaryText)
-                            .frame(width: 46, height: 46)
-                    }
-                    .accessibilityLabel("Indexes")
-                    .accessibilityIdentifier("menu.bookmarks.indexes")
                 }
             }
         }
@@ -361,37 +559,52 @@ struct BookmarksMenu: View {
 
     // MARK: Actions
 
-    private func toggle(_ id: Int64?) {
-        guard let id else { return }
-        if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
-    }
-
     private func jump(to page: Int) {
-        model?.show(physicalPage: page)
-        shell.dismissMenu()
-        withAnimation(Motion.chrome) { shell.controlsVisible = false }
+        guard let model, let document else { return }
+        guard model.score.documentRange.contains(page) else {
+            app.open(document, startPage: page)
+            return
+        }
+        model.show(physicalPage: page)
+        shell.dismissForReading()
+        shell.hideControlsAfterNavigation()
     }
 
     private func newBookmark() {
-        guard let model else { return }
-        shell.present(.bookmark(BookmarkDraft(score: model.score, pageCount: model.physicalPageCount, page: model.physicalPage)), keepingMenu: true)
+        guard let model, let document else { return }
+        shell.present(.bookmark(BookmarkDraft(score: document, pageCount: document.pageCount, page: model.physicalPage)), keepingMenu: true)
     }
 
-    private func edit(_ bookmark: PageBookmark) {
-        guard let model else { return }
-        shell.present(.bookmark(BookmarkDraft(score: model.score, pageCount: model.physicalPageCount, bookmark: bookmark)), keepingMenu: true)
+    private func selectionIsCurrent(_ chosen: [PageBookmark]) -> Bool {
+        !isEditing || selection.completeSelection(in: bookmarks) == chosen
+    }
+
+    private func edit(_ chosen: [PageBookmark]) {
+        guard selectionIsCurrent(chosen), let document,
+              let editor = state.editor(for: chosen, in: document, entry: library.entry(for:)) else { return }
+        switch editor {
+        case .metadata(let items):
+            shell.showMetadata(for: items)
+        case .card(let bookmark):
+            shell.present(.bookmark(BookmarkDraft(score: document, pageCount: document.pageCount, bookmark: bookmark)), keepingMenu: true)
+        }
     }
 
     private func flagCurrentPage() {
-        guard let model else { return }
-        Task { await app.toggleFlag(on: model.score, page: model.physicalPage) }
+        guard let model, let document else { return }
+        let page = model.physicalPage
+        Task { await app.toggleFlag(on: document, page: page) }
     }
 
     private func deleteBookmarks(_ doomed: [PageBookmark]) {
-        let ids = doomed.compactMap(\.id)
-        selection.subtract(ids)
+        guard !Restrictions.preventsDeleting, !doomed.isEmpty else { return }
         let collections = app.collections
-        Task { try? await collections.deleteBookmarks(ids: ids) }
+        Task {
+            do {
+                try await collections.deleteBookmarks(doomed)
+                selection.subtract(doomed.compactMap(\.id))
+            } catch { app.errorMessage = error.localizedDescription }
+        }
     }
 
     private func deleteFlags(_ doomed: [PageFlag]) {
@@ -404,15 +617,17 @@ struct BookmarksMenu: View {
         }
     }
 
-    private func importIndexes() {
-        guard let scoreID = model?.score.id else { return }
-        let collections = app.collections
-        let batch = tocEntries
-        Task {
-            for entry in batch {
-                try? await collections.addBookmark(scoreID: scoreID, title: entry.label, startPage: entry.page, endPage: nil)
-            }
-        }
+    private func importIndexes(for target: AnnotationDocument) {
+        guard canImportOutline, let toc, toc.document == target else { return }
         shell.bookmarksMenu.segment = .bookmarks
+        guard !toc.entries.isEmpty else { return }
+        importingIndexes = true
+        let collections = app.collections
+        Task {
+            defer { importingIndexes = false }
+            do {
+                try await collections.importBookmarks(toc.entries.map { ($0.label, $0.page) }, for: toc.document)
+            } catch { app.errorMessage = error.localizedDescription }
+        }
     }
 }
