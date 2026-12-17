@@ -799,7 +799,47 @@ enum MetadataChecks {
         print("PASS: score list and picker section order, filtering and repeated titles")
     }
 
+    @MainActor private static func checkSearchRows(_ sample: Score) {
+        var parent = sample, excluded = sample, item = sample
+        parent.tags = "Listed"
+        excluded.tags = "Skip"
+        excluded.id = 2
+        item.id = 3
+        item.parentScoreID = parent.id
+        item.bookmarkID = 11
+        item.bookmarkStart = 0
+        item.bookmarkEnd = 1
+        item.tags = "Hidden"
+        var page = item
+        page.id = 4
+        page.bookmarkID = 12
+        page.bookmarkEnd = nil
+        page.tags = "Skip"
+        let filter = ScoreFilter(rules: SetlistContentFilter(clauses: [
+            FilterClause(category: .tags, values: ["Skip"], rule: .not)
+        ]))
+        let listed = [parent, excluded]
+        let expanded = [page, parent, excluded, item]
+        var visits = 0
+        func includes(_ score: Score) -> Bool {
+            visits += 1
+            return filter.matches(score.isBookmark && !score.isItemBookmark ? parent : score)
+        }
+        let shared = SearchRows(listed: listed, expanded: nil, includeCategories: true, isFiltering: true, includes: includes)
+        precondition(visits == listed.count && shared.scores == [parent] && shared.categories == shared.scores)
+        let mixed = SearchRows(listed: listed, expanded: expanded, includeCategories: true, isFiltering: true, includes: includes)
+        precondition(mixed.scores == [page, parent, item] && mixed.categories == [parent])
+        visits = 0
+        func unusedCategories() -> [Score] { preconditionFailure("Blank query requested category rows") }
+        let blank = SearchRows(listed: unusedCategories(), expanded: expanded, includeCategories: false,
+                               isFiltering: true, includes: includes)
+        precondition(visits == expanded.count && blank.scores == mixed.scores && blank.categories == nil)
+        let unfiltered = SearchRows(listed: listed, expanded: expanded, includeCategories: true, isFiltering: false, includes: includes)
+        precondition(visits == expanded.count && unfiltered.scores == expanded && unfiltered.categories == listed)
+    }
+
     @MainActor private static func checkCategoryRows(_ sample: Score) {
+        checkSearchRows(sample)
         var first = sample, second = sample, empty = sample
         first.composer = "Bach 10, Bach 2, , Bach 2"
         first.genres = "Solo"

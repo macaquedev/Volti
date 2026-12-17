@@ -94,12 +94,15 @@ private struct SearchResultsList: View {
     @AppStorage(SearchCategory.orderKey) private var order = ""
     private var filter: ScoreFilter { library.scoreFilter(shell.panels.scoreFilter) }
 
-    private var allScores: [Score] {
+    private var searchRows: SearchRows {
         let entries = library.visibleEntries
-        let ordered = entries.count == library.scores.count ? library.scoresByTitle
+        let expanded: [Score]? = entries.count == library.scores.count ? nil
             : titleOrder.ordered(entries, ignoreArticles: library.ignoreArticles)
         let active = filter
-        return active.isActive ? ordered.filter { includes($0, matching: active) } : ordered
+        return SearchRows(listed: library.scoresByTitle, expanded: expanded,
+                          includeCategories: !trimmed.isEmpty, isFiltering: active.isActive) {
+            includes($0, matching: active)
+        }
     }
 
     private func includes(_ score: Score, matching filter: ScoreFilter) -> Bool {
@@ -195,7 +198,7 @@ private struct SearchResultsList: View {
                         ForEach(recentHits) { hitRow($0) }
                     }
                 }
-                let scores = allScores
+                let scores = searchRows.scores
                 section("All Scores") {
                     ForEach(scores) { score in
                         scoreRow(score, icon: nil, id: "menu.search.row.\(score.title)") {
@@ -337,10 +340,11 @@ private struct SearchResultsList: View {
     private func matches(_ text: String?) -> Bool { text?.localizedCaseInsensitiveContains(trimmed) ?? false }
 
     private var results: [SearchHit] {
-        let scores = allScores
-        let categories = filter.isActive ? library.scoresByTitle.filter(filter.matches) : library.scoresByTitle
-        categoryNames.prepare(for: categories, ignoreArticles: library.ignoreCategoryArticles)
-        let hits = SearchCategory.ordered(order).filter(\.isIncluded).flatMap { self.hits(for: $0, in: scores) }
+        let rows = searchRows
+        if let categories = rows.categories {
+            categoryNames.prepare(for: categories, ignoreArticles: library.ignoreCategoryArticles)
+        }
+        let hits = SearchCategory.ordered(order).filter(\.isIncluded).flatMap { self.hits(for: $0, in: rows.scores) }
         return SearchCategory.ranked(hits, matching: trimmed, title: \.title)
     }
 
