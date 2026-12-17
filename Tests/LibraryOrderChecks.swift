@@ -37,7 +37,19 @@ struct SetlistItem: Equatable {
     let scoreID: Int64?
     var placeholder: String?
     var placeholderTitle: String? { placeholder }
-    var position = 0
+    private let storedPosition: Int
+    @MainActor static var positionReads = 0
+    @MainActor var position: Int {
+        Self.positionReads += 1
+        return storedPosition
+    }
+
+    init(setlistID: Int64, scoreID: Int64?, placeholder: String? = nil, position: Int = 0) {
+        self.setlistID = setlistID
+        self.scoreID = scoreID
+        self.placeholder = placeholder
+        storedPosition = position
+    }
 }
 
 @MainActor
@@ -176,7 +188,7 @@ extension LibraryModel {
     func checkBookmarkEntries() {
         let parent = Score(id: 1, title: "Suite")
         let page = Score(id: 2, title: "Page", bookmarkID: 10, parentScoreID: 1)
-        let item = Score(id: 3, title: "Solo", bookmarkID: 11, parentScoreID: 1, isItemBookmark: true)
+        let item = Score(id: 3, title: "Solo", bookmarkID: 11, parentScoreID: 1, isItemBookmark: true, pageCount: 3)
         let entries = [parent, page, item]
         updateIndexes(entries)
         precondition(scores == [parent, item] && scoresByTitle == [item, parent])
@@ -219,6 +231,12 @@ extension LibraryModel {
         updateIndexes(subset.scores)
         precondition(scores == [item] && score(id: 1) == parent && subset.flags.map(\.scoreID) == [1])
         precondition(visibleEntries == [item] && itemCount(in: named) == 1)
+        var changed = item
+        changed.lastPage = 2
+        let sorts = SortKey.calls
+        updateIndexes([parent, changed])
+        precondition(scoresByTitle == [changed] && score(id: 1) == parent)
+        precondition(SortKey.calls == sorts, "Page turn re-sorted a child-only library")
         updateIndexes([])
         precondition(scoresByID.isEmpty && entriesByBookmark.isEmpty)
         print("Passed Item visibility, Page lookup, shared flags and restricted parent browsing")
@@ -275,7 +293,9 @@ extension LibraryModel {
         precondition(titleChanged && setlistTitlesByScore()[1] == ["Evening"])
         precondition(unsortedItems(in: 10) == [first, repeated, missing, cue, tied])
         precondition(items(in: 10) == [repeated, cue, tied, missing, first])
+        let reads = SetlistItem.positionReads
         precondition(scores(in: 10).map(\.id) == [1, 2, 1])
+        precondition(SetlistItem.positionReads == reads, "Repeated lookup sorted the same setlist twice")
         precondition(items(in: 11) == [other] && items(in: nil).isEmpty && items(in: 12).isEmpty)
         precondition(setlistItems == input)
         var notified = false
@@ -315,17 +335,46 @@ extension LibraryModel {
         precondition(flatSetlists(for: .manual, matching: " night ").isEmpty)
     }
 
+    func checkSortChoices() {
+        var rich = Score(id: 1, title: "One", reference: "Vol 1", musicalKey: "D minor")
+        let plain = Score(id: 2, title: "Two")
+        let basic: Set<ScoreSort> = [.title, .newest, .tempo]
+        let expanded = basic.union([.reference, .key])
+        membership.scores = [1: [1], 2: [2]]
+        func select(_ id: Int64?) {
+            membership.activeID = id
+            let snapshot = Snapshot(membership: membership, scores: [rich, plain], trashed: [], flags: [],
+                                    setlists: [], items: [], bookmarks: [])
+            updateIndexes(snapshot.visible.scores)
+        }
+        select(nil)
+        precondition(scoreSorts == expanded)
+        select(2)
+        precondition(scoreSorts == basic)
+        precondition(SetlistItemSort.metadata(.key).choices(in: scoreSorts).contains(.metadata(.key)))
+        select(1)
+        precondition(scoreSorts == expanded)
+        rich.reference = " "
+        rich.musicalKey = "invalid"
+        select(1)
+        precondition(scoreSorts == basic)
+        rich.musicalKey = "C"
+        select(1)
+        precondition(scoreSorts == basic.union([.key]))
+    }
+
     func checkSetlistMetadataOrder() {
         precondition(SetlistItemSort.allCases.map(\.title) == [
             "Manual", "Title", "Fresh", "Shuffle", "Reference", "Rating", "Difficulty", "Key", "Tempo", "Duration"
         ])
         precondition(SetlistItemSort.manual.choices(in: ScoreSort.available(in: []))
             == [.manual, .title, .fresh, .shuffle, .metadata(.tempo)])
+        let played = Date(timeIntervalSinceReferenceDate: 30)
         updateIndexes([
-            Score(id: 1, title: "J", tempo: 80, durationSeconds: 20, reference: "Volume 2",
+            Score(id: 1, title: "J", lastOpenedAt: .distantFuture, tempo: 80, durationSeconds: 20, reference: "Volume 2",
                   rating: 2, difficulty: 3, musicalKey: "Dm"),
-            Score(id: 2, title: "Mark", rating: 4),
-            Score(id: 3, title: "Music", tempo: 80, durationSeconds: 20, reference: "Volume 10",
+            Score(id: 2, title: "Mark", lastOpenedAt: played, rating: 4),
+            Score(id: 3, title: "Music", lastOpenedAt: played, tempo: 80, durationSeconds: 20, reference: "Volume 10",
                   rating: 4, difficulty: 1, musicalKey: "C"),
             Score(id: 4, title: "Edited", tempo: 120, durationSeconds: 10, reference: "Volume 2",
                   rating: 4, difficulty: 1, musicalKey: "D minor")
@@ -342,6 +391,15 @@ extension LibraryModel {
             if !headings.isEmpty { precondition(result.sections.flatMap(\.rows) == result.rows) }
         }
         check(.manual, Array(input.indices))
+        check(.fresh, [1, 5, 3, 4, 0, 2, 6])
+        for seed: UInt64 in [0, 42, .max] {
+            func shuffled() -> [DraftItem] {
+                SetlistItemSort.shuffle.arrange(rows, library: self, seed: seed, scoreID: \.scoreID,
+                                                placeholder: \.placeholderTitle, identity: { $0.id.hashValue }).rows
+            }
+            let first = shuffled()
+            precondition(first == shuffled() && first.count == rows.count && Set(first.map(\.id)) == Set(rows.map(\.id)))
+        }
         check(.title, [1, 5, 0, 2, 6, 3, 4], ["C", "E", "J", "M"])
         check(.metadata(.reference), [5, 0, 2, 6, 4, 3, 1], ["V", "×"])
         check(.metadata(.rating), [5, 3, 4, 0, 2, 6, 1], ["★★★★", "★★", "×"])
@@ -434,6 +492,7 @@ LibraryModel().checkBookmarkEntries()
 LibraryModel().checkButtonItems()
 LibraryModel().checkSetlistItems()
 LibraryModel().checkFlatSetlists()
+LibraryModel().checkSortChoices()
 LibraryModel().checkSetlistMetadataOrder()
 LibraryModel().checkIndependentOrders()
 LibraryModel().checkOrder()

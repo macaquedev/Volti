@@ -19,10 +19,19 @@ struct SetlistItem {
     var placeholderTitle: String?
     let position: Int
 }
-@MainActor struct LibraryModel {
+@MainActor final class LibraryModel {
     var setlists: [Setlist]
-    var setlistItems: [SetlistItem]
+    var setlistItems: [SetlistItem] {
+        didSet { orderedItemsBySetlist.removeAll() }
+    }
+    var orderedItemsBySetlist: [Int64: [SetlistItem]] = [:]
     var scoresByID: [Int64: Score]
+
+    init(setlists: [Setlist], setlistItems: [SetlistItem], scoresByID: [Int64: Score]) {
+        self.setlists = setlists
+        self.setlistItems = setlistItems
+        self.scoresByID = scoresByID
+    }
 }
 
 @main
@@ -30,7 +39,7 @@ struct SetlistExportChecks {
     @MainActor static func checkSnapshot(in folder: URL) throws {
         let list = Setlist(id: 1, title: "Suite / Reprise")
         let scores: [Int64: Score] = [7: Score(title: "Same", filename: "B.pdf"), 9: Score(title: "Same", filename: "A.pdf")]
-        var library = LibraryModel(setlists: [list], setlistItems: [
+        let library = LibraryModel(setlists: [list], setlistItems: [
             .init(id: 8, setlistID: 1, scoreID: 7, position: 4),
             .init(id: 2, setlistID: 2, scoreID: 7, position: 0),
             .init(id: 3, setlistID: 1, scoreID: nil, placeholderTitle: "Break", position: 2),

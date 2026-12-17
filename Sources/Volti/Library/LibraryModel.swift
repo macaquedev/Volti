@@ -7,6 +7,7 @@ import Observation
 final class LibraryModel {
     private(set) var scores: [Score] = [] { didSet { rebuildDerived(previous: oldValue) } }
     @ObservationIgnored private var titleLocale = Locale.current
+    @ObservationIgnored private var uniqueEntryIDs = true
     private(set) var ignoreArticles = SortKey.ignoreArticles
     private(set) var scoresByTitle: [Score] = []
     private(set) var scoreSorts = ScoreSort.available(in: [])
@@ -20,11 +21,13 @@ final class LibraryModel {
     private(set) var setlistItems: [SetlistItem] = [] {
         didSet {
             cachedTitlesByScore = nil
+            orderedItemsBySetlist.removeAll()
             itemsBySetlist = Dictionary(grouping: setlistItems, by: \.setlistID)
         }
     }
     @ObservationIgnored private var cachedTitlesByScore: [Int64: [String]]?
     private var itemsBySetlist: [Int64: [SetlistItem]] = [:]
+    @ObservationIgnored private var orderedItemsBySetlist: [Int64: [SetlistItem]] = [:]
     private(set) var bookmarks: [PageBookmark] = [] {
         didSet { bookmarksByScore.removeAll() }
     }
@@ -78,7 +81,12 @@ final class LibraryModel {
     }
 
     func items(in setlistID: Int64?) -> [SetlistItem] {
-        unsortedItems(in: setlistID).sorted { $0.position < $1.position }
+        // Read the observable source even on a cache hit.
+        guard let setlistID, let rows = itemsBySetlist[setlistID] else { return [] }
+        if let cached = orderedItemsBySetlist[setlistID] { return cached }
+        let ordered = rows.sorted { $0.position < $1.position }
+        orderedItemsBySetlist[setlistID] = ordered
+        return ordered
     }
 
     /// Titles of the setlists each score appears in, for the setlist filters.
@@ -178,6 +186,9 @@ final class LibraryModel {
             if let id = entry.id, byID[id] == nil { byID[id] = entry }
             if let id = entry.bookmarkID { byBookmark[id] = entry }
         }
+        // Child-only libraries also load the parent for reading. Validate
+        // uniqueness against the rows actually indexed, including that parent.
+        uniqueEntryIDs = byID.count == entries.count
         scoresByID = byID
         if entriesByBookmark != byBookmark { entriesByBookmark = byBookmark }
         if let active = membership.activeID {
@@ -220,7 +231,7 @@ final class LibraryModel {
         if scoreSorts != sorts { scoreSorts = sorts }
         // A page turn changes the rows, not their order. Equal sort keys retain
         // fetch order, so require the same ID sequence and unique non-nil IDs.
-        if scoresByID.count == visibleEntries.count, titleLocale == Locale.current,
+        if uniqueEntryIDs, titleLocale == Locale.current,
            previous.elementsEqual(scores, by: { $0.id == $1.id && $0.title == $1.title }) {
             scoresByTitle = scoresByTitle.compactMap { score in score.id.flatMap { scoresByID[$0] } }
         } else {
