@@ -400,13 +400,13 @@ struct ReaderChecks {
         let portrait = CGSize(width: 1024, height: 1366)
         let landscape = CGSize(width: 1366, height: 1024)
         let start = ReadingPosition(page: 0)
-        for fraction in [0.27, 0.29] {
+        for fraction in [0.27, 0.29, 0.30] {
             precondition(TapZone(fraction: fraction) == .left)
         }
-        for fraction in [0.31, 0.5, 0.70, 0.71] {
+        for fraction in [153.75 / 512.0, 0.31, 0.5, 358.25 / 512.0] {
             precondition(TapZone(fraction: fraction) == .centre)
         }
-        for fraction in [0.72, 0.73, 0.75] {
+        for fraction in [0.70, 0.71, 0.72, 0.73, 0.75] {
             precondition(TapZone(fraction: fraction) == .right)
         }
         precondition(TapZone(fraction: 0.32, performance: true) == .left)
@@ -636,7 +636,14 @@ struct ReaderChecks {
             precondition(options.tapZone(at: leading) == .left)
             precondition(options.tapZone(at: trailing) == .right)
             precondition(options.tapZone(at: 0.5) == .centre)
+            precondition(options.tapZone(at: 0.3) == (reversed ? .right : .left))
+            precondition(options.tapZone(at: 0.7) == (reversed ? .left : .right))
+            for x: CGFloat in [0, 0.3, 0.5, 0.7, 1] {
+                precondition(options.tapZone(at: x, tapEnabled: false) == .centre)
+            }
             options.performanceMode = true
+            precondition(options.tapZone(at: leading, tapEnabled: false) == .left)
+            precondition(options.tapZone(at: trailing, tapEnabled: false) == .right)
             precondition(options.tapZone(at: leading) == .left)
             precondition(options.tapZone(at: 0.5) == .right && options.tapZone(at: trailing) == .right)
             precondition(options.horizontalTurn(.next) == (reversed ? .previous : .next))

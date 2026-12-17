@@ -337,9 +337,7 @@ private struct PlaceholderPage: View {
     }
 
     private func tap(at fraction: CGFloat) {
-        let zone = options.tapZone(at: fraction)
-        guard zone == .centre || options.performanceMode || tapEnabled else { return }
-        switch zone {
+        switch options.tapZone(at: fraction, tapEnabled: tapEnabled) {
         case .centre: shell.toggleControls()
         case .left: turn(.previous)
         case .right: turn(.next)

@@ -1039,12 +1039,15 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             .flatMap(DoubleTapAction.init(rawValue:)) ?? .showViewOptions
     }
 
+    private func tapZone(at fraction: CGFloat) -> TapZone {
+        let enabled = UserDefaults.standard.object(forKey: SettingsKeys.gestureTap) as? Bool ?? true
+        return options.tapZone(at: fraction, tapEnabled: enabled)
+    }
+
     private func handleTap(atFraction fraction: CGFloat) {
         let now = ProcessInfo.processInfo.systemUptime
         guard taps.accepts(now) else { return }
-        let zone = options.tapZone(at: fraction)
-        let tapEnabled = UserDefaults.standard.object(forKey: SettingsKeys.gestureTap) as? Bool ?? true
-        guard zone == .centre || options.performanceMode || tapEnabled else { return }
+        let zone = tapZone(at: fraction)
         if zone == .centre && doubleTapAction == .toggleNavigationBar { return }
         if canvas?.isZoomed == true {
             pendingTap?.cancel()
@@ -1073,7 +1076,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             taps.consume(at: now)
             canvas?.resetZoom()
             app?.shell.hideControlsAfterNavigation()
-        } else if options.tapZone(at: fraction) == .centre {
+        } else if tapZone(at: fraction) == .centre {
             let action = doubleTapAction
             guard action != .off else { return }
             let restore = taps.initialControls(position: position, now: now)

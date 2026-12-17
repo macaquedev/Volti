@@ -4,14 +4,14 @@ enum TapZone {
     case left, centre, right
 
     static let leftEdge: CGFloat = 0.3
-    static let rightEdge: CGFloat = 0.72
+    static let rightEdge: CGFloat = 1 - leftEdge
 
     init(fraction: CGFloat, performance: Bool = false) {
         if performance {
             self = fraction < 1.0 / 3 ? .left : .right
             return
         }
-        if fraction < Self.leftEdge { self = .left }
+        if fraction <= Self.leftEdge { self = .left }
         else if fraction >= Self.rightEdge { self = .right }
         else { self = .centre }
     }
@@ -76,8 +76,17 @@ struct ViewingOptions: Equatable, Sendable {
 
     /// Only physical horizontal inputs depend on reading direction. Logical
     /// next/previous commands still use the same paging and score order.
-    func tapZone(at fraction: CGFloat) -> TapZone {
-        TapZone(fraction: rightToLeft ? 1 - fraction : fraction, performance: performanceMode)
+    func tapZone(at fraction: CGFloat, tapEnabled: Bool = true) -> TapZone {
+        if performanceMode { return TapZone(fraction: rightToLeft ? 1 - fraction : fraction, performance: true) }
+        guard tapEnabled else { return .centre }
+        // Mirror the resolved zone so subtraction cannot change a boundary tap.
+        let zone = TapZone(fraction: fraction)
+        guard rightToLeft else { return zone }
+        switch zone {
+        case .left: return .right
+        case .right: return .left
+        case .centre: return .centre
+        }
     }
 
     func horizontalOffset(_ x: CGFloat) -> CGFloat {

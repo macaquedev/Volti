@@ -47,7 +47,7 @@ struct ToolbarPresentation {
     func topCorner(at point: CGPoint, in bounds: CGRect, enabled: Bool, blocked: Bool) -> ToolbarMenu? {
         guard enabled, !blocked, active == nil, bounds.contains(point),
               point.y < bounds.minY + Self.topCornerHeight else { return nil }
-        // The shortcut areas are symmetric even though the page-turn zones differ.
+        // Exact boundary taps still belong to the page.
         let width = bounds.width * TapZone.leftEdge
         if point.x < bounds.minX + width { return lastLeft }
         if point.x > bounds.maxX - width { return lastRight }
