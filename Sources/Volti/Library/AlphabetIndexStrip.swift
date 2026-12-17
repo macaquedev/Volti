@@ -1,5 +1,23 @@
 import SwiftUI
 
+/// Reserve a separate column for the index. When it overlaps a scroll view,
+/// UIKit can redirect taps between letters to a nearby row or its Info button.
+struct IndexedMenu<Content: View, Index: View>: View {
+    let showsIndex: Bool
+    @ViewBuilder let content: (_ trailingInset: CGFloat) -> Content
+    @ViewBuilder let index: () -> Index
+
+    var body: some View {
+        let inset: CGFloat = showsIndex ? 20 : 0
+        HStack(spacing: 0) {
+            content(inset)
+            if showsIndex {
+                index().frame(width: inset, alignment: .trailing)
+            }
+        }
+    }
+}
+
 struct MenuSectionIndex<Row: Identifiable>: View {
     let sections: [IndexedSection<Row>]
     let proxy: ScrollViewProxy
@@ -61,8 +79,7 @@ struct AlphabetIndexStrip: View {
     }
 }
 
-/// Keep the whole index above the scrolling rows. Near an Info button, SwiftUI
-/// can otherwise redirect a touch between letters to the button below.
+/// Track touches between labels as well as on their glyphs.
 struct IndexTrackingSurface: UIViewRepresentable {
     let onMove: (CGFloat) -> Void
 

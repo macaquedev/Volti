@@ -92,11 +92,7 @@ struct ScorePickerPane: View {
                 PickerCapsule {
                     addAllButton(scores)
                     Menu {
-                        Section("Sorting") {
-                            Picker("Sorting", selection: $sort) {
-                                ForEach(sort.choices(in: library.scoreSorts)) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                            }
-                        }
+                        ScoreSortingSection(selection: $sort)
                     } label: { PickerCapsuleIcon(symbol: "ellipsis.circle") }
                         .menuOrder(.fixed)
                         .tint(Theme.panel.primaryText)
@@ -195,7 +191,7 @@ struct ScorePickerList<TopBar: View>: View {
         let collapsible = segment == .recent
         let isCollapsed = collapsedSections.contains(title)
         return HStack {
-            PanelSectionHeader(title: title, size: context.isLibrary ? 17 : 20)
+            ScoreSectionHeader(title: title, usesDots: sort.usesDots && !collapsible, size: context.isLibrary ? 17 : 20)
             Spacer()
             if collapsible {
                 Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")

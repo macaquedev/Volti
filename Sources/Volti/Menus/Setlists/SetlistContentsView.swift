@@ -61,13 +61,19 @@ struct SetlistContentsView: View {
             .offset(y: app.isSecondaryWindow ? -4 : 0)
             ScrollViewReader { proxy in
                 let displayed = order
-                Group {
-                    if showsGrid { grid(displayed) } else { list(displayed) }
+                let indexed = settings.showIndexStrip && AlphabetIndexLayout.isVisible(
+                    sectionCount: displayed.sections.count, dots: sort.usesDots, searching: !query.isEmpty)
+                IndexedMenu(showsIndex: indexed) { inset in
+                    Group {
+                        if showsGrid { grid(displayed, inset: inset) } else { list(displayed, inset: inset) }
+                    }
+                    .setlistRefresh(sort, seed: $shuffleSeed)
+                    .revealsFindOnPull($findRevealed)
+                    .menuFind(.setlists(setlist.id), reveal: $findRevealed, proxy: proxy)
+                } index: {
+                    MenuSectionIndex(sections: displayed.sections, proxy: proxy, showsHeaders: settings.showSectionHeaders,
+                                     dots: sort.usesDots, primary: true)
                 }
-                .setlistRefresh(sort, seed: $shuffleSeed)
-                .revealsFindOnPull($findRevealed)
-                .menuFind(.setlists(setlist.id), reveal: $findRevealed, proxy: proxy)
-                .overlay(alignment: .trailing) { indexStrip(displayed.sections, proxy: proxy) }
             }
         }
         .overlay(alignment: .bottom) {
@@ -98,17 +104,7 @@ struct SetlistContentsView: View {
         .id(FindAnchor.top)
     }
 
-    @ViewBuilder
-    private func indexStrip(_ sections: [IndexedSection<SetlistItem>], proxy: ScrollViewProxy) -> some View {
-        if settings.showIndexStrip, AlphabetIndexLayout.isVisible(
-            sectionCount: sections.count, dots: sort.usesDots, searching: !query.isEmpty
-        ) {
-            MenuSectionIndex(sections: sections, proxy: proxy, showsHeaders: settings.showSectionHeaders,
-                             dots: sort.usesDots, primary: true)
-        }
-    }
-
-    private func list(_ displayed: SetlistItemSort.Order<SetlistItem>) -> some View {
+    private func list(_ displayed: SetlistItemSort.Order<SetlistItem>, inset: CGFloat) -> some View {
         let scope = library.membership
         return List {
             header
@@ -116,13 +112,13 @@ struct SetlistContentsView: View {
                 .padding(.bottom, showsFind ? 6 : 7)
                 .listRowSeparator(.hidden)
                 .panelListRow(insetLeading: 20)
-                .padding(.trailing, 20)
-            displayed.listRows(showHeaders: settings.showSectionHeaders) { rows in
+                .padding(.trailing, 20 - inset)
+            displayed.listRows(showHeaders: settings.showSectionHeaders, usesDots: sort.usesDots) { rows in
                 ForEach(rows) { item in
                     row(item)
                         .frame(minHeight: 56)
                         .panelListRow(insetLeading: 20, highlight: shell.revealTint(for: item.id, in: .setlists(setlist.id)))
-                        .padding(.trailing, app.isSecondaryWindow ? 12 : 11)
+                        .padding(.trailing, inset > 0 ? 35 - inset : (app.isSecondaryWindow ? 12 : 11))
                 }
                 .onMove(perform: reorderable ? { move(rows, in: scope, from: $0, to: $1) } : nil)
             }
@@ -132,27 +128,29 @@ struct SetlistContentsView: View {
         .environment(\.editMode, Binding<EditMode>.constant(isEditing && reorderable ? .active : .inactive))
     }
 
-    private func grid(_ displayed: SetlistItemSort.Order<SetlistItem>) -> some View {
-        ScrollView {
+    private func grid(_ displayed: SetlistItemSort.Order<SetlistItem>, inset: CGFloat) -> some View {
+        let grouped = settings.showSectionHeaders && !displayed.sections.isEmpty
+        return ScrollView {
             LazyVStack(spacing: 0) {
                 header
                     .padding(.top, 5.5)
-                    .padding(.bottom, 15.5)
+                    .padding(.bottom, grouped ? -2.5 : 15.5)
                     .padding(.horizontal, 20)
-                if !settings.showSectionHeaders || displayed.sections.isEmpty {
+                if !grouped {
                     gridRows(displayed.rows)
                 } else {
                     ForEach(displayed.sections) { section in
-                        PanelSectionHeader(title: section.letter, size: 17)
+                        ScoreSectionHeader(title: section.letter, usesDots: sort.usesDots)
                             .padding(.leading, 20)
                             .padding(.bottom, 6)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .frame(height: 66.5)
+                            .frame(height: 64.5)
                             .id(section.letter)
                         gridRows(section.rows)
                     }
                 }
             }
+            .padding(.trailing, -inset)
             .padding(.bottom, 90)
         }
     }
@@ -191,11 +189,7 @@ struct SetlistContentsView: View {
 
     @ViewBuilder
     private var moreActions: some View {
-        Section("Sorting") {
-            ForEach(sort.choices(in: library.scoreSorts)) { choice in
-                MenuChoice(title: choice.title, symbol: choice.symbol, value: choice, selection: $sort)
-            }
-        }
+        ScoreSortingSection(selection: $sort)
         FiltersMenuSection(isActive: filter.isActive, identifier: "menu.setlist.filters") {
             shell.present(.setlistFilters, keepingMenu: true)
         } reset: {

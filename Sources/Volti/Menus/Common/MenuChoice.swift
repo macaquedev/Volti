@@ -14,6 +14,29 @@ struct MenuChoice<Value: Hashable>: View {
     }
 }
 
+/// Use the same ordering, checkmarks and section title in each score picker.
+protocol ScoreSortChoice: Hashable, Identifiable {
+    var title: String { get }
+    var symbol: String { get }
+    func choices(in available: Set<ScoreSort>) -> [Self]
+}
+
+extension ScoreSort: ScoreSortChoice {}
+extension SetlistItemSort: ScoreSortChoice {}
+
+struct ScoreSortingSection<Choice: ScoreSortChoice>: View {
+    @Environment(LibraryModel.self) private var library
+    @Binding var selection: Choice
+
+    var body: some View {
+        Section("Sorting") {
+            ForEach(selection.choices(in: library.scoreSorts)) { option in
+                MenuChoice(title: option.title, symbol: option.symbol, value: option, selection: $selection)
+            }
+        }
+    }
+}
+
 struct FiltersMenuSection: View {
     let isActive: Bool
     let identifier: String

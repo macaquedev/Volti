@@ -54,29 +54,33 @@ struct ScoreListView: View {
             }
             .offset(y: floatingHeader ? -4 : 0)
             ScrollViewReader { proxy in
-                Group {
-                    if showsGrid { grid } else { list }
-                }
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    if usesPinnedSegments {
-                        SidebarTitle(title: title, subtitle: app.library.activeLibrary?.title)
-                            .padding(.horizontal, 20)
-                            .offset(y: -headerOffset)
-                            .frame(height: ScoreListLayout.topInset, alignment: .top)
-                            .clipped()
-                            .allowsHitTesting(false)
-                            .accessibilityHidden(compactTitle)
+                IndexedMenu(showsIndex: showsAlphabetIndex || showsDotIndex) { inset in
+                    Group {
+                        if showsGrid { grid(inset: inset) } else { list(inset: inset) }
                     }
-                }
-                .revealsFindOnPull($findRevealed, headerOffset: floatingHeader ? $headerOffset : nil)
-                .menuFind(.scores(root: isRoot), reveal: $findRevealed, proxy: proxy)
-                .refreshable { await app.rescan() }
-                .overlay(alignment: .top) {
-                    if segmentsPinned {
-                        segments().padding(.top, ScoreListLayout.pinnedTop)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if usesPinnedSegments {
+                            SidebarTitle(title: title, subtitle: app.library.activeLibrary?.title)
+                                .padding(.leading, 20)
+                                .padding(.trailing, 20 - inset)
+                                .offset(y: -headerOffset)
+                                .frame(height: ScoreListLayout.topInset, alignment: .top)
+                                .clipped()
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(compactTitle)
+                        }
                     }
+                    .revealsFindOnPull($findRevealed, headerOffset: floatingHeader ? $headerOffset : nil)
+                    .menuFind(.scores(root: isRoot), reveal: $findRevealed, proxy: proxy)
+                    .refreshable { await app.rescan() }
+                    .overlay(alignment: .top) {
+                        if segmentsPinned {
+                            segments().padding(.leading, inset).padding(.top, ScoreListLayout.pinnedTop)
+                        }
+                    }
+                } index: {
+                    menuIndex(proxy)
                 }
-                .overlay(alignment: .trailing) { menuIndex(proxy) }
             }
         }
         .overlay(alignment: .bottom) { if !app.isSecondaryWindow { ScoresBottomBar() } }
@@ -157,20 +161,20 @@ struct ScoreListView: View {
         }
     }
 
-    private var list: some View {
+    private func list(inset: CGFloat) -> some View {
         List {
             header
                 .padding(.bottom, headerBottomPadding)
                 .listRowSeparator(.hidden)
                 .panelListRow(insetLeading: 20)
-                .padding(.trailing, 20)
+                .padding(.trailing, 20 - inset)
             if derived.sections.isEmpty || letterHeaders == .hidden {
-                ForEach(derived.visible) { row($0) }
+                ForEach(derived.visible) { row($0, inset: inset) }
             } else {
                 ForEach(derived.sections) { section in
                     Section {
                         if !recentOnly || !collapsedRecents.contains(section.letter) {
-                            ForEach(section.rows) { row($0) }
+                            ForEach(section.rows) { row($0, inset: inset) }
                         }
                     } header: {
                         sectionHeader(section.letter)
@@ -224,7 +228,7 @@ struct ScoreListView: View {
                 .foregroundStyle(Theme.panel.primaryText)
                 .textCase(nil)
         } else {
-            PanelSectionHeader(title: name, size: 17)
+            ScoreSectionHeader(title: name, usesDots: state.sort.usesDots)
         }
     }
 
@@ -238,7 +242,7 @@ struct ScoreListView: View {
             .panelListRow()
     }
 
-    private func row(_ score: Score) -> some View {
+    private func row(_ score: Score, inset: CGFloat) -> some View {
         let isSelected = selection.contains(score.id)
         let separatorInset: CGFloat = isRoot && !app.isSecondaryWindow && showsAlphabetIndex ? 30 : 20
         return ScoreRowView(
@@ -248,8 +252,8 @@ struct ScoreListView: View {
         )
         .panelListRow(insetLeading: 20, selected: isEditing && isSelected,
                       highlight: shell.revealTint(for: score.id, in: .scores(root: isRoot)))
-        .padding(.trailing, recentOnly ? 11 : 35)
-        .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] - separatorInset }
+        .padding(.trailing, recentOnly ? 11 : 35 - inset)
+        .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] - separatorInset + inset }
         .scoreSwipeActions(for: score, in: app)
         .scoreContextMenu(for: score, in: app) { contextMenu(for: score) }
     }
@@ -262,39 +266,40 @@ struct ScoreListView: View {
         selection.toggle(score.id)
     }
 
-    @ViewBuilder
+    private var showsDotIndex: Bool {
+        isRoot && !recentOnly && settings.showIndexStrip && state.sort != .title && !state.sort.groupsMetadata
+            && query.isEmpty && !derived.visible.isEmpty
+    }
+
     private func dotIndex(_ proxy: ScrollViewProxy) -> some View {
-        if isRoot, !recentOnly, settings.showIndexStrip, state.sort != .title, !state.sort.groupsMetadata,
-           query.isEmpty, !derived.visible.isEmpty {
-            GeometryReader { geometry in
-                let pitch = min(ScoreDotIndex.pitch, geometry.size.height / CGFloat(ScoreDotIndex.count))
-                VStack(spacing: 0) {
-                    ForEach(0..<ScoreDotIndex.count, id: \.self) { _ in
-                        Circle().fill(Theme.panel.accent)
-                            .frame(width: 6, height: 6)
-                            .frame(width: 22, height: pitch)
-                    }
+        GeometryReader { geometry in
+            let pitch = min(ScoreDotIndex.pitch, geometry.size.height / CGFloat(ScoreDotIndex.count))
+            VStack(spacing: 0) {
+                ForEach(0..<ScoreDotIndex.count, id: \.self) { _ in
+                    Circle().fill(Theme.panel.accent)
+                        .frame(width: 6, height: 6)
+                        .frame(width: 22, height: pitch)
                 }
-                .overlay {
-                    IndexTrackingSurface { y in
-                        guard pitch > 0, let index = ScoreDotIndex.target(
-                            at: y / pitch, itemCount: derived.visible.count) else { return }
-                        proxy.scrollTo(derived.visible[index].id, anchor: .top)
-                    }
-                }
-                .frame(maxHeight: .infinity)
             }
-            .frame(width: 22)
-            .padding(.top, 176)
-            .padding(.bottom, 64)
-            .padding(.trailing, 4)
-            .accessibilityIdentifier("menu.indexStrip")
+            .overlay {
+                IndexTrackingSurface { y in
+                    guard pitch > 0, let index = ScoreDotIndex.target(
+                        at: y / pitch, itemCount: derived.visible.count) else { return }
+                    proxy.scrollTo(derived.visible[index].id, anchor: .top)
+                }
+            }
+            .frame(maxHeight: .infinity)
         }
+        .frame(width: 22)
+        .padding(.top, 176)
+        .padding(.bottom, 64)
+        .padding(.trailing, 4)
+        .accessibilityIdentifier("menu.indexStrip")
     }
 
     // MARK: Grid
 
-    private var grid: some View {
+    private func grid(inset: CGFloat) -> some View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 header.padding(.horizontal, 20).padding(.top, usesPinnedSegments ? 0 : 3)
@@ -312,6 +317,7 @@ struct ScoreListView: View {
                     }
                 }
             }
+            .padding(.trailing, -inset)
             .padding(.bottom, 90)
         }
     }
@@ -342,11 +348,7 @@ struct ScoreListView: View {
     @ViewBuilder
     private var viewActions: some View {
         @Bindable var state = state
-        Section("Sorting") {
-            ForEach(state.sort.choices(in: app.library.scoreSorts)) { sort in
-                MenuChoice(title: sort.title, symbol: sort.symbol, value: sort, selection: $state.sort)
-            }
-        }
+        ScoreSortingSection(selection: $state.sort)
         FiltersMenuSection(isActive: filter.isActive, identifier: "menu.scores.filters") {
             shell.present(.filters, keepingMenu: true)
         } reset: {

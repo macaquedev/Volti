@@ -148,11 +148,7 @@ struct TemplateScorePicker: View {
 
     private func options(for scores: [Score]) -> some View {
         Menu {
-            Section("Sorting") {
-                ForEach(sort.choices(in: library.scoreSorts)) { choice in
-                    MenuChoice(title: choice.title, symbol: choice.symbol, value: choice, selection: $sort)
-                }
-            }
+            ScoreSortingSection(selection: $sort)
             Section("Filters") {
                 Button("Filters", systemImage: "line.3.horizontal.decrease.circle") { filtering = true }
             }
@@ -179,6 +175,7 @@ struct TemplateScorePicker: View {
                 .glassCircle()
         }
         .menuOrder(.fixed)
+        .tint(Theme.panel.primaryText)
         .accessibilityLabel("More")
         .accessibilityIdentifier("rearrange.insert.more")
     }

@@ -88,11 +88,7 @@ struct SetlistEditor: View {
                         .accessibilityLabel("Add")
                         .accessibilityIdentifier("menu.setlist.editor.add")
                     Menu {
-                        Section("Sorting") {
-                            Picker("Sorting", selection: $sort) {
-                                ForEach(sort.choices(in: library.scoreSorts)) { Label($0.title, systemImage: $0.symbol).tag($0) }
-                            }
-                        }
+                        ScoreSortingSection(selection: $sort)
                     } label: { PickerCapsuleIcon(symbol: "ellipsis.circle") }
                         .menuOrder(.fixed)
                         .tint(Theme.panel.primaryText)
@@ -109,7 +105,7 @@ struct SetlistEditor: View {
                     .padding(.bottom, 8)
                     .listRowSeparator(.hidden)
                     .panelListRow(insetLeading: 20)
-                shownItems.listRows(showHeaders: settings.showSectionHeaders) { displayed in
+                shownItems.listRows(showHeaders: settings.showSectionHeaders, usesDots: sort.usesDots) { displayed in
                     ForEach(displayed) { item in
                         let score = library.score(id: item.scoreID)
                         ScoreRowLabel(score: score, placeholder: item.placeholderTitle)
@@ -300,7 +296,7 @@ enum SetlistItemSort: Hashable, CaseIterable, Identifiable {
 
 extension SetlistItemSort.Order {
     @MainActor @ViewBuilder
-    func listRows<Content: View>(showHeaders: Bool, @ViewBuilder content: @escaping ([Row]) -> Content) -> some View {
+    func listRows<Content: View>(showHeaders: Bool, usesDots: Bool, @ViewBuilder content: @escaping ([Row]) -> Content) -> some View {
         if !showHeaders || sections.isEmpty {
             content(rows)
         } else {
@@ -308,7 +304,8 @@ extension SetlistItemSort.Order {
                 Section {
                     content(section.rows)
                 } header: {
-                    PanelSectionHeader(title: section.letter, size: 17)
+                    ScoreSectionHeader(title: section.letter, usesDots: usesDots)
+                        .padding(.bottom, 6.5)
                         .panelSectionHeader(leading: 20, background: Theme.panel.sidebar)
                 }
                 .id(section.letter)

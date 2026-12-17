@@ -258,6 +258,22 @@ struct SavedPageAnnotations: View {
     }
 }
 
+/// Symbol headings keep the same line height as text headings.
+struct ScoreSectionHeader: View {
+    let title: String
+    let usesDots: Bool
+    var size: CGFloat = 17
+
+    var body: some View {
+        if usesDots, title != "×" {
+            PanelSectionHeader(title: title, size: title.first == "★" ? 13 : 11)
+                .frame(height: size + 3)
+        } else {
+            PanelSectionHeader(title: title, size: size)
+        }
+    }
+}
+
 struct ScoreGrid<Content: View>: View {
     var compact = false
     @ViewBuilder let content: () -> Content
