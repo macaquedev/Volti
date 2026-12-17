@@ -26,12 +26,26 @@ struct ForScoreScoreRecord: Sendable {
 
 struct ForScoreSetlistEntry: Sendable, Equatable {
     var title: String
-    var filename: String
+    var filename: String? // nil for explicit placeholders
 }
 
 struct ForScoreSetlist: Sendable {
     var name: String
     var entries: [ForScoreSetlistEntry]
+
+    /// Both backup and share imports keep every occurrence. Only unresolved
+    /// filenames are missing scores. Named pauses are intentional placeholders.
+    func resolve(scoreIDs: [String: Int64]) -> (items: [(scoreID: Int64?, placeholderTitle: String?)], missing: [String]) {
+        var missing: [String] = []
+        let items = entries.map { entry -> (Int64?, String?) in
+            if let name = entry.filename {
+                if let id = scoreIDs[name] { return (id, nil) }
+                missing.append(name)
+            }
+            return (nil, entry.title)
+        }
+        return (items, missing)
+    }
 }
 
 struct ForScoreLibrary: Sendable {
@@ -74,10 +88,11 @@ struct ForScoreLibrary: Sendable {
         let parts = key.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
         guard parts.count >= 2 else { return }
         let field = parts[parts.count - 1]
-        if field == Self.textKey, parts.count >= 3, let page = Int(parts[parts.count - 2]) {
+        if field == Self.textKey, parts.count >= 3 {
             let filename = parts.dropLast(2).joined(separator: "|")
             let annotations = (value.array ?? []).compactMap(Self.textAnnotation)
-            guard page > 0, annotations.count == value.array?.count else {
+            guard let page = Int(parts[parts.count - 2]), page > 0, annotations.count == value.array?.count,
+                  annotations.isEmpty || textAnnotations[filename]?[page] == nil else {
                 invalidTextScores.insert(filename)
                 return
             }
@@ -94,7 +109,7 @@ struct ForScoreLibrary: Sendable {
         scores[filename] = record
     }
 
-    private static func textAnnotation(_ value: PlistValue) -> ForScoreTextAnnotation? {
+    static func textAnnotation(_ value: PlistValue) -> ForScoreTextAnnotation? {
         guard let dict = value.dict, let text = dict["text"]?.string,
               let originX = dict["origin.x"]?.double, let originY = dict["origin.y"]?.double
         else { return nil }
@@ -166,15 +181,23 @@ struct ForScoreBackup: Sendable {
     }
 
     /// Drawing entries grouped by score filename, sorted by page.
-    func pageDrawings() -> [String: [PageDrawing]] {
+    func pageDrawings() throws -> [String: [PageDrawing]] {
         var grouped: [String: [Int: PageDrawing]] = [:]
         for entry in entries {
             let isArchive = entry.name.hasSuffix(".4se")
             guard isArchive || entry.name.hasSuffix(".png"), let bar = entry.name.lastIndex(of: "|") else { continue }
             let filename = String(entry.name[..<bar])
             let pageText = entry.name[entry.name.index(after: bar)...].dropLast(4)
-            guard let page = Int(pageText), page >= 1 else { continue }
+            // The importer replaces a score's prior imported layers as a unit.
+            // Never pass on a partial set after dropping an unreadable page.
+            guard let page = Int(pageText), page >= 1 else {
+                guard filename.lowercased().hasSuffix(".pdf") else { continue }
+                throw PlistError(message: "Invalid annotation page in \(entry.name).")
+            }
             var drawing = grouped[filename]?[page] ?? PageDrawing(filename: filename, page: page)
+            guard (isArchive ? drawing.layerArchive : drawing.png) == nil else {
+                throw PlistError(message: "Duplicate annotation entry for \(filename), page \(page).")
+            }
             if isArchive { drawing.layerArchive = entry } else { drawing.png = entry }
             grouped[filename, default: [:]][page] = drawing
         }
@@ -187,7 +210,11 @@ struct ForScoreBackup: Sendable {
             return try Self.layers(inArchive: payload(of: archive))
         }
         guard let png = drawing.png else { return [] }
-        return [ForScoreLayer(name: Self.layerArchiveName, layerID: nil, isVisible: true, png: try payload(of: png))]
+        return [Self.flatLayer(try payload(of: png))]
+    }
+
+    static func flatLayer(_ png: Data) -> ForScoreLayer {
+        ForScoreLayer(name: layerArchiveName, layerID: nil, isVisible: true, png: png)
     }
 
     static func layers(inArchive data: Data) throws -> [ForScoreLayer] {

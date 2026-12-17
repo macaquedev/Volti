@@ -6,7 +6,8 @@ extension ForScoreMetadata {
                   labels: score.labels, reference: score.reference,
                   rating: score.rating == 0 ? nil : score.rating,
                   difficulty: score.difficulty == 0 ? nil : score.difficulty,
-                  tempo: score.tempo, musicalKey: score.musicalKey, durationSeconds: score.durationSeconds)
+                  tempo: score.tempo, musicalKey: score.musicalKey, durationSeconds: score.durationSeconds,
+                  pitchSetting: score.pitchSetting)
     }
 
     func apply(to score: inout Score) {
@@ -19,6 +20,7 @@ extension ForScoreMetadata {
         if let difficulty { score.difficulty = difficulty }
         if let tempo { score.tempo = tempo }
         if let musicalKey { score.musicalKey = musicalKey }
+        if let pitchSetting { score.pitchSetting = pitchSetting }
         if let durationSeconds { score.durationSeconds = durationSeconds }
     }
 }
@@ -30,5 +32,23 @@ extension ForScoreScoreRecord {
         let decoded = ForScoreMetadata.decode(fields, backup: true)
         decoded.metadata.apply(to: &score)
         return decoded.unmapped
+    }
+}
+
+extension CollectionsStore {
+    /// Importers can span many score writes. Bind each link to the original
+    /// document snapshot and validate it inside the setlist transaction.
+    func importBackupSetlist(_ list: ForScoreSetlist, matching scores: [String: Score]) async throws -> [String]? {
+        let names = Set(list.entries.compactMap(\.filename))
+        let matches = names.compactMap { scores[$0] }
+        let ids = Dictionary(uniqueKeysWithValues: matches.compactMap { score in
+            score.id.map { (score.filename, $0) }
+        })
+        let resolved = list.resolve(scoreIDs: ids)
+        let created = try await importSetlistIfAbsent(title: list.name, entries: resolved.items) { db in
+            try Task.checkCancellation()
+            for score in matches { _ = try score.currentDocument(in: db) }
+        }
+        return created ? resolved.missing : nil
     }
 }

@@ -55,11 +55,33 @@ def score_fields(path):
 def check(tmp, reference=None):
     root = Path(__file__).resolve().parents[1]
     src = root / "Sources/Volti"
-    sources = [src / "Import" / (name + ".swift") for name in ("Gzip", "Gzip+Encode", "Inflate", "BinaryPlist", "ForScoreMetadata")]
+    sources = [src / "Import" / (name + ".swift") for name in ("Gzip", "Gzip+Encode", "Inflate", "BinaryPlist", "ForScoreMetadata", "ForScoreBackup", "ForScoreButton", "ForScoreButton+MIDI", "ForScoreShare")]
     sources.append(src / "Storage/MusicalKey.swift")
+    sources.append(src / "Settings/MIDICommand.swift")
+    sources.append(src / "Audio/PitchPipeSetting.swift")
+    # Exercise the actual share snapshot and LibraryModel ordering without GRDB or UIKit.
+    snapshot = (src / "Collections/SetlistExport+Library.swift").read_text()
+    if sys.platform == "linux":
+        # CryptoKit is unavailable here. Only occurrence uniqueness is checked on Linux.
+        snapshot = snapshot.replace("import CryptoKit", "").split("    private static func identifier(")[0]
+        snapshot += "    private static func identifier(_ key: String) -> UUID { UUID() }\n}\n"
+    sources.append(src / "PDF/GeneratedPDF.swift")
+    batch = (src / "PDF/OriginalPDFBatch.swift").read_text()
+    extension = batch.index("extension Score {")
+    snapshot += "\n" + batch[extension:batch.index("\n}", extension) + 2] + "\n"
+    library = (src / "Library/LibraryModel.swift").read_text()
+    start = library.index("    func unsortedItems(in setlistID:")
+    ordered = library.index("    func items(in setlistID:", start)
+    items = library[start:library.index("\n    }", ordered) + 6]
+    items += r"""
+    private var itemsBySetlist: [Int64: [SetlistItem]] { Dictionary(grouping: setlistItems, by: \.setlistID) }
+"""
+    models = tmp / "Models.swift"
+    models.write_text(snapshot + "\nextension LibraryModel {\n" + items + "\n}\n")
+    sources.append(models)
     binary = tmp / "check"
     sources += [src / "Collections" / (name + ".swift") for name in ("SetlistExport", "ForScoreFile")]
-    subprocess.run([root / "scripts/swiftc-zlib", *sources,
+    subprocess.run([root / "scripts/swiftc-zlib", "-swift-version", "6", *sources,
                     root / "Tests/SetlistExportChecks.swift", "-o", binary], check=True)
     args = [binary, tmp]
     if reference:
@@ -71,6 +93,9 @@ def check(tmp, reference=None):
     if reference:
         assert score_fields(tmp / "rebuilt.4sc") == fields
         print("PASS: .4sc title, filename and original PDF bytes match", reference.name)
+    ordered, embedded = archive((tmp / "ordered.4ss").read_bytes())
+    assert [row["Title"] for row in ordered] == ["Same", "Break", "Same", "Same"]
+    assert [file["pdfData"] for file in embedded] == [b"%PDF-B", b"", b"%PDF-A", b"%PDF-B"]
     title = 'Etude "No. 1" <𝄞> & C♯\'s\nEncore'
     xml = ET.parse(tmp / "editable").getroot()
     assert xml.tag == "forScore" and xml.attrib == {"kind": "setlist", "version": "1.0", "title": "A\t&\rB"}

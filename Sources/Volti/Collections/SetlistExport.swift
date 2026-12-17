@@ -56,8 +56,7 @@ struct SetlistExport: Sendable {
         return entries.compactMap(\.scoreID).filter { seen.insert($0).inserted }
     }
 
-    func data(for format: Format, pdfDataByID: [Int64: Data] = [:],
-              metadataByID: [Int64: ForScoreMetadata] = [:]) throws -> Data {
+    func data(for format: Format, filesByID: [Int64: ForScoreFile] = [:]) throws -> Data {
         if format == .editable { return try editable() }
 
         let rows = NSMutableArray(capacity: entries.count)
@@ -71,10 +70,13 @@ struct SetlistExport: Sendable {
         archiver.encode(rows, forKey: "setlist")
         if format == .includeScores {
             let files: [[String: Any]] = try entries.map { entry in
-                try ForScoreFile.fields(filename: entry.filename, title: entry.title,
-                                        pdfData: entry.scoreID.flatMap { pdfDataByID[$0] },
-                                        placeholder: entry.scoreID == nil,
-                                        metadata: entry.scoreID.flatMap { metadataByID[$0] })
+                guard let id = entry.scoreID else {
+                    return ["\(entry.filename)|title": entry.title, "pdfData": Data()]
+                }
+                guard let file = filesByID[id] else {
+                    throw PlistError(message: "No PDF data was supplied for “\(entry.title)”.")
+                }
+                return try file.fields(filename: entry.filename, title: entry.title)
             }
             archiver.encode(files as NSArray, forKey: "files")
         }

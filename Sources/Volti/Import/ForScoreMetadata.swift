@@ -13,6 +13,7 @@ struct ForScoreMetadata: Equatable, Sendable {
     var tempo: Int?
     var musicalKey: String?
     var durationSeconds: Int?
+    var pitchSetting: String?
 
     static let maxTextBytes = 8192
     private static let invalid = PlistError(message: "Invalid or unsupported forScore metadata.")
@@ -46,7 +47,15 @@ struct ForScoreMetadata: Equatable, Sendable {
             if seconds / 60 > 0 { fields[prefix + "minutes"] = seconds / 60 }
             if seconds % 60 > 0 { fields[prefix + "seconds"] = seconds % 60 }
         }
+        if let pitchSetting {
+            fields[prefix + "pitch"] = try Self.pitch(pitchSetting)
+        }
         return fields
+    }
+
+    private static func pitch(_ text: String?) throws -> String {
+        guard let text, let pitch = PitchPipeSetting(rawValue: text) else { throw invalid }
+        return pitch.rawValue
     }
 
     private static func valid(_ text: String) -> Bool {
@@ -124,22 +133,24 @@ extension ForScoreMetadata {
     /// Restrict metadata to the PDF named in this record. Unknown fields in
     /// shares are rejected, unlike extra fields in a full library backup.
     init(share: [String: PlistValue], filename: String) throws {
-        // Two envelope fields, strings, integers, key and two duration components.
-        guard share.count <= Self.strings.count + Self.integers.count + 5 else { throw Self.invalid }
+        // Two envelope fields, strings, integers, key, pitch and two duration components.
+        guard share.count <= Self.strings.count + Self.integers.count + 6 else { throw Self.invalid }
         let prefix = filename + "|"
         var fields: [String: PlistValue] = [:]
         for (name, value) in share where name != "pdfData" && name != prefix + "title" {
             guard name.hasPrefix(prefix) else { throw Self.invalid }
             fields[String(name.dropFirst(prefix.count))] = value
         }
+        let pitch = fields.removeValue(forKey: "pitch")
         let decoded = Self.decode(fields, backup: false)
         guard decoded.unmapped.isEmpty else { throw Self.invalid }
         self = decoded.metadata
+        if let pitch { pitchSetting = try Self.pitch(pitch.string) }
     }
 }
 
-private extension PlistValue {
-    func text(allowArray: Bool) -> String? {
+extension PlistValue {
+    fileprivate func text(allowArray: Bool) -> String? {
         guard allowArray, let array else { return string }
         let items = array.compactMap(\.string)
         guard items.count == array.count else { return nil }

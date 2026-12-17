@@ -36,54 +36,32 @@ struct ForScoreImportSummary: Codable, Sendable {
     }
 }
 
-/// Imports a forScore backup into the library. Scores are matched by filename, so the PDFs must
-/// already be in Documents. Re-running replaces what an earlier run imported: the layers it created
-/// are recorded in `forScoreImportedLayer` and deleted, with their images and marks, before the new
-/// ones are written. Setlists that already exist by name are left alone.
+/// Match by filename and replace only verified, unedited imports. Setlists
+/// that already exist by name are left alone.
 struct ForScoreImporter: Sendable {
     typealias Progress = @Sendable (_ done: Int, _ total: Int) -> Void
 
     let store: ScoreStore
     let collections: CollectionsStore
 
-    private struct PreparedMark {
-        var content: String
-        var x: Double
-        var y: Double
-        var size: Double
-        var colour: String
-    }
-
-    private struct PreparedLayer {
-        var page: Int
-        var name: String
-        var isVisible: Bool
-        var forScoreID: String?
-        var png: Data?
-        var marks: [PreparedMark] = []
-    }
-
-    private struct PreparedScore {
-        var layers: [PreparedLayer] = []
-        var warnings: [String] = []
-    }
-
     func importBackup(at url: URL, progress: Progress) async throws -> ForScoreImportSummary {
         try await store.rescan()
         let backup = try ForScoreBackup(data: Data(contentsOf: url, options: .mappedIfSafe))
         let library = try backup.library()
-        let drawings = backup.pageDrawings()
+        let drawings = try backup.pageDrawings()
 
         var summary = ForScoreImportSummary()
         if library.systemKeyCount > 0 { summary.skipped.append("\(library.systemKeyCount) forScore preference keys (&SYS;)") }
         if library.hasCustomStamps { summary.skipped.append("custom stamps") }
 
-        let names = Set(library.scores.keys).union(drawings.keys).union(library.textAnnotations.keys).sorted()
+        let names = Set(library.scores.keys).union(drawings.keys).union(library.textAnnotations.keys)
+            .union(library.invalidTextScores).sorted()
         summary.scoresInBackup = names.count
         let scores = try await store.dbQueue.read { try Score.available.fetchAll($0) }
-        let byFilename = Dictionary(scores.map { ($0.filename, $0) }, uniquingKeysWith: { first, _ in first })
+        var byFilename = Dictionary(scores.map { ($0.filename, $0) }, uniquingKeysWith: { first, _ in first })
 
         for (index, name) in names.enumerated() {
+            try Task.checkCancellation()
             progress(index + 1, names.count)
             guard let score = byFilename[name] else {
                 summary.missingScores.append(name)
@@ -91,12 +69,16 @@ struct ForScoreImporter: Sendable {
             }
             summary.scoresMatched += 1
             do {
-                try await importScore(score, name: name, backup: backup, library: library, drawings: drawings[name] ?? [], into: &summary)
+                // A backup can restore the date added. Bind later setlist links to
+                // precisely the generation we wrote, never an unrelated rescan.
+                byFilename[name] = try await importScore(
+                    score, name: name, backup: backup, library: library, drawings: drawings[name] ?? [], into: &summary
+                )
             } catch {
                 summary.warnings.append("\(name): \(error.localizedDescription)")
             }
         }
-        try await importSetlists(library.setlists, scoreIDs: byFilename.compactMapValues(\.id), into: &summary)
+        try await importSetlists(library.setlists, matching: byFilename, into: &summary)
         return summary
     }
 
@@ -105,182 +87,80 @@ struct ForScoreImporter: Sendable {
     private func importScore(
         _ score: Score, name: String, backup: ForScoreBackup, library: ForScoreLibrary,
         drawings: [ForScoreBackup.PageDrawing], into summary: inout ForScoreImportSummary
-    ) async throws {
+    ) async throws -> Score {
         let record = library.scores[name]
         let texts = library.textAnnotations[name] ?? [:]
-        let fileURL = store.fileURL(for: score)
+        guard !library.invalidTextScores.contains(name) else {
+            throw PlistError(message: "Could not read every text annotation.")
+        }
+        let source = store.pdfSource(for: score)
         let prepared = try await Task.detached(priority: .userInitiated) {
-            try Self.prepare(fileURL: fileURL, backup: backup, drawings: drawings, texts: texts)
+            try ForScoreImportLayers.prepare(pdf: source.data(), drawings: drawings,
+                                             texts: texts, read: backup.layers(of:))
         }.value
-        summary.warnings += prepared.warnings.map { "\(name): \($0)" }
+        try Task.checkCancellation()
 
         let scoreID = score.id ?? 0
-        let unmapped = try await store.dbQueue.write { db -> [String] in
-            guard var current = try Score.available.filter(Column("id") == scoreID).fetchOne(db),
-                  current.filename == score.filename, current.sha256 == score.sha256 else {
-                throw CocoaError(.fileReadNoSuchFile)
-            }
+        let (saved, unmapped) = try await store.dbQueue.write { db -> (Score, [String]) in
+            var current = try score.currentDocument(in: db)
             var unmapped: [String] = []
             if let record {
-                unmapped = Self.apply(record, to: &current)
+                unmapped = record.apply(to: &current)
                 try current.update(db)
             }
-            try db.execute(
-                sql: "DELETE FROM annotationLayer WHERE scoreID = ? AND id IN (SELECT layerID FROM forScoreImportedLayer)",
-                arguments: [scoreID])
-            try Self.insert(prepared.layers, scoreID: scoreID, db)
-            return unmapped
+            try prepared.replace(scoreID: scoreID, in: db)
+            return (current, unmapped)
         }
         for field in unmapped { summary.unmappedFields[field, default: 0] += 1 }
         summary.layers += prepared.layers.count
         summary.textMarks += prepared.layers.reduce(0) { $0 + $1.marks.count }
-    }
-
-    private static func apply(_ record: ForScoreScoreRecord, to score: inout Score) -> [String] {
-        if let title = record.title, !title.isEmpty { score.title = title }
-        if let added = record.added { score.addedAt = added }
-        return record.fields.filter { !applyField($0.key, $0.value, to: &score) }.keys.sorted()
-    }
-
-    private static func applyField(_ name: String, _ value: PlistValue, to score: inout Score) -> Bool {
-        func text() -> String? {
-            if let string = value.string { return string.isEmpty ? nil : string }
-            let items = (value.array ?? []).compactMap(\.string).filter { !$0.isEmpty }
-            return items.isEmpty ? nil : items.joined(separator: ", ")
-        }
-        switch name.lowercased() {
-        case "bpm": guard let number = value.int else { return false }; score.tempo = number
-        case "composer", "composers": guard let value = text() else { return false }; score.composer = value
-        case "genre", "genres": guard let value = text() else { return false }; score.genres = value
-        case "keywords", "tags": guard let value = text() else { return false }; score.tags = value
-        case "labels", "label": guard let value = text() else { return false }; score.labels = value
-        case "reference": guard let value = text() else { return false }; score.reference = value
-        case "key", "musicalkey": guard let value = text() else { return false }; score.musicalKey = value
-        case "rating": guard let number = value.int else { return false }; score.rating = number
-        case "difficulty": guard let number = value.int else { return false }; score.difficulty = number
-        case "duration": guard let number = value.int else { return false }; score.durationSeconds = number
-        default: return false
-        }
-        return true
-    }
-
-    private static func insert(_ layers: [PreparedLayer], scoreID: Int64, _ db: Database) throws {
-        let now = Date()
-        var positions: [Int: Int] = [:]
-        for prepared in layers {
-            let position = positions[prepared.page, default: 0]
-            positions[prepared.page] = position + 1
-            var layer = AnnotationLayer(
-                id: nil, scoreID: scoreID, page: prepared.page, name: prepared.name, position: position,
-                isVisible: prepared.isVisible, createdAt: now)
-            try layer.insert(db)
-            guard let layerID = layer.id else { continue }
-            try db.execute(sql: "INSERT INTO forScoreImportedLayer (layerID) VALUES (?)", arguments: [layerID])
-            if let png = prepared.png {
-                try AnnotationImageRecord(layerID: layerID, page: prepared.page, data: png).insert(db)
-            }
-            for mark in prepared.marks {
-                var row = AnnotationMark(
-                    id: nil, layerID: layerID, page: prepared.page, kind: .text, content: mark.content,
-                    x: mark.x, y: mark.y, size: mark.size, colour: mark.colour)
-                try row.insert(db)
-            }
-        }
-    }
-
-    // MARK: Preparation (off the database)
-
-    private static func prepare(
-        fileURL: URL, backup: ForScoreBackup, drawings: [ForScoreBackup.PageDrawing],
-        texts: [Int: [ForScoreTextAnnotation]]
-    ) throws -> PreparedScore {
-        var result = PreparedScore()
-        let pages = Set(drawings.map(\.page)).union(texts.keys).sorted()
-        guard !pages.isEmpty else { return result }
-        guard let document = PDFDocument(url: fileURL) else {
-            result.warnings.append("PDF could not be opened, annotations skipped")
-            return result
-        }
-        let drawingsByPage = Dictionary(drawings.map { ($0.page, $0) }, uniquingKeysWith: { first, _ in first })
-        for page in pages {
-            guard let pdfPage = document.page(at: page - 1) else {
-                result.warnings.append("page \(page) is beyond the PDF's \(document.pageCount) pages")
-                continue
-            }
-            let canvas = ForScoreCanvas(page: pageSize(pdfPage))
-            var layers: [PreparedLayer] = []
-            if let drawing = drawingsByPage[page] {
-                do {
-                    for layer in try backup.layers(of: drawing) {
-                        layers.append(PreparedLayer(
-                            page: page - 1, name: layer.name, isVisible: layer.isVisible, forScoreID: layer.layerID,
-                            png: layer.png.flatMap { ForScoreImage.cropToPage($0, canvas: canvas) }))
-                    }
-                } catch {
-                    result.warnings.append("page \(page) drawing: \(error.localizedDescription)")
-                }
-            }
-            for annotation in texts[page] ?? [] {
-                let placement = canvas.placement(of: annotation)
-                let mark = PreparedMark(
-                    content: annotation.text, x: placement.x, y: placement.y, size: placement.size,
-                    colour: ForScoreCanvas.hex(forColourNamed: annotation.colourName))
-                let target = layers.firstIndex { $0.forScoreID != nil && $0.forScoreID == annotation.layerID }
-                    ?? layers.firstIndex { $0.forScoreID == nil && $0.name == ForScoreBackup.layerArchiveName }
-                if let target {
-                    layers[target].marks.append(mark)
-                } else {
-                    layers.append(PreparedLayer(
-                        page: page - 1, name: ForScoreBackup.layerArchiveName, isVisible: true, forScoreID: nil, png: nil, marks: [mark]))
-                }
-            }
-            result.layers += layers.filter { $0.png != nil || !$0.marks.isEmpty }
-        }
-        return result
-    }
-
-    private static func pageSize(_ page: PDFPage) -> CGSize {
-        let bounds = page.bounds(for: .cropBox)
-        return page.rotation % 180 == 0 ? bounds.size : CGSize(width: bounds.height, height: bounds.width)
+        return saved
     }
 
     // MARK: Setlists
 
     private func importSetlists(
-        _ setlists: [ForScoreSetlist], scoreIDs: [String: Int64], into summary: inout ForScoreImportSummary
+        _ setlists: [ForScoreSetlist], matching scores: [String: Score], into summary: inout ForScoreImportSummary
     ) async throws {
-        var existing = Set(try await store.dbQueue.read { db in
-            try String.fetchAll(db, sql: "SELECT title FROM setlist WHERE isFolder = 0")
-        })
         for setlist in setlists {
-            guard !existing.contains(setlist.name) else {
+            try Task.checkCancellation()
+            guard let missing = try await collections.importBackupSetlist(setlist, matching: scores) else {
                 summary.setlistsAlreadyPresent.append(setlist.name)
                 continue
             }
-            var entries: [(scoreID: Int64?, placeholderTitle: String?)] = []
-            for entry in setlist.entries {
-                if let id = scoreIDs[entry.filename] {
-                    entries.append((id, nil))
-                } else {
-                    entries.append((nil, entry.title))
-                    summary.setlistItemsSkipped.append("\(setlist.name): \(entry.filename)")
-                }
-            }
-            let created = try await collections.createSetlist(title: setlist.name)
-            if let id = created.id, !entries.isEmpty { try await collections.replaceItems(in: id, with: entries) }
-            existing.insert(setlist.name)
+            summary.setlistItemsSkipped += missing.map { "\(setlist.name): \($0)" }
             summary.setlistsCreated += 1
         }
     }
 }
 
-/// Crops forScore's fixed-size canvas image down to the PDF page rect.
-enum ForScoreImage {
-    static func cropToPage(_ png: Data, canvas: ForScoreCanvas) -> Data? {
-        autoreleasepool {
+/// Apple framework boundary shared by backup and share imports.
+struct ForScoreImportDocument {
+    private let document: PDFDocument
+
+    init(data: Data) throws {
+        guard let document = PDFDocument(data: data), !document.isLocked else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        self.document = document
+    }
+
+    func pageSize(_ index: Int) throws -> CGSize {
+        guard index < document.pageCount, let page = document.page(at: index) else {
+            throw PlistError(message: "Page \(index + 1) is outside the PDF.")
+        }
+        let bounds = page.bounds(for: .cropBox)
+        return page.rotation % 180 == 0 ? bounds.size : CGSize(width: bounds.height, height: bounds.width)
+    }
+
+    /// Only a successfully decoded, fully transparent page produces nil.
+    static func cropToPage(_ png: Data, canvas: ForScoreCanvas) throws -> Data? {
+        try autoreleasepool {
             guard let source = CGImageSourceCreateWithData(png as CFData, nil),
-                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil)
-            else { return nil }
+                  CGImageSourceGetCount(source) == 1,
+                  let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+                  CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
+            else { throw CocoaError(.fileReadCorruptFile) }
             let imageSize = CGSize(width: image.width, height: image.height)
             let rect = canvas.fittedRect(in: imageSize).integral.intersection(CGRect(origin: .zero, size: imageSize))
             guard rect.width >= 1, rect.height >= 1,
@@ -288,7 +168,7 @@ enum ForScoreImage {
                     data: nil, width: Int(rect.width), height: Int(rect.height), bitsPerComponent: 8, bytesPerRow: 0,
                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
                   let pixels = context.data
-            else { return nil }
+            else { throw CocoaError(.fileReadCorruptFile) }
             context.draw(image, in: CGRect(x: -rect.minX, y: -(imageSize.height - rect.maxY), width: imageSize.width, height: imageSize.height))
             let bytes = pixels.assumingMemoryBound(to: UInt8.self)
             let rowBytes = context.bytesPerRow
@@ -299,11 +179,13 @@ enum ForScoreImage {
                     break scan
                 }
             }
-            guard hasInk, let cropped = context.makeImage() else { return nil }
+            guard hasInk else { return nil }
+            guard let cropped = context.makeImage() else { throw CocoaError(.fileWriteUnknown) }
             let output = NSMutableData()
-            guard let destination = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil) else { return nil }
+            guard let destination = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil) else { throw CocoaError(.fileWriteUnknown) }
             CGImageDestinationAddImage(destination, cropped, nil)
-            return CGImageDestinationFinalize(destination) ? output as Data : nil
+            guard CGImageDestinationFinalize(destination) else { throw CocoaError(.fileWriteUnknown) }
+            return output as Data
         }
     }
 }

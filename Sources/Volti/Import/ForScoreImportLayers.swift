@@ -16,6 +16,16 @@ struct ForScoreImportLayers: Sendable {
     var layers: [Layer] = []
 
     static func prepare(
+        pdf: @autoclosure () throws -> Data, drawings: [ForScoreBackup.PageDrawing],
+        texts: [Int: [ForScoreTextAnnotation]], read: (ForScoreBackup.PageDrawing) throws -> [ForScoreLayer]
+    ) throws -> Self {
+        guard !drawings.isEmpty || !texts.isEmpty else { return Self() }
+        let document = try ForScoreImportDocument(data: pdf())
+        return try prepare(drawings: drawings, texts: texts, pageSize: document.pageSize,
+                           read: read, crop: ForScoreImportDocument.cropToPage(_:canvas:))
+    }
+
+    static func prepare(
         drawings: [ForScoreBackup.PageDrawing], texts: [Int: [ForScoreTextAnnotation]],
         pageSize: (Int) throws -> CGSize, read: (ForScoreBackup.PageDrawing) throws -> [ForScoreLayer],
         crop: (Data, ForScoreCanvas) throws -> Data?

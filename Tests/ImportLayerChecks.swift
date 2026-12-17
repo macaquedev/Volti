@@ -7,8 +7,8 @@ func checkImportLayers() throws {
     let store = AnnotationStore(dbQueue: queue)
     try queue.write { db in
         try db.execute(sql: """
-            INSERT INTO score(id, filename, title, addedAt, sha256, fileSize, modifiedAt)
-                VALUES (1, 'A.pdf', 'Library', CURRENT_TIMESTAMP, 'hash', 42, CURRENT_TIMESTAMP);
+            INSERT INTO score(id, filename, title, addedAt, sha256, fileSize, modifiedAt, pageCount)
+                VALUES (1, 'A.pdf', 'Library', CURRENT_TIMESTAMP, 'hash', 42, CURRENT_TIMESTAMP, 10);
             INSERT INTO annotationLayer(scoreID, page, name, createdAt) VALUES (1, 0, 'Local', CURRENT_TIMESTAMP);
             INSERT INTO annotationDrawing(layerID, page, data) VALUES (1, 0, X'01');
             """)
@@ -115,13 +115,13 @@ func checkImportLayers() throws {
         case 3: edited.layers[edited.layers.count - 1].isVisible.toggle()
         default: edited.marks.removeAll()
         }
-        let saved = try store.commit(scoreID: 1, replacing: updated, with: edited).snapshot
+        let saved = try store.commit(.init(scoreID: 1, sha256: score.sha256, addedAt: score.addedAt), replacing: updated, with: edited).snapshot
         do {
             try apply(original)
             preconditionFailure("Overwrote a local edit")
         } catch is PlistError {}
         try unchanged(saved)
-        if index < 4 { _ = try store.commit(scoreID: 1, replacing: saved, with: updated) }
+        if index < 4 { _ = try store.commit(.init(scoreID: 1, sha256: score.sha256, addedAt: score.addedAt), replacing: saved, with: updated) }
     }
     print("PASS: import preparation, metadata only, legacy safety, unchanged IDs, rollback and local edits")
 }

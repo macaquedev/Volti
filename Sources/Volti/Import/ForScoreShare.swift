@@ -2,7 +2,6 @@ import Foundation
 #if canImport(FoundationXML)
 import FoundationXML
 #endif
-import zlib
 
 /// The supported .4sc and .4ss variants. Embedded PDFs remain opaque
 /// bytes for the PDF reader to validate. No archive value is a destination URL.
@@ -15,27 +14,97 @@ struct ForScoreShare: Sendable, Equatable {
         let identifier: UUID? // occurrence identifier in archived setlists
         let pdfData: Data?
         let metadata: ForScoreMetadata?
+        var annotations = Annotations()
+    }
+
+    /// Shares carry a single transparent PNG per page, separate from the
+    /// embedded PDF and the editable text objects. Page keys are one-based.
+    struct Annotations: Sendable, Equatable {
+        private(set) var images: [Int: Data] = [:]
+        private(set) var texts: [Int: [ForScoreTextAnnotation]] = [:]
+        private(set) var buttons: [ForScoreButton] = []
+        fileprivate var byteCount = 0
+
+        fileprivate static func extract(from fields: inout [String: PlistValue], filename: String) throws -> Self {
+            var result = Self()
+            result.buttons = try ForScoreButton.extract(from: &fields, filename: filename, bytes: &result.byteCount)
+            let prefix = filename + "|"
+            var remainingTexts = maxEntries
+            for (key, value) in fields where key.hasPrefix(prefix) {
+                let field = key.dropFirst(prefix.count)
+                guard let suffix = [".png", "|textAnnotations", "|croppedLandscape"]
+                    .first(where: { field.hasSuffix($0) }) else { continue }
+                let number = field.dropLast(suffix.count)
+                guard let page = Int(number), page > 0, String(page) == number else { throw invalid }
+                if suffix == "|croppedLandscape" {
+                    // Uncrop leaves this flag behind. Never discard an active crop.
+                    guard value == .int(0) else { throw invalid }
+                } else if suffix == ".png" {
+                    guard let image = value.data, isPageImage(image) else { throw invalid }
+                    result.images[page] = image
+                    result.byteCount += image.count
+                } else {
+                    guard let items = value.array, items.count <= remainingTexts else { throw invalid }
+                    remainingTexts -= items.count
+                    let texts = try items.map(parseText)
+                    result.texts[page] = texts
+                    result.byteCount += texts.reduce(0) { $0 + $1.text.utf8.count }
+                }
+                guard result.byteCount <= maxBytes else { throw invalid }
+                fields.removeValue(forKey: key)
+            }
+            return result
+        }
+
+        // Bound allocation before ImageIO fully decodes the page at import.
+        private static func isPageImage(_ bytes: Data) -> Bool {
+            guard bytes.count >= 45,
+                  bytes.starts(with: [137,80,78,71,13,10,26,10, 0,0,0,13, 73,72,68,82]),
+                  bytes.suffix(12).elementsEqual([0,0,0,0, 73,69,78,68, 174,66,96,130]) else { return false }
+            let width = bytes.dropFirst(16).prefix(4).reduce(0) { $0 * 256 + Int($1) }
+            let height = bytes.dropFirst(20).prefix(4).reduce(0) { $0 * 256 + Int($1) }
+            return (1...8192).contains(width) && (1...8192).contains(height) && width * height <= 16_777_216
+        }
+
+        private static func parseText(_ value: PlistValue) throws -> ForScoreTextAnnotation {
+            guard let fields = value.dict, fields.keys.allSatisfy({
+                ["text", "origin.x", "origin.y", "size.x", "size.y", "fontSize", "fontColor", "fontFace",
+                 "fontWeight", "layerID", "layerVisible", "kRecoverableDestination"].contains($0)
+            }), let text = ForScoreLibrary.textAnnotation(value),
+                (-1...2).contains(text.originX), (-1...2).contains(text.originY),
+                fields["size.x"]?.double.map({ (0...8192).contains($0) }) ?? false,
+                fields["size.y"]?.double.map({ (0...8192).contains($0) }) ?? false,
+                fields["fontSize"]?.double.map({ $0 > 0 && $0 <= 1024 }) ?? false,
+                fields["fontColor"]?.string != nil,
+                fields["fontFace"] == .string("Helvetica"), fields["fontWeight"] == .int(0),
+                fields["layerVisible"] == .int(1) || fields["layerVisible"] == .bool(true),
+                text.layerID.flatMap(UUID.init(uuidString:)) != nil,
+                fields["kRecoverableDestination"].map({ $0.double != nil }) ?? true
+            else { throw invalid }
+            return text
+        }
     }
 
     let format: Format
     let title: String? // Archived setlists do not contain their name.
     let entries: [Entry]
 
-    private static let maxBytes = 64 * 1024 * 1024
+    // Keep the validation boundary intact for callers that publish files.
+    fileprivate init(format: Format, title: String?, entries: [Entry]) {
+        self.format = format
+        self.title = title
+        self.entries = entries
+    }
+
+    static let maxBytes = 64 * 1024 * 1024
     private static let maxValues = 200_000
-    fileprivate static let maxEntries = 10_000
+    static let maxEntries = 10_000
     fileprivate static let invalid = PlistError(message: "Invalid or unsupported forScore share.")
 
     static func parse(_ data: Data) throws -> Self {
         guard data.count <= maxBytes else { throw PlistError(message: "Share too large.") }
         guard Gzip.isGzip(data) else { return try EditableSetlist().parse(data) }
         let unpacked = try Gzip.decompress(data, limit: maxBytes)
-        let checksum = unpacked.withUnsafeBytes {
-            crc32(0, $0.bindMemory(to: Bytef.self).baseAddress, uInt($0.count))
-        }
-        guard checksum == data.suffix(8).prefix(4).reversed().reduce(0, { ($0 << 8) | uLong($1) }) else {
-            throw PlistError(message: "Damaged forScore share.")
-        }
         let plist = try BinaryPlist.parse(unpacked, maxObjects: maxValues, maxStringBytes: ForScoreMetadata.maxTextBytes)
         guard let fields = plist.dict else { throw invalid }
         if fields["$archiver"] != nil { return try setlist(plist, fields) }
@@ -85,7 +154,7 @@ struct ForScoreShare: Sendable, Equatable {
             guard row.count == (placeholder ? 4 : 3) else { throw invalid }
             let parsed = try entry(title: title, filename: path, id: id, file: files?[index], placeholder: placeholder)
             // Multiple rows can point at the same data object.
-            remainingBytes -= parsed.pdfData?.count ?? 0
+            remainingBytes -= (parsed.pdfData?.count ?? 0) + parsed.annotations.byteCount
             guard remainingBytes >= 0 else { throw invalid }
             entries.append(parsed)
         }
@@ -98,24 +167,27 @@ struct ForScoreShare: Sendable, Equatable {
                                   file: PlistValue? = nil, placeholder: Bool = false) throws -> Entry {
         guard !title.isEmpty, title.utf8.count <= 4096 else { throw invalid }
         if let filename, !placeholder {
-            guard filename.utf8.count <= 255, filename.count > 4, filename.lowercased().hasSuffix(".pdf"),
+            guard filename.utf8.count <= 255, filename.count > 4, !filename.hasPrefix("."), filename.lowercased().hasSuffix(".pdf"),
                   filename.rangeOfCharacter(from: .controlCharacters) == nil,
                   filename.rangeOfCharacter(from: CharacterSet(charactersIn: "/\\:")) == nil else { throw invalid }
         }
         var pdf: Data?
         var metadata: ForScoreMetadata?
+        var annotations = Annotations()
         if let file {
-            guard let filename, let fields = file.dict, fields[filename + "|title"]?.string == title,
+            guard let filename, var fields = file.dict, fields[filename + "|title"]?.string == title,
                   let bytes = fields["pdfData"]?.data else { throw invalid }
             if placeholder {
                 guard bytes.isEmpty, fields.count == 2 else { throw invalid }
             } else {
                 guard bytes.starts(with: "%PDF-".utf8) else { throw invalid }
                 pdf = bytes
+                annotations = try Annotations.extract(from: &fields, filename: filename)
                 if fields.count > 2 { metadata = try ForScoreMetadata(share: fields, filename: filename) }
             }
         }
-        return Entry(title: title, filename: placeholder ? nil : filename, identifier: id, pdfData: pdf, metadata: metadata)
+        return Entry(title: title, filename: placeholder ? nil : filename, identifier: id,
+                     pdfData: pdf, metadata: metadata, annotations: annotations)
     }
 }
 

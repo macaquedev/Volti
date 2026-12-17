@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 scripts/swiftc-zlib -swift-version 6 \
-    Sources/Volti/Storage/MusicalKey.swift \
-    Sources/Volti/Import/{BinaryPlist,ForScoreBackup,ForScoreMetadata,ForScoreShare,Gzip,Gzip+Encode,Inflate}.swift \
+    Sources/Volti/{Storage/MusicalKey,Settings/MIDICommand,Audio/PitchPipeSetting}.swift \
+    Sources/Volti/Import/{BinaryPlist,ForScoreBackup,ForScoreMetadata,ForScoreButton,ForScoreButton+MIDI,ForScoreShare,Gzip,Gzip+Encode,Inflate}.swift \
     Sources/Volti/Collections/{ForScoreFile,SetlistExport}.swift Tests/ShareImportChecks.swift -o "$tmp/check"
 "$tmp/check" "$@"
