@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -f "$tmp/check-rearrange"; rmdir "$tmp"' EXIT
+swiftc Sources/Volti/Menus/Tools/RearrangementDraft.swift Tests/RearrangementDraftChecks.swift -o "$tmp/check-rearrange"
+"$tmp/check-rearrange"
