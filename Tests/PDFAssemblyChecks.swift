@@ -53,6 +53,7 @@ struct PDFAssemblyChecks {
         try checkHybridReferences(streamPrev: true)
         try checkHybridReferences(streamPrev: true, tableFree: true)
         try checkNamedLinks()
+        try checkRepeatedReplies()
         let urls = CommandLine.arguments.dropFirst().map { URL(fileURLWithPath: $0) }
         let first = try PDFFile(url: urls[0])
         let second = try PDFFile(url: urls[1])
@@ -206,6 +207,77 @@ struct PDFAssemblyChecks {
         }
         precondition(dangling == 0 && marked.isEmpty, "Excluded links kept \(dangling) actions and \(marked.count) action objects")
         precondition(input.bytes == Array(bytes))
+    }
+
+    private static func checkRepeatedReplies() throws {
+        var writer = PDFUpdate()
+        let root = writer.reserve()
+        let a = writer.reserve()
+        let b = writer.reserve()
+        let rect = PDFValue.rect(CGRect(x: 50, y: 50, width: 20, height: 20))
+        let parent = writer.add(.dictionary(PDFDictionary([
+            "Subtype": .name("Text"), "Rect": rect, "P": .reference(b), "Contents": .text("Parent"),
+        ])))
+        let reply = writer.add(.dictionary(PDFDictionary([
+            "Subtype": .name("Text"), "Rect": rect, "P": .reference(a), "Contents": .text("Reply"),
+            "IRT": .reference(parent), "RT": .name("R"),
+        ])))
+        let destination = PDFValue.array([.reference(b), .name("XYZ"), .integer(162), .integer(544), .integer(2)])
+        let link = writer.add(.dictionary(PDFDictionary([
+            "Subtype": .name("Link"), "Rect": rect, "Dest": destination,
+        ])))
+        for (page, annotations) in [(a, [reply, link]), (b, [parent])] {
+            writer.replace(page, with: .dictionary(PDFDictionary([
+                "Type": .name("Page"), "Parent": .reference(root),
+                "Rotate": .integer(page == b ? 90 : 0), "Annots": .array(annotations.map(PDFValue.reference)),
+            ])))
+        }
+        writer.replace(root, with: .dictionary(PDFDictionary([
+            "Type": .name("Pages"), "Count": .integer(2), "Kids": .array([.reference(a), .reference(b)]),
+            "MediaBox": .rect(CGRect(x: 0, y: 0, width: 612, height: 792)),
+        ])))
+        let catalog = writer.add(.dictionary(PDFDictionary(["Type": .name("Catalog"), "Pages": .reference(root)])))
+        let bytes = writer.serialized(trailer: PDFDictionary(["Root": .reference(catalog)]))
+        let input = try PDFPageAssembly.Source(PDFFile(bytes: Array(bytes)))
+
+        var repeated = PDFPageAssembly()
+        try repeated.append(input, selecting: [(0, 0), (1, 0), (0, 90), (1, 90), (0, 180)])
+        let assembled = try PDFFile(bytes: Array(repeated.document(pageOrder: [1, 0, 2, 3, 4])))
+        let pages = try assembled.pages()
+        precondition(pages.map(\.geometry.rotation) == [90, 0, 90, 180, 180])
+        let allAnnotations = pages.map { assembled.resolve($0.dictionary["Annots"]).array! }
+        let listed = Set(allAnnotations.flatMap { $0 }.compactMap(\.reference))
+        precondition(listed.count == 8, "Repeated pages must not share editable annotations")
+        for (origin, target) in [(1, 0), (2, 3), (4, 0)] {
+            let copiedReply = assembled.resolve(allAnnotations[origin][0]).dictionary!
+            let copiedParent = assembled.resolve(allAnnotations[target][0]).dictionary!
+            precondition(copiedReply["P"] == .reference(pages[origin].reference))
+            precondition(copiedParent["P"] == .reference(pages[target].reference))
+            precondition(copiedReply["IRT"] == allAnnotations[target][0],
+                         "Reply must point at the listed annotation on the matching or first target occurrence")
+            precondition(copiedReply["RT"] == .name("R"))
+            let copiedDestination = assembled.resolve(allAnnotations[origin][1]).dictionary?["Dest"]
+            precondition(copiedDestination == .array([.reference(pages[target].reference), .name("XYZ"),
+                                                      .integer(162), .integer(544), .integer(2)]))
+        }
+        let textObjects = assembled.entries.keys.filter {
+            assembled.object(PDFReference(number: $0, generation: 0)).dictionary?["Subtype"] == .name("Text")
+        }
+        precondition(textObjects.count == 5, "Reply must not allocate an orphan copy of its parent annotation")
+
+        var excluded = PDFPageAssembly()
+        try excluded.append(input, selecting: [(0, 0), (0, 90)])
+        let subset = try PDFFile(bytes: Array(excluded.document()))
+        for page in try subset.pages() {
+            let annotations = subset.resolve(page.dictionary["Annots"]).array!
+            let detached = subset.resolve(annotations[0]).dictionary!
+            precondition(detached["IRT"] == nil && detached["RT"] == nil)
+            precondition(subset.resolve(annotations[1]).dictionary?["Dest"] == nil)
+        }
+        precondition(!subset.entries.keys.contains {
+            subset.object(PDFReference(number: $0, generation: 0)).dictionary?["Contents"] == .text("Parent")
+        })
+        precondition(input.file.bytes == Array(bytes))
     }
 
     private static func checkPlaceholders(score: PDFFile, label: Data, standalone: URL, mixed: URL) throws {

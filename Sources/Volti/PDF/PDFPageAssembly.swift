@@ -11,6 +11,8 @@ struct PDFPageAssembly {
     private var groups: [PDFValue] = []
     private var hidden: [PDFValue] = []
 
+    private typealias ReplyTarget = (page: PDFReference, annotation: PDFReference)
+
     init() {
         root = output.reserve()
     }
@@ -134,30 +136,48 @@ struct PDFPageAssembly {
             occurrences[occurrence].append((page, target, rotation))
         }
         var excluded = Set(source.pages.map(\.reference)).subtracting(first.keys)
-        if !excluded.isEmpty {
+        var annotationPages: [PDFReference: PDFReference] = [:]
+        var sharedAnnotations = Set<PDFReference>()
+        if !excluded.isEmpty || occurrences.count > 1 {
             // A reply can reach another page's annotation through /IRT even
             // when the target has no /P link back to its page. Keep objects
             // listed on a selected page if a producer reused a reference.
             var selectedMarks = Set<PDFReference>()
             var excludedMarks = Set<PDFReference>()
             for page in source.pages {
+                try Task.checkCancellation()
                 guard let marks = file.resolve(page.dictionary["Annots"]).array else { continue }
                 if first[page.reference] == nil {
                     excludedMarks.formUnion(marks.compactMap(\.reference))
                 } else {
-                    selectedMarks.formUnion(marks.compactMap(\.reference))
+                    let refs = marks.compactMap(\.reference)
+                    selectedMarks.formUnion(refs)
+                    if occurrences.count > 1 {
+                        for ref in refs {
+                            if let owner = annotationPages.updateValue(page.reference, forKey: ref), owner != page.reference {
+                                sharedAnnotations.insert(ref)
+                            }
+                        }
+                    }
                 }
             }
             excluded.formUnion(excludedMarks.subtracting(selectedMarks))
         }
-        for group in occurrences {
+        var firstReplies: [PDFReference: ReplyTarget] = [:]
+        for (index, group) in occurrences.enumerated() {
             try Task.checkCancellation()
-            try appendGroup(group, source: source, first: first, excluded: excluded)
+            let copied = try appendGroup(group, source: source, first: first, excluded: excluded, firstReplies: firstReplies)
+            if index == 0 {
+                for (ref, page) in annotationPages where !sharedAnnotations.contains(ref) {
+                    if let annotation = copied[ref] { firstReplies[ref] = (page, annotation) }
+                }
+            }
         }
     }
 
     private mutating func appendGroup(_ group: [(PDFPageEntry, PDFReference, Int)], source: Source,
-                                      first: [PDFReference: PDFReference], excluded: Set<PDFReference>) throws {
+                                      first: [PDFReference: PDFReference], excluded: Set<PDFReference>,
+                                      firstReplies: [PDFReference: ReplyTarget]) throws -> [PDFReference: PDFReference] {
         let file = source.file
         var references: [PDFReference: PDFReference] = [:]
         for (page, target, _) in group { references[page.reference] = target }
@@ -195,6 +215,12 @@ struct PDFPageAssembly {
                 let detached = dictionary["IRT"]?.reference.map(excluded.contains) == true
                 for (key, entry) in dictionary.entries {
                     if detached && (key == "IRT" || key == "RT") { continue }
+                    // When an occurrence lacks the reply's parent page, reference its
+                    // first listed annotation instead of creating an unlisted copy.
+                    if key == "IRT", let ref = entry.reference, let parent = firstReplies[ref], references[parent.page] == nil {
+                        result[key] = .reference(parent.annotation)
+                        continue
+                    }
                     if !excluded.isEmpty {
                         if key == "A", omittedAction(entry) { continue }
                         if key == "Next", file.resolve(dictionary["S"]).name != nil {
@@ -253,6 +279,7 @@ struct PDFPageAssembly {
                 output.replace(item.target, with: mapped)
             }
         }
+        return references
     }
 
     /// Rearrangement copies each source graph together, then interleaves
