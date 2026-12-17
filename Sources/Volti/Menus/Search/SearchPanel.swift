@@ -111,15 +111,18 @@ private struct SearchResultsList: View {
     }
 
     private func open(_ score: Score, in scores: [Score]) {
-        if let id = score.bookmarkID {
+        // An Item-only library can retain a parent for reading without listing it.
+        guard let live = tabs.currentEntry(score),
+              library.visibleEntries.contains(where: { $0.id == live.id }),
+              includes(live, matching: filter) else { return }
+        if let id = live.bookmarkID {
             // A retained result can outlive a range edit without either ID changing.
-            guard let live = tabs.currentEntry(score),
-                  live.bookmarkStart == score.bookmarkStart, live.bookmarkEnd == score.bookmarkEnd,
+            guard live.bookmarkStart == score.bookmarkStart, live.bookmarkEnd == score.bookmarkEnd,
                   let bookmark = library.bookmarks(for: score.documentID).first(where: { $0.id == id }),
                   library.entry(for: bookmark)?.id == score.id else { return }
             RecentBookmarks.record(bookmark)
         }
-        app.open(score, queue: FlipScope.browsingQueue(scores), startPage: score.readerStartPage)
+        app.open(live, queue: FlipScope.browsingQueue(scores), startPage: live.readerStartPage)
     }
 
     // Only index the filtered rows. A hidden parent can be loaded to render an Item.

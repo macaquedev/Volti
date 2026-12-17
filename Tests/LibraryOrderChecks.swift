@@ -355,11 +355,15 @@ final class SearchOpener {
         static func record(_ bookmark: PageBookmark) { recorded.append(bookmark) }
     }
     var pages: [Int] = []
+    var tapped: Score?
     func open(_ score: Score, queue: [Score], startPage: Int) {
-        precondition(queue == [score])
+        precondition(queue.count == 1 && queue.first == tapped && score == library.score(id: tapped?.id))
         pages.append(startPage)
     }
-    func tap(_ score: Score) { open(score, in: [score]) }
+    func tap(_ score: Score) {
+        tapped = score
+        open(score, in: [score])
+    }
 
     final class Reader {
         var score: Score
@@ -490,3 +494,56 @@ extension LibraryModel {
     }
 }
 LibraryModel().checkSearchText()
+
+extension LibraryModel {
+    func checkRetainedSearchResults() {
+        let parent = Score(id: 1, title: "Suite", pageCount: 4)
+        let item = Score(id: 3, title: "Solo", bookmarkID: 11, parentScoreID: 1, isItemBookmark: true,
+                         pageCount: 2, bookmarkStart: 1, bookmarkEnd: 2)
+        let cue = SetlistItem(setlistID: 10, scoreID: nil, placeholder: "Pause")
+        setlistItems = [cue]
+        let search = SearchOpener(self)
+        let recorded = SearchOpener.RecentBookmarks.recorded
+        updateIndexes([parent, item])
+        bookmarks = [PageBookmark(id: 11, scoreID: 1, title: "Solo", startPage: 1, endPage: 2, createdAt: .distantPast)]
+
+        // Retain a row from All Libraries. The parent still resolves for the Item.
+        membership.activeID = 7
+        membership.scores = [7: [3]]
+        updateIndexes([parent, item])
+        precondition(score(id: 1) == parent && visibleEntries == [item])
+        search.tap(parent)
+        precondition(search.pages.isEmpty, "Search opened a parent outside the active library")
+        search.filter = false
+        search.tap(item)
+        precondition(search.pages.isEmpty && SearchOpener.RecentBookmarks.recorded == recorded)
+        search.filter = true
+        search.tap(item)
+        precondition(search.pages == [0] && SearchOpener.RecentBookmarks.recorded == recorded + bookmarks)
+
+        membership.activeID = nil
+        var changed = parent
+        changed.sha256 = "replaced"
+        updateIndexes([changed])
+        search.tap(parent)
+        changed = parent
+        changed.addedAt = .distantFuture
+        updateIndexes([changed])
+        search.tap(parent)
+        updateIndexes([])
+        search.tap(parent)
+        updateIndexes([parent])
+        search.filter = false
+        search.tap(parent)
+        precondition(search.pages == [0] && setlistItems == [cue])
+        search.filter = true
+        search.tap(parent)
+        changed = parent
+        changed.composer = "Revised"
+        updateIndexes([changed])
+        search.tap(parent)
+        precondition(search.pages == [0, 0, 0])
+        print("Passed retained Search results, Item-only scope, filters, replacements and fresh opens")
+    }
+}
+LibraryModel().checkRetainedSearchResults()
