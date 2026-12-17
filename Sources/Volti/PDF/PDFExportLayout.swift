@@ -80,7 +80,7 @@ struct PDFExportLayout {
         return PDFPageEntry(reference: page.reference, dictionary: dictionary, geometry: drawing)
     }
 
-    /// Explicit local XYZ and FitR coordinates use the target's default user space.
+    /// Explicit local destination coordinates use the target's default user space.
     /// The content matrix already accounts for the retained page rotation.
     private static func placeDestination(
         in link: inout PDFDictionary, file: PDFFile, layouts: [PDFReference: PDFExportLayout], update: inout PDFUpdate
@@ -98,7 +98,8 @@ struct PDFExportLayout {
                 return try? file.fetch(ref).value
             }
             let coordinates: ClosedRange<Int>
-            switch file.resolve(values[1]).name {
+            let kind = file.resolve(values[1]).name
+            switch kind {
             case "XYZ" where values.count == 5:
                 guard let zoom = operand(values[4]) else { return nil }
                 if zoom != .null {
@@ -111,6 +112,9 @@ struct PDFExportLayout {
                       let right = operand(values[4])?.double, let top = operand(values[5])?.double,
                       left < right, bottom < top else { return nil }
                 coordinates = 2...5
+            case "FitH", "FitBH", "FitV", "FitBV":
+                guard values.count == 3 else { return nil }
+                coordinates = 2...2
             default: return nil
             }
             var changed = false
@@ -118,7 +122,8 @@ struct PDFExportLayout {
                 guard let coordinate = operand(values[index]) else { return nil }
                 if coordinate == .null { continue }
                 guard let number = coordinate.double else { return nil }
-                let moved = number * target.scale + (index.isMultiple(of: 2) ? target.dx : target.dy)
+                let isX = index.isMultiple(of: 2) && kind != "FitH" && kind != "FitBH"
+                let moved = number * target.scale + (isX ? target.dx : target.dy)
                 guard moved.isFinite else { return nil }
                 if moved != number {
                     values[index] = .number(moved)

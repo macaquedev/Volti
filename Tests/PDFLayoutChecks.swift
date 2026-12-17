@@ -10,6 +10,7 @@ struct PDFLayoutChecks {
         let pages = try file.pages()
         precondition(pages.count == 9)
         try checkLinks(file, pages: pages)
+        try checkAxisFits(file, pages: pages)
         try checkTextAppearance(file, page: pages[4])
         var export = PDFAnnotationExport(layers: [
             PDFLayerDraft(id: 42, name: "Layout ink", isVisible: true)
@@ -208,6 +209,79 @@ struct PDFLayoutChecks {
                 }
             }
             precondition(output.resolve(region) == rectangle && output.resolve(jump) == input.resolve(jump))
+        }
+        precondition(failures.isEmpty, failures.joined(separator: "\n"))
+    }
+
+    private static func checkAxisFits(_ file: PDFFile, pages: [PDFPageEntry]) throws {
+        // An unchanged source page points into a scaled portrait and a rotated target.
+        let source = pages[6]
+        var seed = PDFUpdate(file: file)
+        var records: [(kind: String, page: Int, carrier: Int, target: PDFValue, annotation: PDFValue, shared: PDFValue)] = []
+        for (mode, isHorizontal) in [("FitH", true), ("FitBH", true), ("FitV", false), ("FitBV", false)] {
+            for index in [4, 7] {
+                let coordinate = PDFValue.integer(index == 4 ? (isHorizontal ? 850 : 100) : (isHorizontal ? 507 : 115))
+                let target = PDFValue.reference(pages[index].reference)
+                let destination = PDFValue.array([target, .name(mode), coordinate])
+                let indirectDestination = PDFValue.reference(seed.add(destination))
+                let action = PDFValue.reference(seed.add(.dictionary(PDFDictionary(["S": .name("GoTo"), "D": indirectDestination]))))
+                let remote = PDFDictionary([
+                    "S": .name("GoToR"), "F": .text("elsewhere.pdf"), "D": .array([.integer(index), .name(mode), coordinate])
+                ])
+                for (carrier, link) in [
+                    PDFDictionary(["Dest": destination]),
+                    PDFDictionary(["A": .dictionary(PDFDictionary(["S": .name("GoTo"), "D": indirectDestination]))]),
+                    PDFDictionary(["A": action]),
+                    PDFDictionary(["A": .dictionary(remote)]),
+                    PDFDictionary(["Dest": .array([target, .name(mode), .null])]),
+                    PDFDictionary(["Dest": .array([target, .name(mode), .name("Bad")])]),
+                    PDFDictionary(["Dest": .array([target, .name(mode)])]),
+                    PDFDictionary(["Dest": .array([target, .name(mode), coordinate, .integer(0)])]),
+                ].enumerated() {
+                    var annotation = link
+                    annotation["Subtype"] = .name("Link")
+                    annotation["Rect"] = .rect(CGRect(x: 20, y: 100, width: 30, height: 10))
+                    records.append((mode, index, carrier, target, .reference(seed.add(.dictionary(annotation))), indirectDestination))
+                }
+            }
+        }
+        var page = source.dictionary
+        page["Annots"] = .array(records.map(\.annotation))
+        seed.replace(source.reference, with: .dictionary(page))
+        let bytes = file.bytes + seed.serialized(file: file, baseLength: file.bytes.count, trailer: PDFDictionary())
+        let input = try PDFFile(bytes: Array(bytes))
+        var failures: [String] = []
+        for aspect in [PDFExportAspect.standard, .original] {
+            let update = try PDFAnnotationWriter.update(for: input, export: PDFAnnotationExport(aspect: aspect), compress: { _ in nil })
+            let output = try PDFFile(bytes: Array(bytes + update))
+            let standard = aspect == .standard
+            for (mode, pageIndex, carrier, target, annotation, shared) in records {
+                let result = output.resolve(annotation).dictionary!
+                let original = input.resolve(annotation).dictionary!
+                precondition(output.resolve(shared) == input.resolve(shared))
+                if carrier == 2 {
+                    precondition(result["A"]?.reference != nil)
+                    precondition(output.resolve(original["A"]) == input.resolve(original["A"]))
+                }
+                if carrier >= 3 {
+                    precondition(output.resolve(annotation) == input.resolve(annotation))
+                    continue
+                }
+                let entry = result["Dest"] ?? output.resolve(result["A"]).dictionary?["D"]
+                let values = output.resolve(entry).array!
+                precondition(values.count == 3 && values[0] == target && values[1] == .name(mode))
+                let isHorizontal = mode.hasSuffix("H")
+                let expected: Double
+                if pageIndex == 4 {
+                    expected = isHorizontal ? 715.7895 : (standard ? 222.2105 : 84.2105)
+                } else {
+                    expected = isHorizontal ? (standard ? 512.1212 : 391.7727) : (standard ? 109.9798 : 88.9545)
+                }
+                let actual = values[2].double
+                if actual.map({ abs($0 - expected) < 0.001 }) != true {
+                    failures.append("\(aspect.rawValue) \(mode) page \(pageIndex + 1) carrier \(carrier): \(String(describing: actual)) expected \(expected)")
+                }
+            }
         }
         precondition(failures.isEmpty, failures.joined(separator: "\n"))
     }
