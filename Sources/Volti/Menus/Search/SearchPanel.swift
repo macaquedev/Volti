@@ -379,7 +379,7 @@ private struct SearchResultsList: View {
                 }
             }
         case .setlists:
-            return library.setlists(for: shell.setlistsMenu.sort).filter { !$0.isFolder && matches($0.title) }.map { setlist in
+            return library.flatSetlists(for: shell.setlistsMenu.sort, matching: trimmed).map { setlist in
                 SearchHit(id: "setlist-\(setlist.id ?? 0)", symbol: "music.note.list", title: setlist.title, subtitle: "Setlists") {
                     showSetlist(setlist)
                 }

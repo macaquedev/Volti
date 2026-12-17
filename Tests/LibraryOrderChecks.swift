@@ -24,6 +24,7 @@ struct Setlist: Equatable {
     let id: Int64?
     let title: String
     var parentID: Int64?
+    var isFolder = false
 }
 
 struct SetlistItem: Equatable {
@@ -255,6 +256,22 @@ extension LibraryModel {
         print("Passed setlist grouping, stable positions, repeated and unavailable entries, moves and observation")
     }
 
+    func checkFlatSetlists() {
+        setlists = [Setlist(id: 1, title: "Night", isFolder: true),
+                    Setlist(id: 2, title: "Night", parentID: 1),
+                    Setlist(id: 3, title: "Dawn"),
+                    Setlist(id: 4, title: "Night")]
+        allSetlists = setlists + [Setlist(id: 5, title: "Night")]
+        updateIndexes([Score(id: 10, title: "Song", lastOpenedAt: .now)])
+        setlistItems = [SetlistItem(setlistID: 2, scoreID: 10)]
+        precondition(flatSetlists(for: .manual, matching: "").map(\.id) == [2, 3, 4])
+        precondition(flatSetlists(for: .fresh, matching: "").map(\.id) == [2, 3, 4])
+        precondition(flatSetlists(for: .alphabetical, matching: "").map(\.id) == [3, 2, 4])
+        precondition(flatSetlists(for: .manual, matching: "IGH").map(\.id) == [2, 4])
+        precondition(flatSetlists(for: .manual, matching: "night", excluding: 2).map(\.id) == [4])
+        precondition(flatSetlists(for: .manual, matching: " night ").isEmpty)
+    }
+
     func checkIndependentOrders() {
         updateIndexes([Score(id: 1, title: "The Aria", lastOpenedAt: .now), Score(id: 2, title: "Bass")])
         setlists = [Setlist(id: 1, title: "The Aria"), Setlist(id: 2, title: "Bass"), Setlist(id: 3, title: "A Trio", parentID: 1)]
@@ -337,6 +354,7 @@ LibraryModel().checkBookmarks()
 LibraryModel().checkBookmarkEntries()
 LibraryModel().checkButtonItems()
 LibraryModel().checkSetlistItems()
+LibraryModel().checkFlatSetlists()
 LibraryModel().checkIndependentOrders()
 LibraryModel().checkOrder()
 print("Passed live score payloads, stable ties, preference and locale invalidation, structural and ambiguous IDs")

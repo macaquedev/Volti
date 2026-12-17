@@ -704,7 +704,7 @@ private struct SetlistMembershipPane: View {
     @State private var query = ""
 
     private var setlists: [Setlist] {
-        return library.setlists(for: shell.setlistsMenu.sort).filter { !$0.isFolder && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query)) }
+        library.flatSetlists(for: shell.setlistsMenu.sort, matching: query)
     }
 
     var body: some View {

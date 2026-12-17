@@ -6,6 +6,14 @@ extension LibraryModel {
         sort == .alphabetical ? setlistsByTitle : setlists
     }
 
+    /// Flat results include nested lists. Fresh ordering applies only when browsing siblings.
+    func flatSetlists(for sort: SetlistSort, matching query: String, excluding id: Int64? = nil) -> [Setlist] {
+        setlists(for: sort).filter { list in
+            !list.isFolder && (id == nil || list.id != id)
+                && (query.isEmpty || list.title.localizedCaseInsensitiveContains(query))
+        }
+    }
+
     func setlists(in parentID: Int64?, sort: SetlistSort, matching query: String = "") -> [Setlist] {
         // A child may be assigned to a different library from its folder.
         // Display it at the root without rewriting its stored parent.

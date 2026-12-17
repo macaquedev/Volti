@@ -156,12 +156,8 @@ struct ScorePickerList<TopBar: View>: View {
                                  query: query, ignoreArticles: library.ignoreCategoryArticles)
                 .map { (key: PickerGroup.category($0.name), title: $0.name, count: $0.count, symbol: nil) }
         }
-        let lists = sort == .title ? library.setlistsByTitle : library.setlists
-        return lists
-            .filter {
-                !$0.isFolder && $0.id != context.setlistID
-                    && (query.isEmpty || $0.title.localizedCaseInsensitiveContains(query))
-            }
+        return library.flatSetlists(for: sort == .title ? .alphabetical : .manual,
+                                    matching: query, excluding: context.setlistID)
             .compactMap { setlist in
                 setlist.id.map { (key: PickerGroup.setlist($0), title: setlist.title,
                                   count: library.unsortedItems(in: $0).count, symbol: "music.note.list") }
