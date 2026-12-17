@@ -35,8 +35,7 @@ enum StampLibrary {
 
     static func set(containing id: String) -> StampSet {
         let resolved = stamp(id: id).id
-        let custom = CustomStamps.shared.set
-        if custom.stamps.contains(where: { $0.id == resolved }) { return custom }
+        if CustomStamps.shared.ids.contains(resolved) { return sets[0] }
         return sets.first { set in set.stamps.contains { $0.id == resolved } } ?? sets[0]
     }
 

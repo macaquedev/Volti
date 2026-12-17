@@ -231,16 +231,18 @@ struct StampDrawingSheet: View {
             }
             .frame(width: 520, height: 520)
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .onDrop(of: [.image], isTargeted: nil) { providers in
-                guard !model.sampling, let item = providers.first else { return false }
-                item.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
-                    guard let data else { return }
-                    Task { @MainActor in
-                        guard let image = UIImage(data: data) else { return }
-                        model.replace(drawing: model.canvas.drawing, underlay: image)
+            .externalDragDrop {
+                $0.onDrop(of: [.image], isTargeted: nil) { providers in
+                    guard !model.sampling, let item = providers.first else { return false }
+                    item.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                        guard let data else { return }
+                        Task { @MainActor in
+                            guard let image = UIImage(data: data) else { return }
+                            model.replace(drawing: model.canvas.drawing, underlay: image)
+                        }
                     }
+                    return true
                 }
-                return true
             }
             if model.showsPreview {
                 HStack(alignment: .top, spacing: 10) {

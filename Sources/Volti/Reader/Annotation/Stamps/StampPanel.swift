@@ -5,8 +5,12 @@ import UniformTypeIdentifiers
 /// The floating panel forScore opens when the selected stamp tool is tapped again.
 struct StampPanel: View {
     let annotations: AnnotationModel
-    @State private var set: StampSet
-    @State private var page = 0
+    @State private var revealSelection = true
+    @State private var newStampID: String?
+    @State private var confirmingDeletion = false
+    @State private var dragSession = UUID()
+    @State private var page: Int
+    @State private var indicatorFrame = CGRect.null
     @State private var custom = CustomStamps.shared
     @State private var editMode: EditMode = .none
     @State private var chosen = Set<String>()
@@ -21,54 +25,80 @@ struct StampPanel: View {
     private enum EditMode { case none, select, rearrange }
 
     private static let columns = 5
-    private static let rowsPerPage = 9
+    private static let musicIDs = StampLibrary.musicStamps.map(\.id)
 
     init(annotations: AnnotationModel) {
         self.annotations = annotations
-        _set = State(initialValue: StampLibrary.set(containing: annotations.selectedPreset?.stamp ?? StampLibrary.defaultID))
+        let initial = StampLibrary.set(containing: annotations.selectedPreset?.stamp ?? StampLibrary.defaultID)
+        _page = State(initialValue: Self.pageIndex(for: initial))
+    }
+
+    private static func pageIndex(for option: StampSet) -> Int {
+        StampLibrary.sets.firstIndex { $0.id == option.id } ?? 0
     }
 
     private var preset: AnnotationPreset? { annotations.selectedPreset }
 
-    private var current: StampSet { self.set.id == CustomStamps.setID ? custom.set : self.set }
+    private var current: StampSet { StampLibrary.sets[page] }
+    private var selectedID: String? { preset.map { StampLibrary.stamp(id: $0.stamp).id } }
 
     private var pages: [[Stamp]] {
-        let size = Self.columns * Self.rowsPerPage
-        let stamps = current.stamps
-        return stride(from: 0, to: stamps.count, by: size).map { Array(stamps[$0..<min($0 + size, stamps.count)]) }
+        // One vertically scrolling grid per category. Only the first category is editable.
+        let personal = custom.orderedIDs(including: Self.musicIDs).map { StampLibrary.stamp(id: $0) }
+        return editMode == .none ? [personal] + StampLibrary.sets.dropFirst().map(\.stamps) : [personal]
+    }
+
+    private var canDelete: Bool {
+        !chosen.isEmpty && chosen.isSubset(of: custom.ids) && chosen.isDisjoint(with: Self.musicIDs)
     }
 
     var body: some View {
-        VStack(spacing: 6) {
-            header
+        let pages = self.pages
+        VStack(spacing: 0) {
+            Group {
+                if editMode == .none { header } else { editHeader }
+            }
+            .padding(.horizontal, 2)
+            .padding(.top, 5)
+            .padding(.bottom, 9)
+            Divider().padding(.horizontal, -8)
             ZStack(alignment: .bottom) {
-                TabView(selection: $page) {
-                    ForEach(Array(pages.enumerated()), id: \.offset) { index, stamps in
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: Self.columns), spacing: 11) {
-                            ForEach(stamps) { stamp in cell(stamp) }
+                // Keep the personal grid mounted when the other categories go
+                // away during editing. Rebuilding a TabView loses its offset.
+                ScrollView(.horizontal) {
+                    HStack(spacing: 0) {
+                        ForEach(Array(pages.enumerated()), id: \.offset) { index, stamps in
+                            grid(stamps, index: index)
+                                .containerRelativeFrame(.horizontal)
+                                .id(index)
                         }
-                        .padding(.horizontal, -8)
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        .tag(index)
                     }
+                    .scrollTargetLayout()
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .id(set.id)
-                VStack(spacing: 8) {
-                    if pages.count > 1 { pageDots }
-                    if editMode != .none { editBar }
-                    controls
+                .scrollTargetBehavior(.paging)
+                .scrollPosition(id: Binding<Int?>(get: { page }, set: { if let value = $0 { page = value } }))
+                .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                .scrollIndicators(.hidden, axes: .horizontal)
+                .padding(.horizontal, -8)
+                if editMode == .none {
+                    VStack(spacing: 8) {
+                        pageDots(count: pages.count).padding(.bottom, 16)
+                        controls
+                    }
                 }
             }
         }
         .padding(.horizontal, 8)
+        .background {
+            if editMode != .none { Color(uiColor: .systemBackground).padding(.vertical, -28) }
+        }
         .photosPicker(isPresented: $showsPhotos, selection: $photo, matching: .images)
         .sheet(isPresented: $showsBrowser) {
             StampImageBrowser { data in use(custom.addImage(data)) }
         }
         .fullScreenCover(isPresented: $showsDrawing) {
-            StampDrawingSheet { data in use(custom.addImage(data)) }
-                .presentationBackground(.clear)
+            StampDrawingSheet { data in use(custom.addImage(data), size: 40) }
+                .panelOverlay()
         }
         .onChange(of: photo) { _, item in importPhoto(item) }
         .fileImporter(isPresented: $showsFiles, allowedContentTypes: [.image]) { importFile($0) }
@@ -79,14 +109,41 @@ struct StampPanel: View {
         }
     }
 
-    private var pageDots: some View {
-        HStack(spacing: 8) {
-            ForEach(pages.indices, id: \.self) { index in
-                Circle().fill(index == page ? Color.primary : Color.secondary.opacity(0.5)).frame(width: 6, height: 6)
+    private func grid(_ stamps: [Stamp], index: Int) -> some View {
+        let selectedID = self.selectedID
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: Self.columns), spacing: 0) {
+                    ForEach(stamps) { stamp in cell(stamp, selectedID: selectedID) }
+                }
+                .padding(.horizontal, -4)
+                .padding(.bottom, editMode == .none ? 94 : 0)
+            }
+            .onAppear {
+                guard index == page, revealSelection else { return }
+                revealSelection = false
+                guard let selectedID, let slot = stamps.firstIndex(where: { $0.id == selectedID }) else { return }
+                // Keep a row of context above the selected stamp where possible.
+                proxy.scrollTo(stamps[max(0, slot - Self.columns)].id, anchor: .top)
+            }
+            .onChange(of: newStampID) { _, id in
+                // Centre a new drawing above the bottom controls.
+                if index == 0, let id { proxy.scrollTo(id, anchor: UnitPoint(x: 0.5, y: 0.44)) }
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 6)
+    }
+
+    private func pageDots(count: Int) -> some View {
+        HStack(spacing: 10) {
+            ForEach(0..<count, id: \.self) { index in
+                Circle()
+                    .fill(Theme.annotationBar.icon.opacity(index == page ? 0.84 : 0.2))
+                    .frame(width: 8, height: 8)
+            }
+        }
+        .padding(.horizontal, 15).padding(.vertical, 9)
         .background(.thinMaterial, in: Capsule())
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { indicatorFrame = $0 }
         .accessibilityHidden(true)
     }
 
@@ -94,37 +151,34 @@ struct StampPanel: View {
         HStack {
             Menu {
                 Section("Add Stamp") {
-                    Button("Draw", systemImage: "pencil.tip") { showsDrawing = true }
-                    Button("Photo Library", systemImage: "photo.on.rectangle") { showsPhotos = true }
+                    Button("Draw", systemImage: "scribble") { showsDrawing = true }
+                    Button("Photo Library", systemImage: "photo") { showsPhotos = true }
                     Button("Files", systemImage: "folder") { showsFiles = true }
-                    Button("Browse Images", systemImage: "photo.stack") { showsBrowser = true }
-                    Button("Symbol", systemImage: "star") { symbolName = ""; showsSymbolPrompt = true }
+                    Button("Browse Images", systemImage: "doc") { showsBrowser = true }
+                    Button("Symbol", systemImage: "sparkles") { symbolName = ""; showsSymbolPrompt = true }
                 }
                 Section("Edit") {
-                    Button("Rearrange...", systemImage: "arrow.up.arrow.down") { startEditing(.rearrange) }
-                        .disabled(custom.ids.count < 2)
-                    Button("Select...", systemImage: "checkmark.circle") { startEditing(.select) }
-                        .disabled(custom.ids.isEmpty)
+                    Button("Rearrange...", systemImage: "arrow.up.right.square") { editMode = .rearrange }
+                    Button("Select...", systemImage: "square.grid.2x2") { editMode = .select }
                 }
             } label: {
-                circleLabel("ellipsis")
+                circleLabel("ellipsis", enabled: page == 0)
             }
             .tint(.primary)
+            .disabled(page != 0)
             .accessibilityIdentifier("annotation.stampPanel.menu")
             Spacer()
             Menu {
-                ForEach(StampLibrary.sets) { option in
-                    Button(option.title) { show(option) }
-                        .accessibilityIdentifier("annotation.stampSet.\(option.id)")
+                Section {
+                    setButton(StampLibrary.sets[0])
                 }
-                if !custom.ids.isEmpty {
-                    Button("Custom") { show(custom.set) }
-                        .accessibilityIdentifier("annotation.stampSet.custom")
+                ForEach(StampLibrary.sets.dropFirst()) { option in
+                    setButton(option)
                 }
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 8) {
                     Text(current.title).font(.system(size: 17, weight: .semibold)).foregroundStyle(.primary)
-                    Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold)).foregroundStyle(.secondary)
+                    Image(systemName: "chevron.down.circle.fill").font(.system(size: 17)).symbolRenderingMode(.hierarchical).foregroundStyle(.secondary)
                 }
             }
             .tint(.primary)
@@ -136,88 +190,114 @@ struct StampPanel: View {
                 .accessibilityLabel("Close")
                 .accessibilityIdentifier("annotation.stampPanel.close")
         }
-        .padding(.top, 4)
     }
 
-    private func circleLabel(_ symbol: String) -> some View {
-        Image(systemName: symbol)
-            .font(.system(size: 20, weight: .medium))
-            .foregroundStyle(.primary)
-            .frame(width: 44, height: 44)
-            .background(Color(uiColor: .systemBackground), in: Circle())
-    }
-
-    private func cell(_ stamp: Stamp) -> some View {
-        let isSelected = preset.map { StampLibrary.stamp(id: $0.stamp).id == stamp.id } ?? false
-        let isChosen = chosen.contains(stamp.id)
-        return Button {
-            tap(stamp)
-        } label: {
-            StampGlyph(stamp: stamp, colour: .primary)
-                .frame(width: 48, height: 46)
-                .background(isSelected || isChosen ? Theme.annotationBar.selection : .clear, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(alignment: .topTrailing) {
-                    if editMode == .select {
-                        Image(systemName: isChosen ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: 14)).foregroundStyle(Theme.annotationBar.accent)
-                    }
-                }
+    private func setButton(_ option: StampSet) -> some View {
+        let symbol = switch option.id {
+        case "music": "person"
+        case "pro": "checkmark.seal"
+        case "symbols": "paperclip"
+        case "people": "figure.wave"
+        case "arrows": "arrow.up.left.arrow.down.right"
+        case "alphanumeric": "a.circle"
+        case "media": "playpause.circle"
+        default: "square.grid.2x2"
         }
-        .buttonStyle(.plain)
+        return Button(option.title, systemImage: symbol) { show(option) }
+            .accessibilityIdentifier("annotation.stampSet.\(option.id)")
+    }
+
+    private func circleLabel(_ symbol: String, enabled: Bool = true) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 22))
+            .foregroundStyle(Color.primary.opacity(enabled ? 1 : 0.3))
+            .frame(width: 44)
+            .stampControl()
+    }
+
+    @ViewBuilder
+    private func cell(_ stamp: Stamp, selectedID: String?) -> some View {
+        let selected = editMode == .select ? chosen.contains(stamp.id) :
+            editMode == .none && selectedID == stamp.id
+        let tile = StampGlyph(stamp: stamp, colour: .primary, inPicker: true)
+            .frame(width: 38, height: 38)
+            .frame(width: 48, height: 48)
+            .background(selected ? Color.primary.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .contentShape(Rectangle())
+        Group {
+            if editMode == .rearrange {
+                tile.draggable(dragSession.uuidString + stamp.id)
+                    .dropDestination(for: String.self) { values, _ in
+                        let prefix = dragSession.uuidString
+                        guard values.count == 1, let value = values.first, value.hasPrefix(prefix) else { return false }
+                        return custom.place(String(value.dropFirst(prefix.count)), relativeTo: stamp.id, including: Self.musicIDs)
+                    }
+            } else {
+                // iPadOS expands tap targets inside nested scroll views. Even
+                // a tap on the indicator can be routed to the tile below it.
+                tile.onTapGesture(coordinateSpace: .global) { location in
+                    guard editMode != .none || !indicatorFrame.contains(location) else { return }
+                    tap(stamp)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { tap(stamp) }
+            }
+        }
+        .frame(height: 58)
         .accessibilityLabel(stamp.title)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("annotation.stamp.\(stamp.id)")
     }
 
-    private var editBar: some View {
-        HStack {
-            Text(editMode == .select ? "\(chosen.count) selected" : "Tap a stamp to move it first")
-                .font(.system(size: 13)).foregroundStyle(.secondary)
-            Spacer()
-            if editMode == .select {
-                Button("Delete", role: .destructive) {
-                    custom.remove(chosen)
-                    chosen = []
-                    if custom.ids.isEmpty { editMode = .none; show(StampLibrary.sets[0]) }
+    private var editHeader: some View {
+        ZStack {
+            Text(editMode == .select ? "Edit" : "Rearranging...").font(.system(size: 17, weight: .semibold))
+            HStack {
+                if editMode == .select {
+                    CircleIconButton(symbol: "trash", label: "Delete", iconSize: 22, tint: .white, fill: .red) {
+                        confirmingDeletion = true
+                    }
+                    .disabled(!canDelete)
+                    .confirmationDialog(chosen.count == 1 ? "Are you sure you want to delete this item?" :
+                        "Are you sure you want to delete these items?", isPresented: $confirmingDeletion, titleVisibility: .visible) {
+                        Button("Delete", role: .destructive) {
+                            guard canDelete, custom.remove(chosen) else { return }
+                            show(StampLibrary.sets[0])
+                        }
+                    }
                 }
-                .disabled(chosen.isEmpty)
+                Spacer()
+                FilledCheckButton(label: "Done") { show(StampLibrary.sets[0]) }
             }
-            Button("Done") { editMode = .none; chosen = [] }.fontWeight(.semibold)
         }
-        .padding(.horizontal, 6)
         .accessibilityIdentifier("annotation.stampPanel.editBar")
     }
 
     private func show(_ option: StampSet) {
-        set = option
-        page = 0
+        page = Self.pageIndex(for: option)
         editMode = .none
         chosen = []
     }
 
-    private func startEditing(_ mode: EditMode) {
-        show(custom.set)
-        editMode = mode
-    }
-
     private func tap(_ stamp: Stamp) {
-        switch editMode {
-        case .none:
-            guard var updated = preset else { return }
+        if editMode == .select {
+            if !chosen.insert(stamp.id).inserted { chosen.remove(stamp.id) }
+        } else if editMode == .none, var updated = preset {
             updated.stamp = stamp.id
             annotations.update(updated)
-        case .select:
-            if chosen.contains(stamp.id) { chosen.remove(stamp.id) } else { chosen.insert(stamp.id) }
-        case .rearrange:
-            custom.moveToFront(stamp.id)
         }
     }
 
-    private func use(_ id: String?) {
+    private func use(_ id: String?, size: Double? = nil) {
         guard let id else { return }
-        show(custom.set)
         guard var updated = preset else { return }
+        let selected = StampLibrary.stamp(id: updated.stamp).id
+        custom.place(id, relativeTo: selected, after: true, including: Self.musicIDs)
+        show(StampLibrary.sets[0])
         updated.stamp = id
+        newStampID = id
+        if let size { updated.stampSize = size }
         annotations.update(updated)
     }
 
@@ -247,25 +327,32 @@ struct StampPanel: View {
                 updated.scaleAllStamps(to: value)
                 annotations.update(updated)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 44)
-            .background(Color(uiColor: .systemBackground), in: Capsule())
-            HStack(spacing: 10) {
+            .padding(.leading, 18)
+            .padding(.trailing, 12)
+            .stampControl()
+            HStack(spacing: 28) {
                 Button { toggleTint() } label: {
-                    Image(systemName: "paintbrush.pointed.fill").font(.system(size: 20))
-                        .foregroundStyle(tints ? Theme.annotationBar.accent : Color.primary)
+                    Image(systemName: tints ? "paintbrush.fill" : "paintbrush").font(.system(size: 22))
+                        .frame(width: 24, height: 32)
+                        .foregroundStyle(.primary)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Tint")
                 .accessibilityValue(tints ? "On" : "Off")
                 .accessibilityIdentifier("annotation.stampPanel.tint")
                 InkColourWell(colour: colourBinding, supportsOpacity: false)
-                    .disabled(!tints).opacity(tints ? 1 : 0.35)
+                    .disabled(!tints)
+                    .mask {
+                        if tints { Rectangle() }
+                        else { Circle().strokeBorder(lineWidth: 5) }
+                    }
+                    .opacity(tints ? 1 : 0.25)
             }
-            .padding(.horizontal, 12)
-            .frame(height: 44)
-            .background(Color(uiColor: .systemBackground), in: Capsule())
+            .padding(.leading, 12)
+            .padding(.trailing, 6)
+            .stampControl()
         }
+        .padding(.horizontal, 2)
     }
 
     private var tints: Bool { preset?.tintsStamps ?? true }
@@ -294,5 +381,14 @@ struct StampPanel: View {
                 updated.colour = value
                 annotations.update(updated)
             })
+    }
+}
+
+private extension View {
+    func stampControl() -> some View {
+        frame(height: 44)
+            // The grid can scroll beneath these controls.
+            .background(Theme.annotationBar.toolRow, in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.25), lineWidth: 0.5))
     }
 }
