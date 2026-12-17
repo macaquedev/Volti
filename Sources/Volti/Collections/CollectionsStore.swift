@@ -476,13 +476,6 @@ struct CollectionsStore: Sendable {
         }
     }
 
-    private static func checkBookmarkParent(_ scoreID: Int64, editing ids: [Int64] = [], in db: Database) throws -> Int {
-        let parent = Score.available.filter(Column("id") == scoreID).select(Column("pageCount"))
-        guard let count = try Int.fetchOne(db, parent) else { throw BookmarkError.stale }
-        try requireBookmarkAccess(to: scoreID, editing: ids, in: db)
-        return count
-    }
-
     static func requireBookmarkAccess(to scoreID: Int64, editing ids: [Int64], in db: Database) throws {
         guard let library = try activeLibraryID(in: db) else { return }
         if try Int64.fetchOne(db, sql: "SELECT itemID FROM library_score WHERE libraryID = ? AND itemID = ?",
@@ -512,11 +505,26 @@ struct CollectionsStore: Sendable {
         return ids
     }
 
+    /// A replacement has no matching count. Zero is a valid match for deleting
+    /// dormant bookmarks, even though a reader cannot open the document.
+    private static func matchingParentPageCount(for document: AnnotationDocument, editing ids: [Int64],
+                                                in db: Database) throws -> Int? {
+        let parent = Score.available.filter(Column("id") == document.scoreID)
+            .select(Column("pageCount"), Column("sha256"), Column("addedAt"))
+        guard let row = try Row.fetchOne(db, parent),
+              let count: Int = try row.decode(forColumn: "pageCount") else { throw BookmarkError.stale }
+        try requireBookmarkAccess(to: document.scoreID, editing: ids, in: db)
+        let current = AnnotationDocument(scoreID: document.scoreID, sha256: try row.decode(forColumn: "sha256"),
+                                         addedAt: try row.decode(forColumn: "addedAt"))
+        return current == document ? count : nil
+    }
+
     private static func bookmarkPageCount(for document: AnnotationDocument, editing ids: [Int64] = [],
                                           in db: Database) throws -> Int {
-        _ = try checkBookmarkParent(document.scoreID, editing: ids, in: db)
-        return try ReaderStorage.pages(in: db, scoreID: document.scoreID, sha256: document.sha256,
-                                       addedAt: document.addedAt).count
+        guard let count = try matchingParentPageCount(for: document, editing: ids, in: db), count > 0 else {
+            throw ReaderStorage.Conflict.score
+        }
+        return count
     }
 
     private static func bookmarkSelection(_ bookmarks: [PageBookmark], for document: AnnotationDocument,
@@ -605,13 +613,9 @@ struct CollectionsStore: Sendable {
         guard !bookmarks.isEmpty else { return }
         try await dbQueue.write { db in
             let ids = try Self.bookmarkSelection(bookmarks, for: document, activeID: activeID, in: db)
-            // A shortened document can still own dormant bookmarks. Check the
-            // physical generation and exact access without requiring readable pages.
-            let parent = Score.available.filter(Column("id") == document.scoreID && Column("sha256") == document.sha256)
-            guard try Date.fetchOne(db, parent.select(Column("addedAt"))) == document.addedAt else {
+            guard try Self.matchingParentPageCount(for: document, editing: ids, in: db) != nil else {
                 throw BookmarkError.stale
             }
-            try Self.requireBookmarkAccess(to: document.scoreID, editing: ids, in: db)
             guard try PageBookmark.deleteAll(db, keys: ids) == ids.count else { throw BookmarkError.stale }
         }
     }

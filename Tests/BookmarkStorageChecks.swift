@@ -179,11 +179,14 @@ private func checkBookmarkClones() async throws {
     let unchanged = try await queue.read { db in try PageBookmark.order(Column("id")).fetchAll(db) }
     precondition(unchanged == marks)
 
+    // A filename change alone keeps the captured physical generation valid.
+    try await execute("UPDATE score SET filename = 'Renamed.pdf' WHERE id = 1")
     try await store.cloneBookmarks([marks[0]], for: document, activeID: nil)
     try await queue.read { db in
         let live = try PageBookmark.order(Column("id")).fetchAll(db)
         let entry = try Score.filter(Column("bookmarkID") == live.last!.id).fetchOne(db)!
         precondition(live.count == 3 && live.starts(with: marks))
+        precondition(entry.parentFilename == "Renamed.pdf")
         precondition(entry.title == "Item 2" && entry.documentRange == 0..<2 && entry.composer == "Original")
         try db.checkForeignKeys()
     }
