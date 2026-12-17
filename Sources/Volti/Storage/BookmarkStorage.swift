@@ -117,25 +117,62 @@ extension CollectionsStore {
             var names = Set(try String.fetchAll(db, sql: "SELECT title FROM pageBookmark WHERE scoreID = ?",
                                                 arguments: [document.scoreID]).map { $0.lowercased() })
             for source in bookmarks {
-                var copy = source
-                copy.id = nil
-                copy.createdAt = Date()
-                copy.title = Self.nextBookmarkTitle(source.title, excluding: names)
-                names.insert(copy.title.lowercased())
-                try copy.insert(db)
-                guard source.isItem else { continue }
-
-                // The insert trigger projects the parent. Clone the Item’s own
-                // metadata (including cleared fields) without copying its identity.
-                guard let sourceID = source.id, let copyID = copy.id,
-                      let original = try Score.availableEntries.filter(Column("bookmarkID") == sourceID).fetchOne(db),
-                      var entry = try Score.availableEntries.filter(Column("bookmarkID") == copyID).fetchOne(db)
-                else { throw BookmarkError.stale }
-                try entry.updateChanges(db) {
-                    $0.copyMetadata(from: original)
-                    $0.title = copy.title
+                let title = Self.nextBookmarkTitle(source.title, excluding: names)
+                names.insert(title.lowercased())
+                var metadata: Score?
+                if source.isItem {
+                    guard let id = source.id,
+                          let item = try Score.availableEntries.filter(Column("bookmarkID") == id).fetchOne(db)
+                    else { throw BookmarkError.stale }
+                    metadata = item
                 }
+                try Self.insertCopy(into: source.scoreID, title: title, start: source.startPage,
+                                    end: source.endPage, metadata: metadata, in: db)
             }
+        }
+    }
+
+    static func copyRearrangedBookmarks(from sourceID: Int64, to targetID: Int64,
+                                        destinations: PageDestinations, names: inout Set<String>, in db: Database) throws {
+        let allowed = try restrictedBookmarkIDs(for: sourceID, in: db)
+        if allowed?.isEmpty == true { return }
+        var query = Score.availableEntries.filter(Column("parentScoreID") == sourceID)
+        if let allowed { query = query.filter(allowed.contains(Column("bookmarkID"))) }
+        let rows = try query.order(Column("bookmarkID")).fetchAll(db)
+        for source in rows {
+            try Task.checkCancellation()
+            // Placements are appended in output order. Repeated endpoints
+            // use their first occurrence and never duplicate the bookmark.
+            guard let first = source.bookmarkStart, first >= 0,
+                  let start = try destinations.placements(for: first).first?.page else { continue }
+            var end: Int?
+            if let last = source.bookmarkEnd {
+                guard last >= first,
+                      let mapped = try destinations.placements(for: last).first?.page,
+                      mapped >= start else { continue }
+                end = mapped
+            }
+            let title = names.contains(source.title.lowercased())
+                ? nextBookmarkTitle(source.title, excluding: names) : source.title
+            names.insert(title.lowercased())
+            try insertCopy(into: targetID, title: title, start: start, end: end, metadata: source, in: db)
+        }
+    }
+
+    private static func insertCopy(into scoreID: Int64, title: String, start: Int, end: Int?,
+                                   metadata: Score?, in db: Database) throws {
+        var copy = PageBookmark(id: nil, scoreID: scoreID, title: title, startPage: start, endPage: end, createdAt: Date())
+        try copy.insert(db)
+        guard let metadata else { return }
+
+        // The trigger copies the parent’s defaults. A rearranged bookmark
+        // retains its own values, even when a former Item is now a Page.
+        guard let copyID = copy.id,
+              var entry = try Score.availableEntries.filter(Column("bookmarkID") == copyID).fetchOne(db)
+        else { throw BookmarkError.stale }
+        try entry.updateChanges(db) {
+            $0.copyMetadata(from: metadata)
+            $0.title = copy.title
         }
     }
 

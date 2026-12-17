@@ -53,10 +53,15 @@ func checkRearrangements() async throws {
     let blank = Page(source: .template(template), rotation: -90)
     let sections = [[turn, insert, blank, repeatPage, Page(source: turn.source, rotation: -90), repeatPage],
                     [blank, Page(source: turn.source, rotation: 180)]]
-    let saved = try await store.rearrange(a, sections: sections, named: " Parts.PDF ")
+    let saved = try await store.rearrange(a, sections: sections, named: " Parts.PDF ", activeID: nil)
     precondition(saved.map(\.filename) == ["Parts-1 2.pdf", "Parts-2.pdf"])
     precondition(saved.map(\.title) == ["Parts-1", "Parts-2"] && saved.map(\.pageCount) == [6, 2])
     precondition(saved.allSatisfy { $0.composer == "Current" && $0.legacyPDFLength == nil })
+    let storedDates = try await queue.read { db in
+        try saved.map { try Score.fetchOne(db, key: $0.id)?.addedAt }
+    }
+    precondition(saved.map(\.addedAt) == storedDates,
+                 "A new reader must see the same document identity after the library refresh")
     func checkPDF(_ score: Score, labels: [String], rotations: [Int]) throws {
         let bytes = try store.pdfSource(for: score).data()
         precondition(bytes.range(of: Data("Private suffix".utf8)) == nil)
@@ -83,7 +88,7 @@ func checkRearrangements() async throws {
     precondition(text.orientation == MarkOrientation(degrees: 90, scale: 0.75))
     precondition(stamp.x == 135 && stamp.y == 660 && stamp.tinted == false)
     precondition(stamp.orientation == MarkOrientation(degrees: 270, scale: 0.75))
-    let restored = try await store.rearrange(saved[0], sections: [[Page(source: .score(saved[0], page: 0), rotation: -90)]], named: "Back")
+    let restored = try await store.rearrange(saved[0], sections: [[Page(source: .score(saved[0], page: 0), rotation: -90)]], named: "Back", activeID: nil)
     let undone = try annotations.loadCurrent(scoreID: restored[0].id!)
     let restoredText = undone.marks.first { $0.kind == .text }!
     precondition(restoredText.x == 100 && restoredText.y == 200 && restoredText.orientation == nil && restoredText.textWidth == 216)
@@ -99,7 +104,7 @@ func checkRearrangements() async throws {
     let before = try files.contentsOfDirectory(atPath: folder.path).sorted()
     let count = try await queue.read { try Score.fetchCount($0) }
     func reject(_ invalid: [[Page]], source: Score, name: String = "Failure") async throws {
-        let unexpected = try? await store.rearrange(source, sections: invalid, named: name)
+        let unexpected = try? await store.rearrange(source, sections: invalid, named: name, activeID: nil)
         precondition(unexpected == nil, "Invalid rearrangement was published")
         let contents = try files.contentsOfDirectory(atPath: folder.path).sorted()
         let after = try await queue.read { try Score.fetchCount($0) }
@@ -160,6 +165,147 @@ func checkRearrangements() async throws {
     }
     try await reject(sections, source: a)
     print("PASS: invalid rotations, missing pages, stale files, bad templates, bad ink and deferred transaction failure leave no partial documents")
+    try await checkRearrangedBookmarks()
+}
+
+private func checkRearrangedBookmarks() async throws {
+    let files = FileManager.default
+    let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try files.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: folder) }
+    let queue = try AppDatabase.makeInMemory()
+    let store = ScoreStore(dbQueue: queue, documentsURL: folder)
+    let named = try await store.createLibrary(title: "Edited")
+    let solo = try await store.createLibrary(title: "Solo")
+    try await store.selectLibrary(named)
+    let url = folder.appendingPathComponent("Edited.pdf")
+    let bytes = fixturePDF("Edited", pages: 4)
+    try bytes.write(to: url)
+    let id = try await store.registerImported(filenames: [url.lastPathComponent])[0].id!
+    let source = try await queue.write { db in
+        // The scanner stub does not inspect page counts. Give the parent different metadata.
+        try db.execute(sql: """
+            UPDATE score SET pageCount = 4, composer = 'Parent', labels = 'Inherited' WHERE id = ?;
+            INSERT INTO pageBookmark(scoreID, title, startPage, endPage, createdAt) VALUES
+                (?, 'Spot', 0, NULL, CURRENT_TIMESTAMP), (?, 'Pair1', 0, 1, CURRENT_TIMESTAMP),
+                (?, 'Pair2', 1, 2, CURRENT_TIMESTAMP), (?, 'Pair3', 2, 3, CURRENT_TIMESTAMP);
+            UPDATE score SET composer = 'Source', genres = 'QA Genre', tags = 'QA Tag', labels = NULL
+                WHERE parentScoreID = ? AND title = 'Pair1';
+            UPDATE score SET composer = 'Page composer' WHERE parentScoreID = ? AND title = 'Spot';
+            INSERT INTO library_score(libraryID, itemID)
+                SELECT ?, id FROM score WHERE parentScoreID = ? AND title = 'Pair1';
+            """, arguments: [id, id, id, id, id, id, id, solo.id, id])
+        return try Score.fetchOne(db, key: id)!
+    }
+    func entries(_ score: Score, library: Int64) async throws -> [String] {
+        try await queue.read { db in
+            let bookmarks = try PageBookmark.filter(Column("scoreID") == score.id).order(Column("title")).fetchAll(db)
+            let children = try Score.filter(Column("parentScoreID") == score.id).fetchAll(db)
+            let snapshot = try LibrarySnapshot.load(db)
+            let members = snapshot.scores[library]!
+            let ids = Set(children.compactMap(\.id) + [score.id!])
+            if score.id != source.id {
+                let other = library == named.id ? solo.id : named.id
+                precondition(snapshot.scores[other, default: []].isDisjoint(with: ids))
+            }
+            precondition(members.contains(score.id!) && children.count == bookmarks.count)
+            return bookmarks.map { bookmark in
+                let child = children.first { $0.bookmarkID == bookmark.id }!
+                let end = bookmark.endPage ?? bookmark.startPage
+                precondition(members.contains(child.id!) && child.title == bookmark.title)
+                precondition(child.isItemBookmark == bookmark.isItem && child.documentRange == bookmark.startPage..<(end + 1))
+                if child.title.hasPrefix("Spot") {
+                    precondition(child.composer == "Page composer", "An Item converted to a Page retains its own metadata")
+                }
+                if child.title == "Pair1" || child.title == "Pair1 2" {
+                    precondition(child.composer == "Source" && child.genres == "QA Genre" && child.tags == "QA Tag")
+                    precondition(child.labels == nil && score.labels == "Inherited")
+                }
+                return "\(bookmark.title) \(bookmark.startPage)-\(end)"
+            }
+        }
+    }
+    let before = try await entries(source, library: named.id)
+    precondition(before == ["Pair1 0-1", "Pair2 1-2", "Pair3 2-3", "Spot 0-0"])
+    func pages(_ score: Score, _ order: [Int]) -> [RearrangementPage] {
+        order.map { RearrangementPage(source: .score(score, page: $0)) }
+    }
+    // [3,1,2] in the editor moves Spot and Pair1, reverses Pair2 and removes Pair3's end.
+    let orders = [[2, 0, 1], [1, 2, 3]]
+    let copies = try await store.rearrange(source, sections: orders.map { pages(source, $0) }, named: "Map", activeID: named.id)
+    precondition(copies.map(\.pageCount) == orders.map(\.count))
+    var actual: [[String]] = []
+    for (copy, order) in zip(copies, orders) {
+        let pdf = try PDFFile(bytes: Array(store.pdfSource(for: copy).data()))
+        let labels = try pdf.pages().map { page in
+            let annotation = page.dictionary["Annots"]!.array!.first!
+            return pdf.resolve(annotation).dictionary!["NM"]!.text!
+        }
+        precondition(labels == order.map { "Edited-\($0)" })
+        actual.append(try await entries(copy, library: named.id))
+    }
+    // Repeat both mapped endpoints. Only the first occurrence of each supplies a boundary.
+    let twice = try await store.rearrange(copies[0], sections: [pages(copies[0], [0, 1, 1, 2, 2])], named: "Repeat", activeID: named.id)
+    actual.append(try await entries(twice[0], library: named.id))
+    // Collision names are local to the new PDF. Appending the original supplies fresh Items.
+    let joined = pages(twice[0], [0, 1, 2, 3, 4]) + pages(source, [0, 1, 2, 3])
+    let appended = try await store.rearrange(twice[0], sections: [joined], named: "Appended", activeID: named.id)
+    actual.append(try await entries(appended[0], library: named.id))
+    let three = try await store.rearrange(twice[0], sections: [joined + pages(copies[0], [0, 1, 2])], named: "Three", activeID: named.id)
+    let titles = try await queue.read { db in
+        try String.fetchAll(db, sql: "SELECT title FROM pageBookmark WHERE scoreID = ?", arguments: [three[0].id!])
+    }
+    // Removing bookmarks from an output must not remove their original or sibling entries.
+    let output = appended[0]
+    let marks = try await queue.read { db in
+        try PageBookmark.filter(Column("scoreID") == output.id).fetchAll(db)
+    }
+    let document = AnnotationDocument(scoreID: output.id!, sha256: output.sha256, addedAt: output.addedAt)
+    try await CollectionsStore(dbQueue: queue).deleteBookmarks(marks, for: document, activeID: named.id)
+    let cleared = try await entries(output, library: named.id)
+    let retained = try await entries(twice[0], library: named.id)
+    precondition(cleared.isEmpty && retained == actual[2])
+    try await store.selectLibrary(solo)
+    let snapshot = try files.contentsOfDirectory(atPath: folder.path).sorted()
+    let switched = try? await store.rearrange(source, sections: [pages(source, [0, 1])], named: "Switched", activeID: named.id)
+    let afterSwitch = try files.contentsOfDirectory(atPath: folder.path).sorted()
+    precondition(switched == nil && snapshot == afterSwitch, "A draft must not publish into a different library")
+    let scoped = try await store.rearrange(source, sections: [pages(source, [0, 1, 2, 3])], named: "Solo", activeID: solo.id)
+    actual.append(try await entries(scoped[0], library: solo.id))
+    try await queue.read { db in
+        let members = try LibrarySnapshot.load(db).scores[solo.id]!
+        let copies = try Score.filter(Column("parentScoreID") == scoped[0].id).fetchAll(db)
+        let originalMembers = members.subtracting(copies.compactMap(\.id) + [scoped[0].id!])
+        let pair = try Score.filter(Column("parentScoreID") == id && Column("title") == "Pair1").fetchOne(db)!
+        precondition(originalMembers == [pair.id!])
+    }
+    let after = try await entries(source, library: named.id)
+    let unchanged = try Data(contentsOf: url)
+    precondition(after == before && unchanged == bytes)
+    try await store.selectLibrary(named)
+    try await queue.write { db in
+        try db.execute(sql: "UPDATE score SET addedAt = ? WHERE id = ?", arguments: [source.addedAt.addingTimeInterval(60), id])
+    }
+    let baseline = try files.contentsOfDirectory(atPath: folder.path).sorted()
+    let rows = try await queue.read { try [Score.fetchCount($0), PageBookmark.fetchCount($0)] }
+    let blank = RearrangementPage(source: .template(fixturePDF("Blank", pages: 1)))
+    do {
+        _ = try await store.rearrange(source, sections: [[blank], pages(source, [0, 1])], named: "Stale", activeID: named.id)
+        preconditionFailure("Published stale source after identity changed")
+    } catch let error as CocoaError where error.code == .fileReadUnknown {}
+    let contents = try files.contentsOfDirectory(atPath: folder.path).sorted()
+    let remaining = try await queue.read { try [Score.fetchCount($0), PageBookmark.fetchCount($0)] }
+    precondition(contents == baseline && remaining == rows)
+    let expected = [
+        ["Pair1 1-2", "Spot 1-1"],
+        ["Pair2 0-1", "Pair3 1-2"],
+        ["Pair1 1-3", "Spot 1-1"],
+        ["Pair1 1-3", "Pair1 2 5-6", "Pair2 6-7", "Pair3 7-8", "Spot 1-1", "Spot 2 5-5"],
+        ["Pair1 0-1"]
+    ]
+    precondition(actual == expected, "Rearranged bookmarks: \(actual), expected \(expected)")
+    precondition(titles.sorted() == ["Pair1", "Pair1 2", "Pair1 3", "Pair2", "Pair3", "Spot", "Spot 2", "Spot 3"])
+    print("PASS: bookmark remapping, repeated endpoints, Item metadata, library scope and stale rollback")
 }
 
 /// Both the anchor and a local text corner must stay on the same PDF points.

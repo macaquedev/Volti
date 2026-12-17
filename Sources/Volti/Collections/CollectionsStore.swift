@@ -477,18 +477,22 @@ struct CollectionsStore: Sendable {
     }
 
     static func requireBookmarkAccess(to scoreID: Int64, editing ids: [Int64], in db: Database) throws {
-        guard let library = try activeLibraryID(in: db) else { return }
-        if try Int64.fetchOne(db, sql: "SELECT itemID FROM library_score WHERE libraryID = ? AND itemID = ?",
-                              arguments: [library, scoreID]) != nil { return }
+        guard let visible = try restrictedBookmarkIDs(for: scoreID, in: db) else { return }
+        guard !visible.isEmpty, visible.isSuperset(of: ids) else { throw BookmarkError.stale }
+    }
 
-        // A child-only assignment loads the PDF for reading, but doesn't
-        // expose sibling bookmarks. Recheck the exact IDs before a cascade.
-        let visible = try Set(Int64.fetchAll(db, sql: """
+    /// nil means the whole document is visible. A child-only assignment
+    /// grants access to those bookmarks without exposing their siblings.
+    static func restrictedBookmarkIDs(for scoreID: Int64, in db: Database) throws -> Set<Int64>? {
+        guard let library = try activeLibraryID(in: db) else { return nil }
+        if try Int64.fetchOne(db, sql: "SELECT itemID FROM library_score WHERE libraryID = ? AND itemID = ?",
+                              arguments: [library, scoreID]) != nil { return nil }
+
+        return try Set(Int64.fetchAll(db, sql: """
             SELECT s.bookmarkID FROM score s JOIN library_score l ON l.itemID = s.id
             WHERE l.libraryID = ? AND s.parentScoreID = ? AND s.bookmarkID IS NOT NULL
                 AND s.deletedAt IS NULL AND s.missingFilename IS NULL AND s.pageCount > 0
             """, arguments: [library, scoreID]))
-        guard !visible.isEmpty, visible.isSuperset(of: ids) else { throw BookmarkError.stale }
     }
 
     private static func checkBookmarkRange(_ bookmark: PageBookmark, pageCount count: Int) throws {

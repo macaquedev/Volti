@@ -81,7 +81,7 @@ private func checkNoteCopies(_ store: ScoreStore, _ score: Score, _ note: ScoreN
     let page = RearrangementPage(source: .score(score, page: 0), rotation: 90)
     let insert = RearrangementPage(source: .score(clone, page: 0))
     let omitted = RearrangementPage(source: .score(score, page: 1))
-    let parts = try await store.rearrange(score, sections: [[page, insert, page], [omitted]], named: "Part")
+    let parts = try await store.rearrange(score, sections: [[page, insert, page], [omitted]], named: "Part", activeID: nil)
     try checkNotes(store, parts[0], [note, other, note])
     try checkNotes(store, parts[1], [blank])
     try store.saveNote(blank, for: parts[0], page: 0, replacing: note)

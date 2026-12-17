@@ -60,7 +60,7 @@ struct CopySource: Sendable {
 private struct PendingCopy: Sendable {
     enum Kind: Sendable {
         case duplicate, merge
-        case rearranged(Rearrangement.Placements)
+        case rearranged(Rearrangement.Placements, activeID: Int64?)
     }
 
     let kind: Kind
@@ -139,7 +139,7 @@ extension ScoreStore {
         return try PendingCopy(staged: staged, sources: sources, filename: filename, title: title, pages: pages, kind: kind)
     }
 
-    func rearrange(_ original: Score, sections: [[RearrangementPage]], named title: String) async throws -> [Score] {
+    func rearrange(_ original: Score, sections: [[RearrangementPage]], named title: String, activeID: Int64?) async throws -> [Score] {
         let name = try copyTitle(title)
         guard !sections.isEmpty else { throw PDFError("Select at least one page.") }
         return try await publishCopies { directory in
@@ -149,7 +149,7 @@ extension ScoreStore {
                 let part = try draft.section(pages)
                 let label = sections.count == 1 ? name : "\(name)-\(index + 1)"
                 return try stage(part.data, named: label, pages: pages.count, sources: part.sources,
-                                 kind: .rearranged(part.placements), in: directory)
+                                 kind: .rearranged(part.placements, activeID: activeID), in: directory)
             }
         }
     }
@@ -204,7 +204,9 @@ private extension ScoreScanner {
                 switch copy.kind {
                 case .merge:
                     break
-                case .rearranged:
+                case .rearranged(_, let activeID):
+                    do { try CollectionsStore.requireActiveLibrary(activeID, in: db) }
+                    catch CollectionsStore.ItemError.stale { throw PDFError("The selected library changed. Reopen Rearrange and try again.") }
                     guard let source = sources.first else { throw AnnotationStore.CommitError.invalid }
                     score.copyMetadata(from: source)
                     score.title = copy.scan.title
@@ -222,6 +224,7 @@ private extension ScoreScanner {
                 }
                 try score.insert(db)
                 guard let id = score.id else { throw AnnotationStore.CommitError.invalid }
+                var bookmarkNames = Set<String>()
                 for (index, source) in copy.sources.enumerated() {
                     guard let sourceID = source.score.id else { throw AnnotationStore.CommitError.invalid }
                     let destinations: PageDestinations
@@ -229,9 +232,11 @@ private extension ScoreScanner {
                     case .duplicate:
                         // An exact clone retains the entire editable sidecar, even for a shorter revision.
                         destinations = try PageDestinations()
-                    case .rearranged(let mapping):
+                    case .rearranged(let mapping, _):
                         guard let pages = mapping[sourceID] else { continue }
                         destinations = try PageDestinations(pages: pages)
+                        try CollectionsStore.copyRearrangedBookmarks(from: sourceID, to: id, destinations: destinations,
+                                                                     names: &bookmarkNames, in: db)
                     case .merge:
                         // Use the number of pages actually appended, even when
                         // the library's recorded page count is stale.

@@ -10,6 +10,7 @@ struct RearrangeScreen: View {
     @Environment(TabsModel.self) private var tabs
     @Environment(ShellModel.self) private var shell
     @State private var original: Score?
+    @State private var activeLibraryID: Int64?
     @State private var draft = LayoutDraft([])
     @State private var preview: LayoutDraft.Card?
     @State private var inserting = false
@@ -39,6 +40,7 @@ struct RearrangeScreen: View {
             guard original == nil else { return }
             guard let score = tabs.active?.score else { shell.dismissPanel(); return }
             do {
+                activeLibraryID = app.library.membership.activeID
                 let pages = try await pages(in: [score])
                 guard !Task.isCancelled else { return }
                 draft = LayoutDraft(pages)
@@ -303,7 +305,7 @@ struct RearrangeScreen: View {
         Task {
             defer { busy = false }
             do {
-                let results = try await app.store.rearrange(original, sections: sections, named: name)
+                let results = try await app.store.rearrange(original, sections: sections, named: name, activeID: activeLibraryID)
                 guard let last = results.last else { throw CocoaError(.fileWriteUnknown) }
                 shell.dismissPanel()
                 app.open(last, startPage: 0)
