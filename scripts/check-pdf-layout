@@ -61,6 +61,14 @@ def fixture(path):
                 doc.update_object(subtype, "/FreeText")
                 doc.xref_set_key(text.xref, "Subtype", f"{subtype} 0 R")
             if index in (4, 7, 8):
+                # The original appearance uses a one-point pen. Editors must retain
+                # its scaled width and both paths when regenerating a color edit.
+                compound = page.add_ink_annot([[(110, 50), (175, 100)], [(225, 150), (260, 175), (270, 200)]])
+                compound.set_border(width=1)
+                compound.update()
+                doc.xref_set_key(compound.xref, "NM", f"(compound-{index})")
+                doc.xref_set_key(compound.xref, "BS", "<</S/S>>" if index == 8 else "null")
+                doc.xref_set_key(compound.xref, "Border", "null")
                 # Leader lengths and caption offsets are distances, including on a
                 # cropped or rotated page. Regeneration must preserve the entire line.
                 line = page.add_line_annot((80, 230), (260, 230))
@@ -148,7 +156,14 @@ def check_annotations(before, after, transform, mode):
             near(list(map(float, offsets.strip("[]").split())), [10 * transform.a, -15 * transform.a],
                  context + " caption offset")
         ink = source.type[1] == "Ink"
-        if ink:
+        if key == f"compound-{i}":
+            result.set_colors(stroke=(0, 1, 0))
+            result.update()
+            form = int(after.parent.xref_get_key(result.xref, "AP/N")[1].split()[0])
+            tokens = after.parent.xref_stream(form).split()
+            width = float(tokens[tokens.index(b"w") - 1])
+            assert abs(width - transform.a) < .001, (context, "regenerated ink width", width, transform.a)
+        elif ink:
             expected_width = source.border["width"] * transform.a
             assert abs(result.border["width"] - expected_width) < .01, (context, result.border, expected_width)
             if i in (4, 8):
@@ -158,11 +173,12 @@ def check_annotations(before, after, transform, mode):
                 result.update()
                 near(result.border["dashes"], [v * transform.a for v in source.border["dashes"]],
                      context + " regenerated dashes")
-        old = source.vertices[0] if ink else source.vertices
-        new = result.vertices[0] if ink else result.vertices
-        for a, b in zip(old, new, strict=True):
-            near(pdf.Point(b) * after.rotation_matrix, pdf.Point(a) * before.rotation_matrix * transform,
-                 context + " " + key + " vertex")
+        paths = source.vertices if ink else [source.vertices]
+        copies = result.vertices if ink else [result.vertices]
+        for old, new in zip(paths, copies, strict=True):
+            for a, b in zip(old, new, strict=True):
+                near(pdf.Point(b) * after.rotation_matrix, pdf.Point(a) * before.rotation_matrix * transform,
+                     context + " " + key + " vertex")
 
     added = exported[name]
     assert added.type[1] == "Ink" and len(added.vertices) == 1, context

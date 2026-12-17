@@ -120,15 +120,23 @@ struct PDFExportLayout {
                 }
                 result["Border"] = convert(widths, translate: false)
             }
+            // Without an explicit width, editors redraw ink at one point after
+            // an edit. Scale that default just like a supplied width.
+            let implicitInkWidth = subtype == "Ink" && file.resolve(source["Border"]) == .null
             if let original = file.resolve(source["BS"]).dictionary {
                 var border = original
-                if let width = file.resolve(border["W"]).double {
-                    border["W"] = .rounded(.number(width * scale))
+                let width = file.resolve(border["W"])
+                if let value = width.double {
+                    border["W"] = .rounded(.number(value * scale))
+                } else if implicitInkWidth && width == .null {
+                    border["W"] = .rounded(.number(scale))
                 }
                 if let pattern = file.resolve(border["D"]).array {
                     border["D"] = convert(pattern, translate: false)
                 }
                 if border != original { result["BS"] = .dictionary(border) }
+            } else if implicitInkWidth {
+                result["Border"] = .array([.integer(0), .integer(0), .rounded(.number(scale))])
             }
         }
         return result
