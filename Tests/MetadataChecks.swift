@@ -119,6 +119,21 @@ enum MetadataChecks {
         var second = first
         second.id = 23
         second.title = "Suite"
+        // Shared scalar fields must survive differing titles and blank batch lists.
+        // A later mismatch can clear the last common value, never restore it.
+        var other = second
+        other.rating = 0
+        other.durationSeconds = nil
+        other.tempo = nil
+        other.musicalKey = "B♭m"
+        var sharedKey = MetadataValues()
+        sharedKey.key = "B♭m"
+        precondition(MetadataValues.common([first, other, first]) == sharedKey)
+        var different = other
+        different.musicalKey = nil
+        precondition(MetadataValues.common([first, other, different, first]) == MetadataValues())
+        precondition(MetadataValues.common([first]) == MetadataValues(first))
+
         let scores = [first, second]
         let editor = MetadataEditor(scores: scores, library: LibraryModel())
         let lists: Set<MetadataField> = [.composers, .genres, .tags, .labels]
@@ -1148,6 +1163,18 @@ enum MetadataChecks {
         ]))
         for smart in [false, true] {
             let scores = SortKey.ordered([a, excluded, b, a], ignoreArticles: smart)
+            // Empty search can bypass filtering only when there are no active clauses.
+            for query in ["", "  \n"] {
+                let all = ScoreListDerived.make(scores: scores, sort: .title, recentOnly: false, query: query,
+                                                filter: ScoreFilter(), groupsByLetter: false, ignoreArticles: smart)
+                precondition(all.visible == scores && all.sections.isEmpty)
+                let subset = ScoreListDerived.make(scores: scores, sort: .title, recentOnly: false, query: query,
+                                                   filter: filter, groupsByLetter: false, ignoreArticles: smart)
+                precondition(subset.visible == scores.filter { $0.id != excluded.id })
+            }
+            let textOnly = ScoreListDerived.make(scores: scores, sort: .title, recentOnly: false, query: "Air",
+                                                 filter: ScoreFilter(), groupsByLetter: false, ignoreArticles: smart)
+            precondition(textOnly.visible == [a, a])
             let rows = ScoreListDerived.make(scores: scores, sort: .title, recentOnly: false, query: "  a ",
                                              filter: filter, groupsByLetter: true, ignoreArticles: smart)
             precondition(rows.sections.map(\.letter) == (smart ? ["A", "B"] : ["B", "T"]))

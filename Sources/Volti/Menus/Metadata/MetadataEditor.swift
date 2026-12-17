@@ -116,10 +116,16 @@ struct MetadataValues: Codable, Equatable {
     static func common(_ scores: [Score]) -> MetadataValues {
         guard let first = scores.first else { return MetadataValues() }
         var merged = MetadataValues(first)
+        guard scores.count > 1 else { return merged }
+        let fields = MetadataField.allCases.filter { !MetadataField.batchLists.contains($0) }
+        for field in MetadataField.batchLists {
+            if case .text(let key) = field.property { merged[keyPath: key] = "" }
+        }
         for score in scores.dropFirst() {
+            // Merging only clears fields, so an empty draft cannot change again.
+            if merged == MetadataValues() { break }
             let other = MetadataValues(score)
-            for field in MetadataField.allCases where MetadataField.batchLists.contains(field)
-                || field.property.differs(merged, other) {
+            for field in fields where field.property.differs(merged, other) {
                 switch field.property {
                 case .text(let key): merged[keyPath: key] = ""
                 case .scale(let key): merged[keyPath: key] = 0

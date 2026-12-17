@@ -105,7 +105,7 @@ struct ScoreListDerived {
         groupsByLetter: Bool, ignoreArticles: Bool
     ) -> ScoreListDerived {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filtered = scores.filter { score in
+        let filtered = trimmed.isEmpty && !filter.isActive ? scores : scores.filter { score in
             filter.matches(score)
                 && (trimmed.isEmpty || score.title.localizedCaseInsensitiveContains(trimmed))
         }
