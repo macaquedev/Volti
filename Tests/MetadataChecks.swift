@@ -164,6 +164,45 @@ enum MetadataChecks {
         editor.edit("Demo", in: .reference)
         precondition(editor.updatedScores().allSatisfy { $0.reference == "Demo" && $0.tags == "Study" })
 
+        // Even identical persisted lists open blank, and duplicate-only Add
+        // must preserve the original separators and repeated entries.
+        let categoryFields: [(MetadataField, WritableKeyPath<Score, String?>)] = [
+            (.composers, \.composer), (.genres, \.genres), (.tags, \.tags), (.labels, \.labels)
+        ]
+        for (field, key) in categoryFields {
+            let original = scores.map { score in
+                var copy = score
+                copy[keyPath: key] = "  Shared,Shared  "
+                return copy
+            }
+            let draft = MetadataEditor(scores: original, library: LibraryModel())
+            draft.focus(field)
+            draft.edit("Shared, Shared", in: field)
+            precondition(draft.adding.contains(field) && !draft.hasUnsavedChanges)
+            precondition((try? draft.scoresForSaving(parent: nil)) == original)
+
+            draft.edit("Shared, Added, Added", in: field)
+            var expected = original
+            for index in expected.indices { expected[index][keyPath: key] = "Shared, Shared, Added" }
+            precondition((try? draft.scoresForSaving(parent: nil)) == expected)
+            draft.edit("", in: field)
+            draft.toggle(field)
+            for index in expected.indices { expected[index][keyPath: key] = nil }
+            precondition(draft.hasUnsavedChanges && (try? draft.scoresForSaving(parent: nil)) == expected)
+            draft.endEditing(field)
+            precondition((try? draft.scoresForSaving(parent: nil)) == expected)
+            draft.toggle(field)
+            precondition(draft.adding.contains(field) && !draft.hasUnsavedChanges)
+            precondition((try? draft.scoresForSaving(parent: nil)) == original)
+
+            let empty = MetadataEditor(scores: expected, library: LibraryModel())
+            empty.toggle(field)
+            precondition(!empty.adding.contains(field) && !empty.hasUnsavedChanges)
+            precondition((try? empty.scoresForSaving(parent: nil)) == expected)
+            empty.toggle(field)
+            precondition(empty.adding.contains(field) && !empty.hasUnsavedChanges)
+        }
+
         let single = MetadataEditor(scores: [first], library: LibraryModel())
         precondition(single.adding.isEmpty && single.applied.isEmpty && single.values.tags == "Study")
         single.edit("Solo", in: .tags)
