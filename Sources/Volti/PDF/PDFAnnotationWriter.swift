@@ -6,6 +6,8 @@ struct PDFAnnotationDraft: Sendable {
         case ink = "Ink"
         case freeText = "FreeText"
         case stamp = "Stamp"
+        case square = "Square"
+        case circle = "Circle"
     }
 
     var subtype: Subtype
@@ -302,7 +304,8 @@ enum PDFAnnotationWriter {
         if let contents = draft.contents { annotation["Contents"] = .text(contents) }
         // In FreeText, /C is the background. Its foreground belongs in /DA only.
         if let colour = draft.colour, draft.subtype != .freeText {
-            annotation["C"] = .array(colour.map { .rounded(.real($0)) })
+            let interior = draft.subtype == .square || draft.subtype == .circle
+            annotation[interior ? "IC" : "C"] = .array(colour.map { .rounded(.real($0)) })
         }
         if draft.appearance.opacity < 1 { annotation["CA"] = .rounded(.real(draft.appearance.opacity)) }
         if draft.appearance.multiply { annotation["BM"] = .name("Multiply") }
@@ -337,6 +340,9 @@ enum PDFAnnotationWriter {
             annotation["RD"] = textFrame?.margins
             annotation["Q"] = .integer(0)
             annotation["BS"] = .dictionary(PDFDictionary(["W": .integer(0)]))
+        case .square, .circle:
+            // The filled contour reaches the exact bounds, without a default outline.
+            annotation["Border"] = .array([.integer(0), .integer(0), .integer(0)])
         case .stamp:
             if let name = draft.stampName { annotation["Name"] = .name(name) }
         }

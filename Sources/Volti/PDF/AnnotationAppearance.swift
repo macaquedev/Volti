@@ -26,6 +26,9 @@ enum AnnotationAppearance {
         var rule: CGPathFillRule = .winding
         if let mask = stroke.mask {
             guard let region = mask.cgPath.copy(using: &transform), !region.isEmpty else { return [] }
+            if let filled = filledShape(stroke, path: mask, region: region, id: id, layerID: layerID, page: page) {
+                return [filled]
+            }
             ranges = stroke.maskedPathRanges
             rule = mask.usesEvenOddFillRule ? .evenOdd : .winding
             clip = region
@@ -75,6 +78,40 @@ enum AnnotationAppearance {
             drafts.insert(primary, at: 0)
         }
         return drafts
+    }
+
+    /// Round caps would fill erased corners when another editor regenerates
+    /// an InkList. Export intact fills natively and keep the exact clipped
+    /// vector outline as a movable stamp after cutting or erasing a shape.
+    private static func filledShape(_ stroke: PKStroke, path: UIBezierPath, region: CGPath,
+                                    id: String, layerID: Int64, page: Int) -> PDFAnnotationDraft? {
+        guard let kind = ShapeFill.Kind(rawValue: stroke.randomSeed),
+              stroke.ink.inkType == .pen, stroke.path.count == 2,
+              let first = stroke.path.first, let last = stroke.path.last,
+              first.size == last.size,
+              let box = ShapeFill.coveredBox(from: first.location, to: last.location, pointSize: first.size),
+              box.insetBy(dx: -0.001, dy: -0.001).contains(path.cgPath.boundingBoxOfPath) else { return nil }
+        let rule: CGPathFillRule = path.usesEvenOddFillRule ? .evenOdd : .winding
+        let t = stroke.transform
+        let upright = (t.b == 0 && t.c == 0) || (t.a == 0 && t.d == 0)
+        let intact = upright && {
+            if let points = polygon(path.cgPath), kind.matchesSavedContour(points, in: box) { return true }
+            let mask = path.cgPath.normalized(using: rule)
+            let source = kind.path(in: box)
+            return !mask.isEmpty && source.subtracting(mask).isEmpty && mask.subtracting(source).isEmpty
+        }()
+        let colour = RGBA(stroke.ink.color)
+        let op = path.usesEvenOddFillRule ? "f*" : "f"
+        let content = "\(rgb(colour)) rg\n\(operators(region)) \(op)"
+        var draft = draft(content: content, bounds: region.boundingBoxOfPath, opacity: colour.alpha)
+        draft.name = id
+        draft.layerID = layerID
+        draft.page = page
+        if intact {
+            draft.subtype = kind == .ellipse ? .circle : .square
+            draft.colour = [colour.red, colour.green, colour.blue]
+        }
+        return draft
     }
 
     private static func inkDraft(

@@ -177,6 +177,22 @@ struct PDFExportChecks {
         precondition(stream.dictionary["Length"]?.integer == (file.isEncrypted ? 32 : payload.count))
     }
 
+    static func filledShapes(page: Int) -> [PDFAnnotationDraft] {
+        func red(_ type: PDFAnnotationDraft.Subtype, x: CGFloat, path: String) -> PDFAnnotationDraft {
+            PDFAnnotationDraft(
+                subtype: type, name: "volti:7:\(page):\(type.rawValue)", layerID: 7, page: page,
+                bounds: CGRect(x: x, y: 60, width: 160, height: 80),
+                appearance: PDFAppearanceDraft(content: Data("1 0 0 rg \(path) f".utf8)), colour: [1, 0, 0])
+        }
+        return [
+            red(.square, x: 400, path: "400 60 160 80 re"),
+            red(.circle, x: 640, path: """
+                720 60 m 764.18 60 800 77.91 800 100 c 800 122.09 764.18 140 720 140 c
+                675.82 140 640 122.09 640 100 c 640 77.91 675.82 60 720 60 c h
+                """),
+        ]
+    }
+
     static func main() throws {
         try checkFlate()
         checkEditablePaths()
@@ -194,6 +210,7 @@ struct PDFExportChecks {
         for page in 0..<4 {
             export.annotations.append(ink(page: page, y: 100, rgb: [1, 0, 0]))
             export.annotations.append(ink(page: page, y: 200, rgb: [0, 0, 1]))
+            export.annotations += filledShapes(page: page)
         }
         // Same opacity on a highlighter and an ordinary pen crossing white and black.
         for (y, blend) in [(500, "multiply"), (600, "normal")] {

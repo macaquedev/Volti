@@ -13,6 +13,7 @@ SWIFT = ROOT / "Sources/Volti"
 SPLIT_ID = "volti:7:3:split"
 SHORT_ID = "volti:7:1:short"
 EDGE_ID = "volti:7:1:edge"
+SHAPES = {"Square": 400, "Circle": 640}
 BLEND_IDS = ("volti:7:2:multiply", "volti:7:2:normal")
 
 
@@ -83,7 +84,7 @@ def export(binary, source, output):
     validate(output)
     with pdf.open(source) as before, pdf.open(output) as after:
         old, new = objects(before), objects(after)
-        assert len(new) == len(old) + 15
+        assert len(new) == len(old) + 15 + 4 * len(SHAPES)
         assert old.items() <= new.items(), "An existing annotation changed"
         # A preserved dictionary alone does not prove the imported note still paints.
         original_page = before[0]
@@ -161,6 +162,47 @@ def check_split(page, rgb):
     pixels = page.get_pixmap()
     for x, colour in ((560, rgb), (640, (255, 255, 255)), (720, rgb)):
         assert pixels.pixel(round(x * scale), round((50 + x / 2) * scale)) == colour, x
+
+
+def edit_shape(path, kind, x):
+    """Rebuild native shape appearances after moving and recoloring them on each page rotation."""
+    changed = set()
+    for edited in (False, True):
+        with pdf.open(path) as doc:
+            if not edited:
+                before = objects(doc)
+            else:
+                after = objects(doc)
+                assert before.keys() == after.keys()
+                assert {name for name in before if before[name] != after[name]} == changed
+            for i in range(4):
+                page = doc[i]
+                pixels = page.get_pixmap()
+                scale = page.rect.width / 1000
+                top = 180 if edited else 60
+                fill = [0, 1, 0] if edited else [1, 0, 0]
+                rgb = tuple(channel * 255 for channel in fill)
+                name = f"volti:7:{i}:{kind}"
+                shape = page.load_annot(name)
+                assert shape.type[1] == kind and shape.get_oc() in doc.get_layer()["on"]
+                assert shape.colors["fill"] == fill, (name, shape.colors)
+                assert shape.border["width"] == 0, (name, shape.border)
+                expected = pdf.Rect(x, top, x + 160, top + 80) * scale
+                assert abs(shape.rect * page.rotation_matrix - expected) < .01
+                assert pixels.pixel(round(expected.x0 + 80 * scale), round(expected.y0 + 40 * scale)) == rgb
+                corner = pixels.pixel(round(expected.x0 + 5), round(expected.y0 + 5))
+                assert corner == (rgb if kind == "Square" else (255, 255, 255))
+                if edited:
+                    assert pixels.pixel(round((x + 80) * scale), round(100 * scale)) == (255, 255, 255)
+                else:
+                    move = 120 * scale
+                    shape.set_rect((expected + (0, move, 0, move)) * page.derotation_matrix)
+                    shape.set_colors(fill=(0, 1, 0))
+                    shape.update()
+                    changed.add(name)
+            if not edited:
+                doc.saveIncr()
+    validate(path)
 
 
 def edit_blends(path):
@@ -427,6 +469,8 @@ def main():
             check_text_reimport(binary, visible)
             editable = root / f"edit-{compressed}.pdf"
             shutil.copyfile(output, editable)
+            for kind, x in SHAPES.items():
+                edit_shape(editable, kind, x)
             edit_blends(editable)
             edit_edge(editable)
             edit_short_fragment(editable)
@@ -435,7 +479,7 @@ def main():
             edit_like_okular(output)
             assert source.read_bytes() == original, "Source PDF changed during editing or re-export"
             print("PASS", "object streams" if compressed else "xref table",
-                  "additive exports, cropped rotations, split diagonal ink, translucent ink blends, layer reassignment, Ink, FreeText and Stamp edits, source preservation")
+                  "additive exports, cropped rotations, split diagonal ink, translucent ink blends, layer reassignment, Ink, FreeText, Stamp, Square and Circle edits, source preservation")
 
 
 if __name__ == "__main__":
