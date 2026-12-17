@@ -76,9 +76,9 @@ struct ViewingOptions: Equatable, Sendable {
 
     /// Only physical horizontal inputs depend on reading direction. Logical
     /// next/previous commands still use the same paging and score order.
-    func tapZone(at fraction: CGFloat, tapEnabled: Bool = true) -> TapZone {
+    func tapZone(at fraction: CGFloat, tapEnabled: Bool = true, zoomed: Bool = false) -> TapZone {
         if performanceMode { return TapZone(fraction: rightToLeft ? 1 - fraction : fraction, performance: true) }
-        guard tapEnabled else { return .centre }
+        guard tapEnabled, !zoomed else { return .centre }
         // Mirror the resolved zone so subtraction cannot change a boundary tap.
         let zone = TapZone(fraction: fraction)
         guard rightToLeft else { return zone }

@@ -1083,7 +1083,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     private func tapZone(at fraction: CGFloat) -> TapZone {
         let enabled = UserDefaults.standard.object(forKey: SettingsKeys.gestureTap) as? Bool ?? true
-        return options.tapZone(at: fraction, tapEnabled: enabled)
+        return options.tapZone(at: fraction, tapEnabled: enabled, zoomed: canvas?.isZoomed == true)
     }
 
     private func handleTap(atFraction fraction: CGFloat) {

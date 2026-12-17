@@ -641,6 +641,7 @@ struct ReaderChecks {
             precondition(options.tapZone(at: 0.7) == (reversed ? .left : .right))
             for x: CGFloat in [0, 0.3, 0.5, 0.7, 1] {
                 precondition(options.tapZone(at: x, tapEnabled: false) == .centre)
+                precondition(options.tapZone(at: x, zoomed: true) == .centre)
             }
             options.performanceMode = true
             precondition(options.tapZone(at: leading, tapEnabled: false) == .left)
