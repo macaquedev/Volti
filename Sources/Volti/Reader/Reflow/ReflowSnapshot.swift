@@ -3,8 +3,7 @@ import Foundation
 /// Missing pages use automatic detection. An explicit empty array hides
 /// all systems on that page. Array order is the user's reading order.
 struct ReflowSnapshot: Sendable, Equatable {
-    let scoreID: Int64
-    let sha256: String
+    let document: AnnotationDocument
     let pageCount: Int
     let revision: String?
     var zones: [Int: [CGRect]]
