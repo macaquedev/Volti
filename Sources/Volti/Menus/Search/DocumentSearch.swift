@@ -133,6 +133,7 @@ struct DocumentSearchResults: View {
                     model.revealTextMatch(physical, match.area)
                 }
             }
+            .panelListRow()
             .accessibilityIdentifier("menu.search.match.\(match.id)")
         }
     }
@@ -158,7 +159,6 @@ struct SearchPageRow: View {
         .frame(maxWidth: .infinity, minHeight: 68.5, alignment: .leading)
         .contentShape(Rectangle())
         .rowAction(action)
-        .panelListRow()
     }
 }
 

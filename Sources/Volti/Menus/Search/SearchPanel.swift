@@ -316,6 +316,7 @@ private struct SearchResultsList: View {
         } else if let match = hit.pageMatch {
             SearchPageRow(title: "\(hit.title), Page \(match.page + 1)", snippet: match.snippet,
                           query: trimmed, current: isCurrent(match), action: hit.action)
+                .panelListRow()
                 .accessibilityIdentifier(id)
         } else {
             HStack(spacing: 14) {

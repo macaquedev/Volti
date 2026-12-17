@@ -59,7 +59,7 @@ struct PanelHost: View {
             CenteredCard(width: 580, height: 650) { BackupsPanel() }
         case .bookmark(let draft):
             CenteredCard(width: 580, height: 660, respectsKeyboard: true) { BookmarkCard(draft: draft) }
-                .offset(y: -14.5)
+                .ignoresSafeArea(.container)
         case .filters:
             CenteredCard(width: 580, height: 658) { SetlistFiltersCard(target: .scores) }
         case .addToSetlist(let ids):

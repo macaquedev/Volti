@@ -195,9 +195,11 @@ struct BookmarkCard: View {
                         draft.selectPage(match.page)
                         choosing = false
                     }
+                    .panelListRow(highlight: Theme.panel.card)
                     .accessibilityIdentifier("menu.bookmark.match.\(match.id)")
                 }
                 .darkPanelList()
+                .background(Theme.panel.card)
                 .padding(.horizontal, 32)
             } else {
                 editor
@@ -333,7 +335,7 @@ struct BookmarkCard: View {
                 Text(count, format: .number).font(.system(size: 13, weight: .semibold))
             }
             .foregroundStyle(Theme.panel.sidebar)
-            .padding(.horizontal, 5)
+            .padding(.horizontal, 4)
             .frame(minWidth: 30, minHeight: 20)
             .background(Theme.panel.accent, in: RoundedRectangle(cornerRadius: 5))
             .frame(height: 34)
