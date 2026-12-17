@@ -512,8 +512,7 @@ private enum StrokeSizes {
         let actions = sizes.map { size in
             UIAction(title: "\(size)\(unit)", image: sample(size)) { _ in choose(size) }
         }
-        let row = UIMenu(options: [.displayInline, .displayAsPalette], children: actions)
-        return UIMenu(title: "Size", children: [row])
+        return UIMenu(title: "Size", options: .displayAsPalette, children: actions)
     }
 
     // Menus require image labels. Keep the artwork monochrome so UIKit can tint it.
