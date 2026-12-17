@@ -211,6 +211,28 @@ enum MetadataChecks {
         precondition(mismatch.previewScore == item)
         let childOnly = MetadataEditor(scores: [item, page], library: LibraryModel())
         precondition(childOnly.previewScore == item)
+        // A stale first match must not silently fall through to a later duplicate.
+        let duplicate = MetadataEditor(scores: [item, stale, score], library: LibraryModel())
+        precondition(duplicate.previewScore == item)
+
+        var secondParent = score
+        secondParent.id = 30
+        secondParent.filename = "Second.pdf"
+        var secondItem = item
+        secondItem.id = 31
+        secondItem.bookmarkID = 19
+        secondItem.parentScoreID = secondParent.id
+        secondItem.parentFilename = secondParent.filename
+        var unassigned = score
+        unassigned.id = nil
+        let mixed = [item, page, unassigned, secondParent, secondItem, score]
+        let covers = [score, page, unassigned, secondParent, secondParent, score]
+        let previews = MetadataEditor(scores: mixed, library: LibraryModel())
+        for index in mixed.indices.reversed() {
+            previews.previewIndex = index
+            precondition(previews.previewScore == covers[index])
+        }
+        precondition(previews.scores == mixed && !previews.hasUnsavedChanges)
         batch.focus(.composers)
         batch.edit("  \t", in: .composers)
         precondition(!batch.hasUnsavedChanges && batch.updatedScores() == original)

@@ -259,6 +259,17 @@ final class MetadataEditor {
     /// Steps through pages of one score, or through the selected scores in a batch.
     var previewIndex: Int
     let previewBytes: Int64
+
+    // Batch order and IDs stay fixed. Build only when previewing an Item,
+    // keeping the first occurrence and validating the current parent below.
+    @ObservationIgnored private lazy var firstIndexByID: [Int64: Int] = {
+        var indices: [Int64: Int] = [:]
+        for (index, score) in scores.enumerated() {
+            if let id = score.id, indices[id] == nil { indices[id] = index }
+        }
+        return indices
+    }()
+
     var previewScore: Score? {
         let index = isSingle ? 0 : previewIndex
         guard scores.indices.contains(index) else { return nil }
@@ -266,8 +277,8 @@ final class MetadataEditor {
         // In a mixed batch the selected parent and its Item share a cover.
         // Keep an Item's own range when the parent is outside this selection.
         guard !isSingle, entry.isItemBookmark, let id = entry.parentScoreID,
-              let parent = scores.first(where: { $0.id == id }) else { return entry }
-        return (try? document(for: entry, parent: parent)) ?? entry
+              let parentIndex = firstIndexByID[id] else { return entry }
+        return (try? document(for: entry, parent: scores[parentIndex])) ?? entry
     }
     var marginZoom: Double
     var libraries: LibraryMembershipDraft
