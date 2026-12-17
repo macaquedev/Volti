@@ -207,7 +207,7 @@ struct ButtonsScreen: View {
             if draft.original != nil {
                 settings
             } else if let reader = tabs.active, let scoreID = reader.score.documentID {
-                placementWithKeypad(reader, scoreID: scoreID)
+                placementEditor(reader, scoreID: scoreID)
             }
         }
         .onAppear {
@@ -229,11 +229,10 @@ struct ButtonsScreen: View {
         }
     }
 
-    // Measure the visible viewport outside the keyboard override. The iPad MIDI
-    // keypad fits below both cards in portrait. Retain keyboard avoidance for
-    // the label field, the held editor and any viewport where it would overlap.
-    private func placementWithKeypad(_ reader: ReaderModel, scoreID: Int64) -> some View {
-        let keypad = draft.action == .midi && editing == nil && UIDevice.current.userInterfaceIdiom == .pad
+    // Keep the paper stationary when both cards fit above the keyboard.
+    // Otherwise use the remaining space so the focused field stays reachable.
+    private func placementEditor(_ reader: ReaderModel, scoreID: Int64) -> some View {
+        let isPad = UIDevice.current.userInterfaceIdiom == .pad
         return GeometryReader { visible in
             GeometryReader { full in
                 // PlacementPage centers a pair of 612:800 cards in the available columns.
@@ -242,7 +241,7 @@ struct ButtonsScreen: View {
                 placement(reader, scoreID: scoreID)
                     .frame(height: bottom <= visible.size.height ? full.size.height : visible.size.height)
             }
-            .ignoresSafeArea(.keyboard, edges: keypad ? .bottom : [])
+            .ignoresSafeArea(.keyboard, edges: isPad ? .bottom : [])
         }
     }
 
