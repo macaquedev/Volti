@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-trap 'rm -f "$tmp/check-annotation" "$tmp/check-stamp" "$tmp/check-pencil" "$tmp/check-clear" "$tmp/Clear.swift"; rmdir "$tmp"' EXIT
+trap 'rm -f "$tmp/check-annotation" "$tmp/check-stamp" "$tmp/check-pencil" "$tmp/check-clear" "$tmp/Clear.swift" "$tmp/Presets.swift" "$tmp/check-presets"; rmdir "$tmp"' EXIT
 swiftc -whole-module-optimization Sources/Volti/Reader/Annotation/{AnnotationTool,BrushSize,AnnotationSpace,AnnotationShape,InkColour,RulerGeometry}.swift \
     Sources/Volti/Settings/SettingsReset.swift Tests/{AnnotationTool,RulerGeometry}Checks.swift -o "$tmp/check-annotation"
 "$tmp/check-annotation"
@@ -34,3 +34,17 @@ annotations=Sources/Volti/Reader/Annotation
 } >"$tmp/Clear.swift"
 swiftc -swift-version 6 -parse-as-library "$tmp/Clear.swift" -o "$tmp/check-clear"
 "$tmp/check-clear"
+# Exercise the real palette decoder and migrations with isolated defaults.
+{
+    echo 'import Foundation'
+    echo 'enum StampLibrary {'
+    sed -n '/^    nonisolated static let defaultID = /p' "$annotations/Stamps/StampLibrary.swift"
+    echo '}'
+    sed -e '/^import /d' -e '/^    var uiColor:/,/^    var color:/d' \
+        -e '/^    init(_ colour: UIColor)/,/^    }/d' -e '/^extension RGBA {/,/^}/d' \
+        -e 's/UserDefaults\.standard/PresetMigrationChecks.defaults/g' "$annotations/AnnotationPresets.swift"
+} > "$tmp/Presets.swift"
+swiftc -j2 -whole-module-optimization -swift-version 6 "$tmp/Presets.swift" \
+    "$annotations"/{AnnotationTool,BrushSize,AnnotationShape}.swift \
+    Sources/Volti/Settings/SettingsReset.swift Tests/PresetMigrationChecks.swift -o "$tmp/check-presets"
+"$tmp/check-presets"

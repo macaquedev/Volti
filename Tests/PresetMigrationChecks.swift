@@ -1,0 +1,62 @@
+import Foundation
+
+@main @MainActor
+struct PresetMigrationChecks {
+    private static let suite = UUID().uuidString
+    static let defaults = UserDefaults(suiteName: suite)!
+    private static let key = SettingsReset.drawingPresetsKey
+
+    static func main() throws {
+        defer { defaults.removePersistentDomain(forName: suite) }
+        var legacy = AnnotationPreset.defaults()
+        let brushes: [(RGBA, Double)] = [
+            (RGBA(red: 0.86, green: 0.1, blue: 0.1), 1.5),
+            (RGBA(red: 0.1, green: 0.2, blue: 0.85), 1.5),
+            (.black, 1.5), (.black, 6), (.white, 14), (.previousYellow, 16),
+        ]
+        for (index, brush) in brushes.enumerated() {
+            legacy[index + 2].colour = brush.0
+            legacy[index + 2].width = brush.1
+        }
+
+        // A stock palette upgrades in place and retains the remembered tool.
+        var stock = legacy
+        stock[0].stamp = "sharp"
+        stock[1].width = 2
+        defaults.set(try JSONEncoder().encode(stock), forKey: key)
+        AnnotationTool.preset(stock[3].id).remember(in: defaults)
+        let upgraded = PresetLibrary.load()
+        var expected = AnnotationPreset.defaults()
+        for i in expected.indices { expected[i].id = stock[i].id }
+        precondition(upgraded == expected)
+        let stored = defaults.data(forKey: key)!
+        let decoded = try JSONDecoder().decode([AnnotationPreset].self, from: stored)
+        precondition(decoded == expected)
+        precondition(PresetLibrary.load() == expected && defaults.data(forKey: key) == stored)
+        precondition(entry(upgraded) == .preset(stock[3].id))
+
+        // Another window can now deliberately choose width 2 or reset the tools.
+        expected[1].width = 2
+        defaults.set(try JSONEncoder().encode(expected), forKey: key)
+        precondition(PresetLibrary.load() == expected)
+        SettingsReset.drawingPresets(in: defaults)
+        let reset = PresetLibrary.load()
+        precondition(Set(reset.map(\.id)).isDisjoint(with: stock.map(\.id)))
+        precondition(PresetLibrary.load() == reset && entry(reset) == .preset(reset[2].id))
+        print("PASS: stock brush migration, external changes, reset and remembered tools")
+
+        // The old brush suffix alone cannot establish factory order.
+        defaults.removePersistentDomain(forName: suite)
+        legacy.swapAt(0, 1)
+        let reordered = try JSONEncoder().encode(legacy)
+        defaults.set(reordered, forKey: key)
+        precondition(PresetLibrary.load() == legacy, "Brush migration overwrote a reordered stamp and arc palette")
+        let persisted = try JSONDecoder().decode([AnnotationPreset].self, from: defaults.data(forKey: key)!)
+        precondition(persisted == legacy && PresetLibrary.load() == legacy)
+        print("PASS: swapping the stamp and arc preserves every legacy brush and preset ID")
+    }
+
+    private static func entry(_ presets: [AnnotationPreset]) -> AnnotationTool {
+        AnnotationTool.onEntry(presets: presets.map { ($0.id, $0.kind.rawValue) }, defaults: defaults)
+    }
+}

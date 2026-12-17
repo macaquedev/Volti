@@ -221,12 +221,11 @@ enum PresetLibrary {
             (.black, 1.5), (.black, 6), (.white, 14), (.previousYellow, 16),
         ]
         let defaults = AnnotationPreset.defaults()
-        guard presets.count == defaults.count else { return presets }
+        guard presets.map(\.kind) == defaults.map(\.kind) else { return presets }
         let start = defaults.count - original.count
         for (index, pair) in original.enumerated() {
             let preset = presets[index + start]
-            guard preset.kind == defaults[index + start].kind,
-                  (preset.colour == pair.0 || (preset.kind == .highlighter && preset.colour == .legacyYellow)),
+            guard preset.colour == pair.0 || (preset.kind == .highlighter && preset.colour == .legacyYellow),
                   preset.width == pair.1,
                   preset.overlay == defaults[index + start].overlay else { return presets }
         }
