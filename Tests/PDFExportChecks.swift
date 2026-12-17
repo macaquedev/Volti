@@ -195,6 +195,14 @@ struct PDFExportChecks {
             export.annotations.append(ink(page: page, y: 100, rgb: [1, 0, 0]))
             export.annotations.append(ink(page: page, y: 200, rgb: [0, 0, 1]))
         }
+        // Same opacity on a highlighter and an ordinary pen crossing white and black.
+        for (y, blend) in [(500, "multiply"), (600, "normal")] {
+            var stroke = ink(page: 2, y: y, rgb: [1, 1, 0])
+            stroke.name = "volti:7:2:\(blend)"
+            stroke.appearance.opacity = 0.5
+            stroke.appearance.multiply = blend == "multiply"
+            export.annotations.append(stroke)
+        }
         export.annotations.append(edgeDraft())
         // A narrow lasso lifted twelve units from the middle of a thick
         // horizontal stroke. The AP clips it exactly until an editor rebuilds it.
