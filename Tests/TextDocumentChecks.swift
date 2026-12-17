@@ -39,6 +39,12 @@ enum TextDocumentChecks {
                         plain.replacingOccurrences(of: "\n", with: "\r\n").data(using: .utf16)!] {
             guard case .plain(let value) = try parse(encoded, "TXT"), value == plain else { preconditionFailure() }
         }
+        for bytes in [Data([0xff, 0xfe, 65, 0, 0x34, 0xd8, 0x1e, 0xdd]),
+                      Data([0xfe, 0xff, 0, 65, 0xd8, 0x34, 0xdd, 0x1e])] {
+            guard case .plain("A𝄞") = try parse(bytes, "txt") else { preconditionFailure() }
+            try reject(bytes.prefix(5), "txt")
+            try reject(bytes + Data([0]), "txt")
+        }
         let rich = Data(#"{\rtf1\ansi{\b Volti test 4731}\par\i Dolce\i0\par\par Allegro con brio.}"#.utf8)
         guard case .rich(let value, false) = try parse(rich, "rtf"), value == rich else { preconditionFailure() }
         let styled = Data(#"{\rtf1\ansi{\fonttbl{\f0 Times New Roman;}}\f0\fs50\b Andante\b0}"#.utf8)

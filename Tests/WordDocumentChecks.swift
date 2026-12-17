@@ -49,6 +49,11 @@ enum WordDocumentChecks {
         precondition(restored == expected)
         let pageBreak = fixture.replacingOccurrences(of: "<w:t>Cue", with: #"<w:br \#(alias) a:type="page"/><w:t>Cue"#)
         try reject(archive(pageBreak))
+        // Generated paragraph separators are part of the imported UTF-8 text.
+        let remaining = 256 * 1024 - "Test 4731 Word\n".utf8.count
+        let full = fixture.replacingOccurrences(of: "Cue and pause.", with: String(repeating: "X", count: remaining))
+        _ = try WordDocument.read(archive(full))
+        try reject(archive(full.replacingOccurrences(of: "<w:sectPr>", with: "<w:p/><w:sectPr>")))
         for invalid in [
             Data(), Data(repeating: 0, count: 2 * 1024 * 1024 + 1), data.dropLast(),
             archive(extra: "word/document.xml"), archive(extra: "../notes"), archive(extra: "WORD/document.xml"),

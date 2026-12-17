@@ -31,8 +31,10 @@ enum TextDocument {
         if type == "rtf" {
             return .rich(data, hasFontTable: try validateRTF(data))
         }
-        let unicode = data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff])
-        guard var text = String(data: data, encoding: unicode ? .utf16 : .utf8),
+        let utf16 = data.starts(with: [0xff, 0xfe]) || data.starts(with: [0xfe, 0xff])
+        // Foundation can silently discard a final half code unit.
+        guard !utf16 || data.count.isMultiple(of: 2),
+              var text = String(data: data, encoding: utf16 ? .utf16 : .utf8),
               !text.utf8.contains(0) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
         if text.first == "\u{feff}" { text.removeFirst() }
         guard !text.isEmpty else { throw CocoaError(.fileReadCorruptFile) }

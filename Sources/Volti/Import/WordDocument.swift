@@ -215,6 +215,7 @@ private final class WordReader: NSObject, XMLParserDelegate {
             case ("body", "p"):
                 guard !section, runs.count < 16_384 else { return reject(parser) }
                 if paragraph {
+                    guard countText("\n") else { return reject(parser) }
                     if runs.isEmpty { runs.append(.init()) }
                     runs[runs.count - 1].text.append("\n")
                 }
@@ -263,9 +264,13 @@ private final class WordReader: NSObject, XMLParserDelegate {
         }
     }
 
-    private func append(_ string: String, _ parser: XMLParser) {
+    private func countText(_ string: String) -> Bool {
         textBytes += string.utf8.count
-        guard textBytes <= 256 * 1024, !string.contains("\u{fffc}") else { return reject(parser) }
+        return textBytes <= 256 * 1024
+    }
+
+    private func append(_ string: String, _ parser: XMLParser) {
+        guard countText(string), !string.contains("\u{fffc}") else { return reject(parser) }
         current.text.append(string)
     }
 }
