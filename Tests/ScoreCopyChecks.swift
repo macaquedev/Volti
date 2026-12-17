@@ -176,6 +176,17 @@ func checkScoreCopies() async throws {
     precondition(recovered?.id == clone.id)
 
     let before = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+    // The first cancellation check happens after creating the staging directory.
+    let cancelled = Task {
+        withUnsafeCurrentTask { $0?.cancel() }
+        try await store.duplicate([a, b])
+    }
+    do {
+        try await cancelled.value
+        preconditionFailure("Cancelled clone should fail")
+    } catch is CancellationError {}
+    let afterCancellation = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+    precondition(afterCancellation == before)
     try Data("replaced".utf8).write(to: url("A"), options: .atomic)
     do {
         try await store.duplicate([b, a])

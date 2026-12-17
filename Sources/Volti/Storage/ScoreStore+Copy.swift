@@ -80,14 +80,13 @@ private struct PendingCopy: Sendable {
 extension ScoreStore {
     func duplicate(_ scores: [Score]) async throws {
         guard !scores.isEmpty else { return }
-        let directory = try stagingFolder()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let copies = try scores.map { score in
-            try Task.checkCancellation()
-            let source = try CopySource(score, store: self, offset: 0)
-            return try stageDuplicate(source, in: directory)
+        _ = try await publishCopies { directory in
+            try scores.map { score in
+                try Task.checkCancellation()
+                let source = try CopySource(score, store: self, offset: 0)
+                return try stageDuplicate(source, in: directory)
+            }
         }
-        _ = try await scanner.publish(copies, into: self)
     }
 
     private func stageDuplicate(_ source: CopySource, in directory: URL) throws -> PendingCopy {
@@ -143,18 +142,16 @@ extension ScoreStore {
     func rearrange(_ original: Score, sections: [[RearrangementPage]], named title: String) async throws -> [Score] {
         let name = try copyTitle(title)
         guard !sections.isEmpty else { throw PDFError("Select at least one page.") }
-        let directory = try stagingFolder()
-        defer { try? FileManager.default.removeItem(at: directory) }
-        var draft = try Rearrangement(original, in: self)
-        var copies: [PendingCopy] = []
-        for (index, pages) in sections.enumerated() {
-            try Task.checkCancellation()
-            let part = try draft.section(pages)
-            let label = sections.count == 1 ? name : "\(name)-\(index + 1)"
-            copies.append(try stage(part.data, named: label, pages: pages.count, sources: part.sources,
-                                    kind: .rearranged(part.placements), in: directory))
+        return try await publishCopies { directory in
+            var draft = try Rearrangement(original, in: self)
+            return try sections.enumerated().map { index, pages in
+                try Task.checkCancellation()
+                let part = try draft.section(pages)
+                let label = sections.count == 1 ? name : "\(name)-\(index + 1)"
+                return try stage(part.data, named: label, pages: pages.count, sources: part.sources,
+                                 kind: .rearranged(part.placements), in: directory)
+            }
         }
-        return try await scanner.publish(copies, into: self)
     }
 
     @discardableResult
@@ -170,11 +167,18 @@ extension ScoreStore {
             try output.append(file: file)
             sources.append(source)
         }
+        let published = try await publishCopies { directory in
+            [try stage(output.document(), named: name, pages: output.pageCount, sources: sources,
+                       kind: .merge, in: directory)]
+        }
+        return published[0]
+    }
+
+    private func publishCopies(_ prepare: (URL) throws -> [PendingCopy]) async throws -> [Score] {
         let directory = try stagingFolder()
         defer { try? FileManager.default.removeItem(at: directory) }
-        let copy = try stage(output.document(), named: name, pages: output.pageCount, sources: sources,
-                             kind: .merge, in: directory)
-        return try await scanner.publish([copy], into: self)[0]
+        let copies = try prepare(directory)
+        return try await scanner.publish(copies, into: self)
     }
 
     func stagingFolder() throws -> URL {
