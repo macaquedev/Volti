@@ -224,6 +224,45 @@ def check_visibility(path):
         pixels = page.get_pixmap(clip=text.rect).samples
         assert min(pixels) < 100 and pixels.count(255) > len(pixels) // 2, "Unreadable edited FreeText"
 
+    return visible
+
+
+def check_text_reimport(binary, visible):
+    """A new Directions layer must edit independently of the imported Times note."""
+    repeated = visible.with_suffix(".repeat.pdf")
+    export(binary, visible, repeated)
+    original_id = "volti:8:0:text"
+    with pdf.open(visible) as source, pdf.open(repeated) as doc:
+        before = objects(doc)
+        page = doc[0]
+        texts = {a.info["id"]: a for a in page.annots() if a.type[1] == "FreeText"}
+        original = texts.pop(original_id)
+        (new_id, new), = texts.items()
+        assert new_id.startswith(original_id + ":")
+        assert original.info["content"] == "Again" and new.info["content"] == "Après le refrain ♯"
+        old_layer, new_layer = original.get_oc(), new.get_oc()
+        defaults = doc.get_layer()
+        assert old_layer != new_layer and old_layer in defaults["on"] and new_layer in defaults["off"]
+        clip = original.rect
+        original_pixels = source[0].get_pixmap(clip=clip).samples
+        assert page.get_pixmap(clip=clip).samples == original_pixels
+        new.set_info(content="Cue")
+        new.update()
+        doc.set_layer(-1, on=[new_layer], off=[ref for ref in doc.get_ocgs() if ref != new_layer])
+        doc.saveIncr()
+    validate(repeated)
+    with pdf.open(repeated) as doc:
+        after = objects(doc)
+        assert before.keys() == after.keys()
+        assert {name for name in before if before[name] != after[name]} == {new_id}
+        page = doc[0]
+        new = page.load_annot(new_id)
+        assert new.get_oc() == new_layer and new.info["content"] == "Cue"
+        assert "/TiRo" in doc.xref_get_key(new.xref, "DA")[1]
+        assert old_layer in doc.get_layer()["off"] and new_layer in doc.get_layer()["on"]
+        pixels = page.get_pixmap(clip=clip).samples
+        assert pixels != original_pixels and min(pixels) < 100 and pixels.count(255) > len(pixels) // 2
+
 
 def edit(path):
     with pdf.open(path) as doc:
@@ -348,7 +387,8 @@ def main():
             repeated = root / f"repeat-{compressed}.pdf"
             export(binary, output, repeated)
             edit_reimport(repeated)
-            check_visibility(output)
+            visible = check_visibility(output)
+            check_text_reimport(binary, visible)
             editable = root / f"edit-{compressed}.pdf"
             shutil.copyfile(output, editable)
             edit_edge(editable)
