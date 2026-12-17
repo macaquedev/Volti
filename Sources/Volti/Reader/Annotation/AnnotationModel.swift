@@ -210,18 +210,15 @@ final class AnnotationModel {
             })
     }
 
-    func overlayImages(
+    func overlayImage(
         frame: PageFrame, size: CGSize, scale: CGFloat, editorShown: Bool, liftedStampIDs: Set<Int64> = []
-    ) -> (annotation: UIImage?, highlight: UIImage?) {
+    ) -> UIImage? {
         let page = frame.physical
         let contents = orderedLayers(on: page).filter(\.isVisible).map { layer in
             let isLive = editorShown && isEditing && page == editingPage && layer.id == activeLayerID
             return content(of: layer, page: page, includingLive: !isLive, liftedStampIDs: liftedStampIDs)
         }
-        func render(_ ink: InkLayer) -> UIImage? {
-            AnnotationRenderer.image(of: contents, size: size, scale: scale, crop: frame.region, angle: frame.angle, ink: ink)
-        }
-        return (render(.withoutHighlighter), render(.highlighterOnly))
+        return AnnotationRenderer.image(of: contents, size: size, scale: scale, crop: frame.region, angle: frame.angle)
     }
 
     func hasAnnotations(on page: Int) -> Bool {

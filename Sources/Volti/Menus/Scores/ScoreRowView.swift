@@ -239,19 +239,16 @@ struct SavedPageAnnotations: View {
     let size: CGSize
     @Environment(\.displayScale) private var scale
     @State private var ink: UIImage?
-    @State private var highlighter: UIImage?
 
     var body: some View {
         ZStack {
             if let ink { Image(uiImage: ink).resizable() }
-            if let highlighter { Image(uiImage: highlighter).resizable().blendMode(.multiply) }
         }
         .task(id: size) {
             do {
                 let layers = try await store.visibleContent(scoreID: scoreID, page: page)
                 try Task.checkCancellation()
-                ink = AnnotationRenderer.image(of: layers, size: size, scale: scale, ink: .withoutHighlighter)
-                highlighter = AnnotationRenderer.image(of: layers, size: size, scale: scale, ink: .highlighterOnly)
+                ink = AnnotationRenderer.image(of: layers, size: size, scale: scale)
             } catch is CancellationError {
             } catch { DebugLog.write("Loading page annotations: \(error.localizedDescription)") }
         }

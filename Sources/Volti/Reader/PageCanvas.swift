@@ -15,7 +15,6 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
     private let host = UIView()
     private(set) var slots: [UIImageView] = []
     private(set) var annotationSlots: [UIImageView] = []
-    private(set) var highlightSlots: [UIImageView] = []
     var onZoomSettled: ((PageCanvas) -> Void)?
     var onScrollSettled: ((PageCanvas) -> Void)?
     /// The curl's flap image for what the canvas currently shows, composed in the background.
@@ -51,12 +50,6 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
             annotation.isUserInteractionEnabled = false
             host.addSubview(annotation)
             annotationSlots.append(annotation)
-            let highlight = UIImageView(frame: frame)
-            highlight.contentMode = .scaleToFill
-            highlight.isUserInteractionEnabled = false
-            highlight.layer.compositingFilter = "multiplyBlendMode"
-            host.addSubview(highlight)
-            highlightSlots.append(highlight)
         }
         if let divider = geometry.divider {
             let guide = HalfPageDivider(width: geometry.content.width, y: divider)
@@ -106,7 +99,7 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for index in geometry.frames.indices {
-            for views in [slots, annotationSlots, highlightSlots] { clipToPage(views[index], on: index) }
+            for views in [slots, annotationSlots] { clipToPage(views[index], on: index) }
         }
         for (dot, index) in markers { dot.isHidden = !clipToPage(dot, on: index) }
         CATransaction.commit()

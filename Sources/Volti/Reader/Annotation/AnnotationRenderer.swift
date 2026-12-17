@@ -26,24 +26,6 @@ extension AnnotationStore {
     }
 }
 
-enum InkLayer {
-    case everything, highlighterOnly, withoutHighlighter
-
-    func filtered(_ content: LayerContent) -> LayerContent {
-        var content = content
-        switch self {
-        case .everything: break
-        case .highlighterOnly:
-            content.image = nil
-            content.marks = []
-            content.drawing = content.drawing.map { PKDrawing(strokes: $0.strokes.filter { $0.ink.inkType == .monoline }) }
-        case .withoutHighlighter:
-            content.drawing = content.drawing.map { PKDrawing(strokes: $0.strokes.filter { $0.ink.inkType != .monoline }) }
-        }
-        return content
-    }
-}
-
 @MainActor
 enum AnnotationRenderer {
     static func pageToView(_ size: CGSize) -> CGAffineTransform {
@@ -54,9 +36,8 @@ enum AnnotationRenderer {
     /// Draws page content into `size`; `crop` is the fraction of the page those pixels show.
     static func image(
         of contents: [LayerContent], size: CGSize, scale: CGFloat, background: UIColor? = nil, crop: CGRect = PageCrop.full,
-        angle: Double = 0, ink: InkLayer = .everything
+        angle: Double = 0
     ) -> UIImage? {
-        let contents = contents.map(ink.filtered)
         let hasContent = contents.contains { !$0.isEmpty }
         guard size.width > 0, size.height > 0, hasContent || background != nil else { return nil }
         let format = UIGraphicsImageRendererFormat()

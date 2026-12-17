@@ -292,7 +292,6 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
                 usesTouchLayer = true
             }
         }
-        canvas.layer.compositingFilter = canvas.tool is PKInkingTool && model.selectedPreset?.overlay == true ? "multiplyBlendMode" : nil
         touchLayer.isUserInteractionEnabled = usesTouchLayer
         canvas.isUserInteractionEnabled = !usesTouchLayer
         fingerPen.isEnabled = !usesTouchLayer && !model.pencilOnly && variation != .off

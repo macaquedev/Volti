@@ -216,7 +216,9 @@ enum AnnotationAppearance {
             }
             if separate.count == spans.count { return separate }
         }
-        let marker = stroke.ink.inkType == .marker || stroke.ink.inkType == .monoline
+        // A translucent monoline is ordinary ink over the sheet. Multiply
+        // would make a yellow stroke vanish entirely over black notation.
+        let marker = stroke.ink.inkType == .marker
         return [PDFAnnotationDraft(
             subtype: .ink, name: id, layerID: layerID, page: page,
             bounds: bounds,
