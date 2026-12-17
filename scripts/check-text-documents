@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+scripts/swiftc-zlib -swift-version 6 Sources/Volti/Import/{TextDocumentConverter,WordDocument,Inflate}.swift \
+    Tests/{TextDocumentChecks,WordDocumentChecks}.swift -o "$tmp/check"
+if [[ $# -eq 7 ]]; then
+    "$tmp/check" "$7"
+else
+    "$tmp/check"
+fi
+
+# Optional synthetic PDF checks. Pass Type, Bold and optionally Long, Rich, Fonts, Word, Word.docx.
+if [[ $# -ne 0 ]]; then
+    python3 - "$@" <<'PY'
+import pymupdf as pdf
+import sys
+
+assert len(sys.argv) in (3, 5, 6, 7, 8)
+
+def spans(page):
+    assert page.rect == pdf.Rect(0, 0, 612, 792)
+    return [s for b in page.get_text("dict")["blocks"] for line in b.get("lines", []) for s in line["spans"]]
+
+def check(run, font, size, y, color=0, left=10.4):
+    assert run["font"] == font and abs(run["size"] - size) < 0.01, run
+    x, baseline = run["origin"]
+    assert abs(x - left) < 0.01 and abs(baseline - y) < 0.01 and run["color"] == color, run
+
+for filename, font, size, ys in [
+    (sys.argv[1], "Courier", 10.4, (26.4, 37.6, 60)),
+    (sys.argv[2], "Helvetica", 9.6, (26.8, 42.8, 74.8)),
+]:
+    with pdf.open(filename) as doc:
+        assert len(doc) == 1
+        for run, y in zip(spans(doc[0]), ys, strict=True):
+            check(run, font, size, y)
+print("PASS: measured TXT and fontless RTF page, font, size and baselines")
+
+if len(sys.argv) >= 5:
+    with pdf.open(sys.argv[3]) as doc:
+        assert len(doc) == 2
+        for index, first, count, y in [(0, 1, 68, 26.4), (1, 69, 57, 16)]:
+            lines = spans(doc[index])
+            assert len(lines) == count
+            for i, line in enumerate(lines):
+                assert line["text"].startswith(f"{first+i:03d} ")
+                check(line, "Courier", 10.4, y + 11.2 * i)
+    with pdf.open(sys.argv[4]) as doc:
+        assert len(doc) == 1
+        first, second, third = spans(doc[0])
+        check(first, "TimesNewRomanPS-BoldMT", 20, 33.6)
+        check(second, "CourierNewPSMT", 8, 46.4, 0xdc1600)
+        check(third, "TimesNewRomanPS-ItalicMT", 10.4, 59.6, 0xdc1600)
+    print("PASS: all 125 TXT positions across two pages and RTF font, color and size changes")
+
+if len(sys.argv) >= 6:
+    with pdf.open(sys.argv[5]) as doc:
+        assert len(doc) == 1
+        runs = spans(doc[0])
+        assert len(runs) == 16
+        for group, (font, size, color, first, step) in enumerate([
+            ("TimesNewRomanPS-BoldMT", 20, 0, 33.6, 24.8),
+            ("CourierNewPSMT", 8, 0xdc1600, 120.8, 10.4),
+            ("TimesNewRomanPS-ItalicMT", 10.4, 0xdc1600, 165.2, 12.8),
+            ("Helvetica", 9.6, 0, 216, 12),
+        ]):
+            for i in range(4):
+                check(runs[group * 4 + i], font, size, first + i * step, color)
+    print("PASS: 16 repeated rich text lines retain their font, size, color, baseline and spacing")
+
+if len(sys.argv) >= 7:
+    with pdf.open(sys.argv[6]) as doc:
+        first, second = spans(doc[0])
+        check(first, "TimesNewRomanPS-BoldMT", 9.6, 74.4, left=61.6)
+        check(second, "TimesNewRomanPSMT", 9.6, 86, left=61.6)
+        assert all(not spans(page) for page in list(doc)[1:])
+    print("PASS: measured DOCX font, margins, size and baseline positions")
+PY
+fi
