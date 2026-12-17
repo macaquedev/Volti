@@ -151,10 +151,7 @@ final class LinkedTrack {
             error = CocoaError(.fileReadNoPermission).localizedDescription
             return
         }
-        if let owner = Self.musicOwner {
-            owner.pause()
-            owner.recordingTurns = false
-        }
+        Self.musicOwner?.pauseAndEndRecording()
         Self.musicOwner = self
         let player = MPMusicPlayerController.systemMusicPlayer
         generation += 1
@@ -205,6 +202,12 @@ final class LinkedTrack {
             engine.pause()
             playing = false
         }
+    }
+
+    /// A transient pause during a seek must keep recording page turns.
+    func pauseAndEndRecording() {
+        pause()
+        recordingTurns = false
     }
 
     func seek(_ value: Double) {
@@ -262,8 +265,7 @@ final class LinkedTrack {
             }
         } else {
             guard engine.isRunning else {
-                pause()
-                recordingTurns = false
+                pauseAndEndRecording()
                 return nil
             }
             if let page = startingPage() { return page }

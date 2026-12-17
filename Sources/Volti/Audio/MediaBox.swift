@@ -72,8 +72,7 @@ struct MediaBox: View {
         }
         .onChange(of: scenePhase) {
             if scenePhase != .active, let player, player.recordingTurns {
-                player.pause()
-                player.recordingTurns = false
+                player.pauseAndEndRecording()
             }
         }
         .onDisappear { releasePlayer() }
@@ -102,8 +101,7 @@ struct MediaBox: View {
 
     private func releasePlayer() {
         guard let player else { return }
-        player.pause()
-        player.recordingTurns = false
+        player.pauseAndEndRecording()
         if shell.linkedTrack === player { shell.linkedTrack = nil }
         self.player = nil
     }
