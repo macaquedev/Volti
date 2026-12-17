@@ -38,6 +38,10 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     private let shapePreview = CAShapeLayer()
     weak var ruler: AnnotationRuler?
     private let ruledPen = StrokeTracker()
+    private let fingerPen = StrokeTracker()
+    private var variation = VariableWidth.off
+    private var fingerStroke: FingerStroke?
+    private var fingerOutline = CGMutablePath()
     private var guide: RulerGeometry.Stroke?
     private var guidedPoints: [CGPoint] = []
     private var isLoading = false
@@ -101,6 +105,12 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         eraseTracker.onCancelled = { [weak self] in self?.cancelErasing() }
         canvas.addGestureRecognizer(eraseTracker)
 
+        fingerPen.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+        fingerPen.onSamples = { [weak self] in self?.addFingerSamples($0) }
+        fingerPen.onEnded = { [weak self] in self?.finishFingerStroke() }
+        fingerPen.onCancelled = { [weak self] in self?.cancelFingerStroke() }
+        canvas.addGestureRecognizer(fingerPen)
+
         touchLayer.layer.addSublayer(shapePreview)
 
         pasteOutline.fillColor = nil
@@ -139,6 +149,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         if window == nil {
             staffTask?.cancel()
             staffTask = nil
+            cancelFingerStroke()
             cancelRuledStroke()
             finishInlineEdit()
             commitSelection()
@@ -151,6 +162,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         model.reloadLiveDrawing = { [weak self] in self?.loadDrawing() }
         model.liveEditsAreSettled = { [weak self] in self?.liveEditsAreSettled == true }
         model.commitLiveEdits = { [weak self] in
+            self?.finishFingerStroke()
             self?.finishInlineEdit()
             return self?.commitSelection() ?? true
         }
@@ -164,6 +176,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
             NotificationCenter.default.addObserver(forName: name, object: canvas.undoManager, queue: nil) { [weak self] _ in
                 MainActor.assumeIsolated {
                     self?.pendingInk = nil
+                    self?.cancelFingerStroke()
                     // Floating copies have their own undo action, including a redo at the last drag position.
                     if self?.selection?.isCopy != true { self?.cancelSelection() }
                 }
@@ -189,7 +202,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         let gesture = canvas.drawingGestureRecognizer.state
         guard window != nil, model.editingPage == page, model.activeLayerID == layerID,
               !isLoading, gesture != .began, gesture != .changed, pendingInk == nil,
-              erasePath == nil, guide == nil, shapePreview.path == nil, pendingPDFAction == nil,
+              erasePath == nil, guide == nil, fingerStroke == nil, shapePreview.path == nil, pendingPDFAction == nil,
               dragStartOffset == nil, selection?.hasChanges != true,
               !textBoxes.values.contains(where: { $0.hasPendingEdit }) else { return false }
         // An unchanged lasso temporarily removes its strokes from the canvas.
@@ -243,9 +256,10 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         pencilHover.hide()
         removeLassoPopup()
         guard commitSelection() else { return }
+        cancelFingerStroke()
         cancelRuledStroke()
         prepareStaffPlacement()
-        canvas.drawingPolicy = model.pencilOnly ? .pencilOnly : .anyInput
+        variation = .off
         let pencil = NSNumber(value: UITouch.TouchType.pencil.rawValue)
         let all = [pencil, NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
         eraseTracker.allowedTouchTypes = model.pencilOnly ? [pencil] : all
@@ -267,8 +281,9 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
             switch preset.kind {
             case .pen, .highlighter:
                 // PencilKit's native pen handles pressure and tilt together.
-                let variable = preset.kind == .pen
-                    && UserDefaults.standard.string(forKey: SettingsKeys.variableWidth) != VariableWidth.off.rawValue
+                let setting = UserDefaults.standard.string(forKey: SettingsKeys.variableWidth)
+                variation = setting.flatMap(VariableWidth.init(rawValue:)) ?? .low
+                let variable = preset.kind == .pen && variation != .off
                     && (PencilPreferences.enabled(PencilPreferences.pressure) || PencilPreferences.enabled(PencilPreferences.tilt))
                 canvas.setBrush(color: preset.colour.uiColor, diameter: preset.width, variable: variable)
                 useGuide = model.isRulerActive
@@ -280,6 +295,8 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         canvas.layer.compositingFilter = canvas.tool is PKInkingTool && model.selectedPreset?.overlay == true ? "multiplyBlendMode" : nil
         touchLayer.isUserInteractionEnabled = usesTouchLayer
         canvas.isUserInteractionEnabled = !usesTouchLayer
+        fingerPen.isEnabled = !usesTouchLayer && !model.pencilOnly && variation != .off
+        canvas.setInput(pencilOnly: model.pencilOnly, customFingerInk: fingerPen.isEnabled)
         eraseTracker.isEnabled = model.tool == .eraser
         ruledPen.isEnabled = useGuide
         updateTextBoxes()
@@ -1041,6 +1058,57 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         }
     }
 
+    // MARK: Finger ink
+
+    private func addFingerSamples(_ touches: [UITouch]) {
+        guard let first = touches.first, let preset = model.selectedPreset, bounds.width > 0,
+              canvas.drawingPolicy == .anyInput, fingerPen.isEnabled else {
+            cancelFingerStroke()
+            return
+        }
+        if first.phase == .began {
+            fingerStroke = FingerStroke(width: preset.width, variation: variation, start: first.timestamp)
+        }
+        guard fingerStroke != nil else { return }
+        let inverse = toPage, transform = toView
+        for touch in touches {
+            let point = touch.location(in: self)
+            let previous = fingerStroke?.samples.last
+            fingerStroke?.add(point.applying(inverse), at: touch.timestamp)
+            guard let last = fingerStroke?.samples.last, last.time != previous?.time else { continue }
+            if let previous {
+                let path = CGMutablePath()
+                path.move(to: previous.point.applying(transform))
+                path.addLine(to: point)
+                let diameter = (previous.diameter + last.diameter) * 0.5 * transform.a
+                fingerOutline.addPath(path.copy(strokingWithWidth: diameter, lineCap: .round,
+                                                lineJoin: .round, miterLimit: 1))
+            } else {
+                let radius = last.diameter * transform.a / 2
+                fingerOutline.addEllipse(in: CGRect(origin: point, size: .zero).insetBy(dx: -radius, dy: -radius))
+            }
+        }
+        preview(fingerOutline, colour: preset.colour)
+    }
+
+    private func cancelFingerStroke() {
+        guard fingerStroke != nil else { return }
+        fingerStroke = nil
+        fingerOutline = CGMutablePath()
+        withoutAnimation { shapePreview.path = nil }
+    }
+
+    private func finishFingerStroke() {
+        guard fingerStroke != nil else { return }
+        fingerStroke?.finish()
+        let samples = fingerStroke?.samples ?? []
+        cancelFingerStroke()
+        guard !samples.isEmpty, let preset = model.selectedPreset, window != nil, !isHidden,
+              model.isEditing, model.editingPage == page, model.activeLayerID == layerID else { return }
+        let points = samples.map { strokePoint($0.point, time: $0.time, diameter: $0.diameter) }
+        appendInk(PKStrokePath(controlPoints: points, creationDate: Date()), preset: preset)
+    }
+
     // MARK: Ruled ink
 
     private func startRuledStroke(at point: CGPoint) {
@@ -1070,8 +1138,12 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         defer { cancelRuledStroke() }
         guard guide != nil, !guidedPoints.isEmpty, let preset = model.selectedPreset, !isHidden,
               model.isEditing, model.editingPage == page, model.activeLayerID == layerID else { return }
+        appendInk(strokePath(guidedPoints, diameter: preset.width), preset: preset)
+    }
+
+    private func appendInk(_ path: PKStrokePath, preset: AnnotationPreset) {
         let ink = PKInk(preset.overlay ? .monoline : .pen, color: preset.colour.uiColor)
-        append([PKStroke(ink: ink, path: strokePath(guidedPoints, diameter: preset.width), transform: toView)])
+        append([PKStroke(ink: ink, path: path, transform: toView)])
     }
 
     private func previewStrokes(_ strokes: [ShapeStroke], colour: RGBA) {
@@ -1092,12 +1164,15 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         }
     }
 
-    private func strokePath(_ outline: [CGPoint], diameter: CGFloat) -> PKStrokePath {
+    private func strokePoint(_ location: CGPoint, time: TimeInterval, diameter: CGFloat) -> PKStrokePoint {
         let size = BrushSize.pointSize(forDiameter: diameter)
+        return PKStrokePoint(location: location, timeOffset: time,
+                             size: CGSize(width: size, height: size), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+    }
+
+    private func strokePath(_ outline: [CGPoint], diameter: CGFloat) -> PKStrokePath {
         let points = outline.enumerated().map { index, location in
-            PKStrokePoint(
-                location: location, timeOffset: TimeInterval(index) * 0.01,
-                size: CGSize(width: size, height: size), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+            strokePoint(location, time: TimeInterval(index) * 0.01, diameter: diameter)
         }
         return PKStrokePath(controlPoints: points, creationDate: Date())
     }

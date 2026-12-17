@@ -10,6 +10,20 @@ final class BrushCanvas: PKCanvasView {
 
     private var fixed: PKInkingTool?
     private var pressure: PKInkingTool?
+    private var customFingerInk = false
+
+    /// PencilKit continues to receive the Pencil and pointer. The timed
+    /// finger tracker must be the sole producer of direct-touch ink.
+    func setInput(pencilOnly: Bool, customFingerInk: Bool? = nil) {
+        if let customFingerInk { self.customFingerInk = customFingerInk }
+        drawingPolicy = pencilOnly ? .pencilOnly : .anyInput
+        var types: [UITouch.TouchType] = [.pencil]
+        if !pencilOnly {
+            types.append(.indirectPointer)
+            if !self.customFingerInk { types.append(.direct) }
+        }
+        drawingGestureRecognizer.allowedTouchTypes = types.map { NSNumber(value: $0.rawValue) }
+    }
 
     func setBrush(color: UIColor, diameter: CGFloat, variable: Bool) {
         let fixed = PKInkingTool(.monoline, color: color, width: diameter / 2)

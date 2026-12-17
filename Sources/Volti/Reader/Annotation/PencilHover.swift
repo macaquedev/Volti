@@ -58,7 +58,7 @@ final class PencilHover: NSObject, UIGestureRecognizerDelegate {
     func hide() {
         guard !indicator.isHidden else { return }
         indicator.isHidden = true
-        canvas?.drawingPolicy = model.pencilOnly ? .pencilOnly : .anyInput
+        canvas?.setInput(pencilOnly: model.pencilOnly)
     }
 
     @objc private func track(_ gesture: UIHoverGestureRecognizer) {
@@ -66,7 +66,7 @@ final class PencilHover: NSObject, UIGestureRecognizerDelegate {
               let pen = model.selectedPreset, pen.kind == .pen || pen.kind == .highlighter,
               PencilPreferences.enabled(PencilPreferences.hover) else { hide(); return }
         if indicator.isHidden {
-            canvas.drawingPolicy = .pencilOnly
+            canvas.setInput(pencilOnly: true)
             indicator.isHidden = false
         }
         indicator.bounds.size = CGSize(width: pen.width, height: pen.width)

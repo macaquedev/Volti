@@ -68,12 +68,6 @@ enum FlipScope: String, CaseIterable {
     }
 }
 
-enum VariableWidth: String, CaseIterable {
-    case off, low, medium, high
-
-    var title: String { rawValue.capitalized }
-}
-
 enum Restrictions {
     static var anyEnabled: Bool {
         [SettingsKeys.restrictDeleting, SettingsKeys.restrictMetadata, SettingsKeys.restrictSettings]

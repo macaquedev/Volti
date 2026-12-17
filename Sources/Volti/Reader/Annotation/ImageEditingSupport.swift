@@ -23,6 +23,8 @@ final class AnnotationPan: UIPanGestureRecognizer {
 final class StrokeTracker: UIGestureRecognizer, UIGestureRecognizerDelegate {
     var onBegan: (CGPoint) -> Void = { _ in }
     var onMoved: ([CGPoint]) -> Void = { _ in }
+    /// The speed-sensitive brush needs the original timestamp of each sample.
+    var onSamples: (([UITouch]) -> Void)?
     var onEnded: () -> Void = {}
     var onCancelled: () -> Void = {}
     private var tracked: UITouch?
@@ -44,17 +46,20 @@ final class StrokeTracker: UIGestureRecognizer, UIGestureRecognizerDelegate {
         tracked = touch
         state = .began
         onBegan(touch.location(in: view))
+        onSamples?([touch])
     }
 
     override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let tracked, touches.contains(tracked) else { return }
         let samples = event.coalescedTouches(for: tracked) ?? [tracked]
         state = .changed
-        onMoved(samples.map { $0.location(in: view) })
+        if let onSamples { onSamples(samples) }
+        else { onMoved(samples.map { $0.location(in: view) }) }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {
         guard let tracked, touches.contains(tracked) else { return }
+        onSamples?([tracked])
         state = .ended
         onEnded()
     }

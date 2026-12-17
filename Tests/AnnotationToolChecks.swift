@@ -2,6 +2,50 @@ import Foundation
 
 @main
 struct AnnotationToolChecks {
+    private static func checkFingerWidths() {
+        // Timed 700 pt drags over white paper on a 1024 pt, 2x iPad.
+        let scale = 1024 / AnnotationSpace.width
+        let times = [0.10, 0.16, 0.26, 0.39, 0.62, 1.2, 2.2]
+        func check(_ dial: Double, _ variation: VariableWidth, _ pixels: [Double]) {
+            precondition(times.count == pixels.count)
+            for (duration, expected) in zip(times, pixels) {
+                var stroke = FingerStroke(width: BrushSize.width(dial), variation: variation, start: 0)
+                stroke.add(.zero, at: 0)
+                stroke.add(CGPoint(x: 700 / scale, y: 0), at: duration)
+                let actual = stroke.samples[1].diameter * scale * 2
+                precondition(abs(actual - expected) < 1.5)
+            }
+        }
+        check(28, .off, Array(repeating: 16, count: times.count))
+        check(28, .low, [19.77, 19.86, 18.92, 17.90, 17.18, 16.78, 16.56])
+        check(59, .low, [37.9, 36.8, 34.9, 33.9, 33.2, 32.6, 32.3])
+        check(3, .low, [3.67, 3.70, 3.71, 3.71, 3.71, 3.48, 3.45])
+        for setting in [VariableWidth.medium, .high] {
+            check(28, setting, [30.12, 25.65, 21.84, 19.81, 18.36, 17.56, 17.12])
+            check(3, setting, [5.75, 5.84, 5.87, 5.87, 5.03, 3.96, 3.78])
+        }
+        var line = FingerStroke(width: BrushSize.width(28), variation: .high, start: 8)
+        precondition(abs(line.width * scale - 8) < 0.001)
+        line.add(.zero, at: 7)
+        line.add(.zero, at: .infinity)
+        line.add(.zero, at: 8)
+        line.add(CGPoint(x: 100, y: 0), at: 8.025)
+        line.add(CGPoint(x: 101, y: 0), at: 8.025)
+        line.add(CGPoint(x: 101, y: 0), at: 8.02)
+        line.add(CGPoint(x: 100, y: 0), at: 8.03)
+        line.add(CGPoint(x: 101, y: 0), at: 8.04)
+        line.finish()
+        let samples = line.samples
+        precondition(samples.count == 4 && samples[0].diameter == line.width && samples[3].diameter == line.width)
+        precondition(samples[1].diameter > 12 && samples[2].diameter < 9)
+        precondition(samples[3].point == samples[2].point && samples[3].time > samples[2].time)
+        var dot = FingerStroke(width: 2, variation: .low, start: 0)
+        dot.add(.zero, at: 0)
+        dot.finish()
+        precondition(dot.samples.map(\.diameter) == [dot.width, dot.width])
+        print("PASS: timed finger ink, speed limits, taps, release and repeated events")
+    }
+
     private static func checkStampScale() {
         // Half-note ink heights on the 2048 pixel reference sheet.
         for (dial, measured) in [(1.0, 37.0), (10, 53), (20, 67), (40, 94), (50, 108), (80, 153), (100, 180)] {
@@ -84,6 +128,7 @@ struct AnnotationToolChecks {
     static func main() {
         RulerGeometryChecks.run()
         checkStampScale()
+        checkFingerWidths()
         checkSelectionAdjustments()
         let suite = UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
