@@ -1,11 +1,5 @@
 import Foundation
 
-extension PDFSerializer {
-    static func matrix(_ values: [Double]) -> String {
-        values.map { format(($0 * 1_000_000).rounded() / 1_000_000) }.joined(separator: " ")
-    }
-}
-
 /// An annotation to write, in Volti page space (`AnnotationSpace.width` wide, y down).
 struct PDFAnnotationDraft: Sendable {
     enum Subtype: String, Sendable {

@@ -57,7 +57,7 @@ struct PDFExportLayout {
         let box = page.geometry.box
         if let content = dictionary["Contents"], content != .null {
             let streams = file.resolve(content).array ?? [content]
-            let cm = [scale, 0, 0, scale, dx, dy].map(PDFSerializer.format).joined(separator: " ")
+            let cm = PDFSerializer.matrix([scale, 0, 0, scale, dx, dy])
             let clip = [box.minX, box.minY, box.width, box.height].map { PDFSerializer.format($0) }.joined(separator: " ")
             let prefix = Data("q \(cm) cm \(clip) re W n\n".utf8)
             let begin = update.addStream(PDFDictionary(), data: prefix)
@@ -96,17 +96,39 @@ struct PDFExportLayout {
             })
         }
         if scale != 1 {
-            if file.resolve(source["Subtype"]).name == "FreeText", let appearance = file.resolve(source["DA"]).stringData,
+            let subtype = file.resolve(source["Subtype"]).name
+            if subtype == "Line" {
+                // Leader lengths, extension, gap and caption offset are relative
+                // distances. Editors regenerate the appearance from these and L.
+                for key in ["LL", "LLE", "LLO"] {
+                    if let length = file.resolve(source[key]).double {
+                        result[key] = .rounded(.number(length * scale))
+                    }
+                }
+                if let offset = file.resolve(source["CO"]).array { result["CO"] = convert(offset, translate: false) }
+            }
+            if subtype == "FreeText", let appearance = file.resolve(source["DA"]).stringData,
                let adjusted = scaledTextAppearance(appearance) {
                 result["DA"] = .string(adjusted)
             }
-            for key in ["Border", "RD"] {
-                if let widths = file.resolve(source[key]).array { result[key] = convert(widths, translate: false) }
+            if let margins = file.resolve(source["RD"]).array { result["RD"] = convert(margins, translate: false) }
+            // Keep the editable dash lengths in step with the scaled appearance.
+            // A legacy Border stores the pattern after its radii and width.
+            if var widths = file.resolve(source["Border"]).array {
+                if widths.count == 4, let pattern = file.resolve(widths[3]).array {
+                    widths[3] = convert(pattern, translate: false)
+                }
+                result["Border"] = convert(widths, translate: false)
             }
-            if var border = file.resolve(source["BS"]).dictionary,
-               let width = file.resolve(border["W"]).double {
-                border["W"] = .rounded(.number(width * scale))
-                result["BS"] = .dictionary(border)
+            if let original = file.resolve(source["BS"]).dictionary {
+                var border = original
+                if let width = file.resolve(border["W"]).double {
+                    border["W"] = .rounded(.number(width * scale))
+                }
+                if let pattern = file.resolve(border["D"]).array {
+                    border["D"] = convert(pattern, translate: false)
+                }
+                if border != original { result["BS"] = .dictionary(border) }
             }
         }
         return result

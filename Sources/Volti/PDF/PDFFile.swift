@@ -374,8 +374,8 @@ final class PDFFile {
             }
         } else {
             let geometry = PDFPageGeometry(
-                mediaBox: Self.rect(inheritable["MediaBox"].map { resolve($0) }),
-                cropBox: Self.rect(inheritable["CropBox"].map { resolve($0) }),
+                mediaBox: rect(inheritable["MediaBox"]),
+                cropBox: rect(inheritable["CropBox"]),
                 rotation: resolve(inheritable["Rotate"]).integer ?? 0)
             var leaf = node
             // Moving pages into a new tree must carry the inherited page attributes along.
@@ -384,8 +384,10 @@ final class PDFFile {
         }
     }
 
-    private static func rect(_ value: PDFValue?) -> CGRect? {
-        guard let numbers = value?.array?.compactMap(\.double), numbers.count == 4 else { return nil }
+    private func rect(_ value: PDFValue?) -> CGRect? {
+        guard let entries = resolve(value).array, entries.count == 4 else { return nil }
+        let numbers = entries.compactMap { resolve($0).double }
+        guard numbers.count == 4 else { return nil }
         return CGRect(x: min(numbers[0], numbers[2]), y: min(numbers[1], numbers[3]),
                       width: abs(numbers[2] - numbers[0]), height: abs(numbers[3] - numbers[1]))
     }

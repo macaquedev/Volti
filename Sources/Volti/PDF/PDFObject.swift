@@ -166,13 +166,21 @@ enum PDFSerializer {
         }
     }
 
-    static func format(_ number: Double) -> String {
+    static func format(_ number: Double) -> String { format(number, precision: 4) }
+
+    private static func format(_ number: Double, precision: Int) -> String {
         guard number.isFinite else { return "0" }
         if number == number.rounded(), abs(number) < 1e15 { return String(Int(number)) }
-        var text = String(format: "%.4f", number)
+        var text = String(format: "%.*f", precision, number)
         while text.hasSuffix("0") { text.removeLast() }
         if text.hasSuffix(".") { text.removeLast() }
         return text == "-0" ? "0" : text
+    }
+
+    // A small coefficient error is multiplied by the page-space coordinate.
+    // Offset MediaBoxes can otherwise move the page away from its annotations.
+    static func matrix(_ values: [Double]) -> String {
+        values.map { format($0, precision: 8) }.joined(separator: " ")
     }
 
     private static func writeName(_ name: String, to output: inout Data) {

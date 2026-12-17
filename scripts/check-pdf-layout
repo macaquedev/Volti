@@ -34,6 +34,9 @@ def fixture(path):
     with pdf.open() as doc:
         for index, (w, h, rotation) in enumerate(PAGES):
             page = doc.new_page(width=w, height=h)
+            # An offset MediaBox magnifies rounding of the placement matrix.
+            if index == 1:
+                page.set_mediabox(pdf.Rect(-120000, -120000, w - 120000, h - 120000))
             page.draw_rect((12, 12, w - 12, h - 12), width=1, color=(.1, .2, .4))
             page.insert_text((58, 64), f"Page {index+1}    {w} x {h}    Rotation {rotation}", fontsize=13)
             for y in range(108, 493, 96):
@@ -44,8 +47,12 @@ def fixture(path):
             page.set_rotation(rotation)
             ink = page.add_ink_annot([[(75, 320), (230, 320), (230, 385)]])
             ink.set_colors(stroke=(0, 0, 1))
-            ink.set_border(width=9)
+            ink.set_border(width=9, dashes=[42, 16] if index in (4, 8) else None)
             ink.update()
+            if index == 8:
+                # Older editors store the dash pattern inside Border instead of BS/D.
+                doc.xref_set_key(ink.xref, "BS", "null")
+                doc.xref_set_key(ink.xref, "Border", "[0 0 9 [42 16]]")
             doc.xref_set_key(ink.xref, "NM", f"(source-{index})")
             text = page.add_freetext_annot((80, 510, 250, 545), "A tempo", fontname="Cour", fontsize=16)
             doc.xref_set_key(text.xref, "NM", f"(volti:33:{index}:text)")
@@ -53,8 +60,24 @@ def fixture(path):
                 subtype = doc.get_new_xref()
                 doc.update_object(subtype, "/FreeText")
                 doc.xref_set_key(text.xref, "Subtype", f"{subtype} 0 R")
+            if index in (4, 7, 8):
+                # Leader lengths and caption offsets are distances, including on a
+                # cropped or rotated page. Regeneration must preserve the entire line.
+                line = page.add_line_annot((80, 230), (260, 230))
+                line.set_border(width=4)
+                for key, value in {"LL": "88", "LLE": "9", "LLO": "12", "CO": "[10 -15]"}.items():
+                    doc.xref_set_key(line.xref, key, value)
+                doc.xref_set_key(line.xref, "NM", f"(leader-{index})")
+                line.update()
             highlight = page.add_highlight_annot(pdf.Rect(80, 430, 270, 454))
             doc.xref_set_key(highlight.xref, "NM", f"(highlight-{index})")
+        # Both the page box and individual coordinates can be indirect.
+        for i, key, values in [(4, "MediaBox", (0, 0, 400, 950)), (8, "CropBox", (30, 52, 570, 752))]:
+            x0, y0, x1, y1 = values
+            top, box = doc.get_new_xref(), doc.get_new_xref()
+            doc.update_object(top, str(y1))
+            doc.update_object(box, f"[{x0} {y0} {x1} {top} 0 R]")
+            doc.xref_set_key(doc[i].xref, key, f"{box} 0 R")
         doc.save(path, garbage=4, deflate=True)
 
 
@@ -116,10 +139,25 @@ def check_annotations(before, after, transform, mode):
             size = float(appearance[appearance.index("Tf") - 1])
             assert abs(size - 16 * transform.a) < .01, (context, size, transform.a)
             continue
+        if source.type[1] == "Line":
+            expected = result.rect
+            result.set_colors(stroke=(0, 1, 0))
+            result.update()
+            near(result.rect, expected, context + " regenerated line leaders")
+            offsets = after.parent.xref_get_key(result.xref, "CO")[1]
+            near(list(map(float, offsets.strip("[]").split())), [10 * transform.a, -15 * transform.a],
+                 context + " caption offset")
         ink = source.type[1] == "Ink"
         if ink:
             expected_width = source.border["width"] * transform.a
             assert abs(result.border["width"] - expected_width) < .01, (context, result.border, expected_width)
+            if i in (4, 8):
+                assert tuple(source.border["dashes"]) == (42, 16), context
+                # An editor regenerates AP from scaled dictionary values. MuPDF
+                # returns rounded integers for dash lengths even for real operands.
+                result.update()
+                near(result.border["dashes"], [v * transform.a for v in source.border["dashes"]],
+                     context + " regenerated dashes")
         old = source.vertices[0] if ink else source.vertices
         new = result.vertices[0] if ink else result.vertices
         for a, b in zip(old, new, strict=True):
