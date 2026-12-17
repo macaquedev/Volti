@@ -34,6 +34,21 @@ enum WordDocumentChecks {
             .replacingOccurrences(of: "Test 4731 Word", with: "Café &amp; 中文</w:t><w:tab/><w:br/><w:t xml:space=\"preserve\"> 𝄞 ")
         let decoded = try WordDocument.read(archive(formatted))
         precondition(decoded.runs.first == .init(text: "Café & 中文\t\n 𝄞 \n", italic: true, pointSize: 17.5))
+        // Equivalent XML prefixes must preserve page geometry and formatting.
+        let renamed = formatted.replacingOccurrences(of: "w:", with: "doc:")
+            .replacingOccurrences(of: "xmlns:w=", with: "xmlns:doc=")
+        let aliased = try WordDocument.read(archive(renamed))
+        precondition(aliased == decoded)
+        let alias = #"xmlns:a="http://schemas.openxmlformats.org/wordprocessingml/2006/main""#
+        let mixed = fixture.replacingOccurrences(of: "<w:b/>", with: #"<w:b \#(alias) a:val="false"/>"#)
+        let regular = try WordDocument.read(archive(mixed))
+        precondition(regular.runs.first?.bold == false)
+        let scoped = fixture.replacingOccurrences(of: "<w:rPr><w:b/>", with:
+            #"<w:rPr \#(alias)><w:b xmlns:a="urn:other" a:val="false"/><w:i a:val="false"/>"#)
+        let restored = try WordDocument.read(archive(scoped))
+        precondition(restored == expected)
+        let pageBreak = fixture.replacingOccurrences(of: "<w:t>Cue", with: #"<w:br \#(alias) a:type="page"/><w:t>Cue"#)
+        try reject(archive(pageBreak))
         for invalid in [
             Data(), Data(repeating: 0, count: 2 * 1024 * 1024 + 1), data.dropLast(),
             archive(extra: "word/document.xml"), archive(extra: "../notes"), archive(extra: "WORD/document.xml"),

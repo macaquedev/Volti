@@ -130,6 +130,7 @@ private final class WordReader: NSObject, XMLParserDelegate {
     private var part: WordPart = .types
     private var foundPart = false
     private var stack: [String] = []
+    private var wordPrefixes: [String: [Bool]] = [:]
     private var elements = 0
     private var failed = false
     private var paragraph = false
@@ -146,12 +147,24 @@ private final class WordReader: NSObject, XMLParserDelegate {
         foundPart = false
         let parser = XMLParser(data: data)
         parser.shouldProcessNamespaces = true
+        parser.shouldReportNamespacePrefixes = part == .document
         parser.shouldResolveExternalEntities = false
         parser.externalEntityResolvingPolicy = .never
         parser.delegate = self
         let success = parser.parse()
         try Task.checkCancellation()
         guard success, !failed, parser.parserError == nil, foundPart, stack.isEmpty else { throw invalidWordDocument }
+    }
+
+    // XMLParser resolves element names but leaves attribute names qualified.
+    // A Word prefix can be renamed or temporarily rebound inside a paragraph.
+    func parser(_ parser: XMLParser, didStartMappingPrefix prefix: String, toURI uri: String) {
+        wordPrefixes[prefix, default: []].append(uri == WordPart.document.namespace)
+    }
+
+    func parser(_ parser: XMLParser, didEndMappingPrefix prefix: String) {
+        _ = wordPrefixes[prefix]?.popLast()
+        if wordPrefixes[prefix]?.isEmpty == true { wordPrefixes[prefix] = nil }
     }
 
     private func reject(_ parser: XMLParser) {
@@ -187,6 +200,14 @@ private final class WordReader: NSObject, XMLParserDelegate {
                 foundPart = true
             }
         case .document:
+            func attribute(_ local: String) -> String? {
+                let suffix = ":" + local
+                for (key, value) in a where key.hasSuffix(suffix) {
+                    let prefix = String(key.dropLast(suffix.count))
+                    if wordPrefixes[prefix]?.last == true { return value }
+                }
+                return nil
+            }
             // Only direct text runs. Unknown children (including images, fields,
             // links, headers, footers, tables and revisions) must never disappear.
             switch (parent, name) {
@@ -201,23 +222,23 @@ private final class WordReader: NSObject, XMLParserDelegate {
             case ("p", "r"): current = .init()
             case ("r", "rPr") where current.text.isEmpty: break
             case ("r", "tab"): append("\t", parser)
-            case ("r", "br") where a["w:type"] == nil || a["w:type"] == "textWrapping", ("r", "cr"):
+            case ("r", "br") where attribute("type") == nil || attribute("type") == "textWrapping", ("r", "cr"):
                 append("\n", parser)
             case ("rPr", "b"), ("rPr", "i"):
-                let value = a["w:val"] ?? "true"
+                let value = attribute("val") ?? "true"
                 guard ["true", "false", "1", "0", "on", "off"].contains(value) else { return reject(parser) }
                 let enabled = ["true", "1", "on"].contains(value)
                 if name == "b" { current.bold = enabled } else { current.italic = enabled }
             case ("rPr", "sz"):
-                guard let size = Int(a["w:val"] ?? ""), (2...288).contains(size) else { return reject(parser) }
+                guard let size = Int(attribute("val") ?? ""), (2...288).contains(size) else { return reject(parser) }
                 current.pointSize = Double(size) / 2
             case ("rPr", "rFonts"):
-                guard a["w:ascii"] == "Times New Roman", a.values.allSatisfy({ $0 == "Times New Roman" })
+                guard attribute("ascii") == "Times New Roman", a.values.allSatisfy({ $0 == "Times New Roman" })
                 else { return reject(parser) }
             case ("body", "sectPr") where !section: section = true
-            case ("sectPr", "pgSz") where a["w:w"] == "12240" && a["w:h"] == "15840": break
+            case ("sectPr", "pgSz") where attribute("w") == "12240" && attribute("h") == "15840": break
             case ("sectPr", "pgMar"):
-                guard ["top", "bottom", "left", "right"].allSatisfy({ a["w:" + $0] == "1440" })
+                guard ["top", "bottom", "left", "right"].allSatisfy({ attribute($0) == "1440" })
                 else { return reject(parser) }
             default: reject(parser)
             }
