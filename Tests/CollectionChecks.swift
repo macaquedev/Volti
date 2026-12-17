@@ -315,7 +315,7 @@ private func checkSetlistWrites(in db: DatabaseQueue) async throws {
     print("PASS: atomic mixed paste and editor save, duplicate scores, stable IDs, stale items and rollback")
 }
 
-try await checkBookmarkSaves(in: db)
+try await checkBookmarkSaves()
 try await checkSetlistActions(in: db)
 
 private func checkSetlistActions(in db: DatabaseQueue) async throws {

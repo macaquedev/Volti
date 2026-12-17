@@ -2,11 +2,13 @@ import Foundation
 import GRDB
 
 @MainActor
-func checkBookmarkSaves(in db: DatabaseQueue) async throws {
+func checkBookmarkSaves() async throws {
     try await checkOutlineImport()
-    let store = CollectionsStore(dbQueue: db)
     let score = Score(id: 1, filename: "Draft.pdf", title: "Draft", pageCount: 5, addedAt: .now,
                       lastPage: 0, sha256: "draft", fileSize: 1, modifiedAt: .now)
+    let document = AnnotationDocument(scoreID: 1, sha256: score.sha256, addedAt: score.addedAt)
+    let db = try await bookmarkDatabase(for: document)
+    let store = CollectionsStore(dbQueue: db)
     func saved() async throws -> [PageBookmark] {
         try await db.read { try PageBookmark.order(Column("id")).fetchAll($0) }
     }
@@ -123,6 +125,28 @@ func checkBookmarkSaves(in db: DatabaseQueue) async throws {
     edit.title = "Coda"
     edit.fromText = "4"
     edit.endField = "5"
+    // Keep the bookmark row intact and the same physical ID. Only the PDF changes.
+    let add = BookmarkDraft(score: score, pageCount: 5, page: 4)
+    add.selectItem(false)
+    add.title = "Last"
+    for change in ["sha256 = 'replacement'", "addedAt = '2000-01-01 00:00:00.000'", "pageCount = 4"] {
+        try await db.write { try $0.execute(sql: "UPDATE score SET \(change)") }
+        for pending in [add, edit] {
+            let original = pending.existing, end = pending.endPage
+            guard let task = pending.save(in: store, addAnother: true, onSuccess: {
+                preconditionFailure("Saved a draft into a different or shortened PDF")
+            }) else { preconditionFailure("Expected a valid draft before commit") }
+            await task.value
+            let rows = try await saved()
+            precondition(rows == second && pending.saveError != nil && !pending.isSaving)
+            precondition(pending.existing == original && pending.endPage == end)
+        }
+        try await db.write { db in
+            try db.execute(sql: "UPDATE score SET sha256 = ?, addedAt = ?, pageCount = 5",
+                           arguments: [document.sha256, document.addedAt])
+        }
+    }
+    print("PASS: retained Page adds and Item edits reject replaced and shortened PDFs")
     try await submit(edit, another: false, failing: true)
     try await submit(edit, another: false, failing: false)
     let updated = try await saved()
@@ -153,21 +177,26 @@ func checkBookmarkSaves(in db: DatabaseQueue) async throws {
     print("PASS: bookmark Save, + and Edit retain failed drafts, reject duplicate taps and retry once")
 }
 
-private func checkOutlineImport() async throws {
+private func bookmarkDatabase(for document: AnnotationDocument) async throws -> DatabaseQueue {
     let db = try DatabaseQueue()
-    let store = CollectionsStore(dbQueue: db)
-    let document = AnnotationDocument(scoreID: 1, sha256: "original", addedAt: Date(timeIntervalSince1970: 123.456789))
     try await db.write { db in
         try db.execute(sql: """
             CREATE TABLE activeLibrary(singleton INTEGER PRIMARY KEY, libraryID INTEGER NOT NULL);
             CREATE TABLE score(id INTEGER PRIMARY KEY, sha256 TEXT, addedAt DATETIME, pageCount INTEGER,
                                bookmarkID INTEGER, deletedAt DATETIME, missingFilename TEXT);
-            INSERT INTO score(id, sha256, addedAt, pageCount) VALUES (1, 'original', ?, 5)
-            """, arguments: [document.addedAt])
+            INSERT INTO score(id, sha256, addedAt, pageCount) VALUES (?, ?, ?, 5)
+            """, arguments: [document.scoreID, document.sha256, document.addedAt])
     }
     var migrator = DatabaseMigrator()
     CollectionsMigrations.register(in: &migrator)
     try migrator.migrate(db)
+    return db
+}
+
+private func checkOutlineImport() async throws {
+    let document = AnnotationDocument(scoreID: 1, sha256: "original", addedAt: Date(timeIntervalSince1970: 123.456789))
+    let db = try await bookmarkDatabase(for: document)
+    let store = CollectionsStore(dbQueue: db)
     func saved() async throws -> [PageBookmark] {
         try await db.read { try PageBookmark.order(Column("id")).fetchAll($0) }
     }

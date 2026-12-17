@@ -127,6 +127,7 @@ final class BookmarkDraft: Identifiable {
             saveError = "This score is no longer available."
             return nil
         }
+        let document = AnnotationDocument(scoreID: scoreID, sha256: score.sha256, addedAt: score.addedAt)
         let name = trimmedTitle
         let end = endPage
         isSaving = true
@@ -134,11 +135,7 @@ final class BookmarkDraft: Identifiable {
         return Task {
             defer { isSaving = false }
             do {
-                if let bookmark = existing {
-                    try await store.updateBookmark(bookmark, title: name, startPage: start, endPage: end)
-                } else {
-                    try await store.addBookmark(scoreID: scoreID, title: name, startPage: start, endPage: end)
-                }
+                try await store.saveBookmark(existing, for: document, title: name, startPage: start, endPage: end)
             } catch {
                 saveError = error.localizedDescription
                 return

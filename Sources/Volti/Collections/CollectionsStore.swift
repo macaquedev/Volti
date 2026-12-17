@@ -506,12 +506,7 @@ struct CollectionsStore: Sendable {
     }
 
     func addBookmark(scoreID: Int64, title: String, startPage: Int, endPage: Int?) async throws {
-        try await dbQueue.write { db in
-            var bookmark = PageBookmark(
-                id: nil, scoreID: scoreID, title: title, startPage: startPage, endPage: endPage, createdAt: Date())
-            try Self.checkBookmarkRange(bookmark, pageCount: Self.checkBookmarkParent(bookmark.scoreID, in: db))
-            try bookmark.insert(db)
-        }
+        try await writeBookmark(nil, scoreID: scoreID, document: nil, title: title, startPage: startPage, endPage: endPage)
     }
 
     private static func currentBookmarkIDs(_ bookmarks: [PageBookmark], in db: Database) throws -> [Int64] {
@@ -586,17 +581,36 @@ struct CollectionsStore: Sendable {
     }
 
     func updateBookmark(_ original: PageBookmark, title: String, startPage: Int, endPage: Int?) async throws {
+        try await writeBookmark(original, scoreID: original.scoreID, document: nil,
+                                title: title, startPage: startPage, endPage: endPage)
+    }
+
+    /// A draft describes pages in the physical PDF that was open when editing began.
+    func saveBookmark(_ original: PageBookmark?, for document: AnnotationDocument,
+                      title: String, startPage: Int, endPage: Int?) async throws {
+        try await writeBookmark(original, scoreID: document.scoreID, document: document,
+                                title: title, startPage: startPage, endPage: endPage)
+    }
+
+    private func writeBookmark(_ original: PageBookmark?, scoreID: Int64, document: AnnotationDocument?,
+                               title: String, startPage: Int, endPage: Int?) async throws {
         try await dbQueue.write { db in
-            guard let id = original.id, try PageBookmark.fetchOne(db, key: id) == original else {
-                throw BookmarkError.stale
+            var editing: [Int64] = []
+            if let original {
+                guard original.scoreID == scoreID else { throw BookmarkError.stale }
+                editing = try Self.currentBookmarkIDs([original], in: db)
             }
-            var bookmark = original
-            bookmark.title = title
-            bookmark.startPage = startPage
-            bookmark.endPage = endPage
-            let count = try Self.checkBookmarkParent(bookmark.scoreID, editing: [id], in: db)
+            let count: Int
+            if let document {
+                count = try Self.bookmarkPageCount(for: document, editing: editing, in: db)
+            } else {
+                count = try Self.checkBookmarkParent(scoreID, editing: editing, in: db)
+            }
+            var bookmark = PageBookmark(id: original?.id, scoreID: scoreID, title: title,
+                                        startPage: startPage, endPage: endPage, createdAt: original?.createdAt ?? Date())
             try Self.checkBookmarkRange(bookmark, pageCount: count)
-            try bookmark.update(db)
+            if original == nil { try bookmark.insert(db) }
+            else { try bookmark.update(db) }
         }
     }
 
