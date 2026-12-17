@@ -80,6 +80,16 @@ struct PDFExportChecks {
             export.annotations.append(ink(page: page, y: 100, rgb: [1, 0, 0]))
             export.annotations.append(ink(page: page, y: 200, rgb: [0, 0, 1]))
         }
+        // One partially erased diagonal on the cropped, rotated fourth page.
+        export.annotations.append(PDFAnnotationDraft(
+            subtype: .ink, name: "volti:7:3:split", layerID: 7, page: 3,
+            bounds: CGRect(x: 490, y: 290, width: 300, height: 160),
+            appearance: PDFAppearanceDraft(content: Data(
+                "1 0 1 RG 10 w 1 J 500 300 m 620 360 l 660 380 m 780 440 l S".utf8)),
+            colour: [1, 0, 1], inkList: [
+                [CGPoint(x: 500, y: 300), CGPoint(x: 620, y: 360)],
+                [CGPoint(x: 660, y: 380), CGPoint(x: 780, y: 440)],
+            ], lineWidth: 10))
         export.annotations.append(PDFAnnotationDraft(
             subtype: .freeText, name: "volti:8:0:text", layerID: 8, page: 0,
             bounds: CGRect(x: 110, y: 360, width: 300, height: 60),

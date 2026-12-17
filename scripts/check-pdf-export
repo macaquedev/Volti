@@ -10,6 +10,7 @@ import pymupdf as pdf
 
 ROOT = Path(__file__).resolve().parents[1]
 SWIFT = ROOT / "Sources/Volti"
+SPLIT_ID = "volti:7:3:split"
 
 
 def build(binary, test="PDFExportChecks.swift", extra=()):
@@ -74,8 +75,14 @@ def export(binary, source, output):
     validate(output)
     with pdf.open(source) as before, pdf.open(output) as after:
         old, new = objects(before), objects(after)
-        assert len(new) == len(old) + 10
+        assert len(new) == len(old) + 11
         assert old.items() <= new.items(), "An existing annotation changed"
+        # A preserved dictionary alone does not prove the imported note still paints.
+        original_page = before[0]
+        note = original_page.load_annot("third-party").rect
+        pixels = original_page.get_pixmap(clip=note).samples
+        assert pixels != original_page.get_pixmap(clip=note, annots=False).samples
+        assert pixels == after[0].get_pixmap(clip=note).samples
         old_layers, new_layers = before.get_ocgs(), after.get_ocgs()
         assert len(new_layers) == len(old_layers) + 2
         for ref, properties in old_layers.items():
@@ -100,6 +107,9 @@ def check_geometry(doc):
         assert page.rotation == 90 * i
         scale = page.rect.width / 1000
         ink = [a for a in page.annots() if a.type[1] == "Ink" and layers[a.get_oc()]["name"] == "Fresh ink"]
+        if i == 3:
+            check_split(page, (255, 0, 255))
+            ink = [a for a in ink if a.info["id"] != SPLIT_ID]
         assert len(ink) == 2
         pixels = page.get_pixmap()
         for a, y, rgb in zip(ink, (100, 200), ((1, 0, 0), (0, 0, 1))):
@@ -123,6 +133,22 @@ def check_geometry(doc):
     assert doc.xref_get_key(image, "Filter") == ("name", "/FlateDecode")
     assert doc.xref_stream(image) == bytes([0, 128, 0]) * 256
     return [a.info["id"] for a in page.annots() if a.type[1] == "Ink" and layers[a.get_oc()]["name"] == "Fresh ink"]
+
+
+def check_split(page, rgb):
+    """Check the editor's geometry and visible pixels independently, including the erased gap."""
+    stroke = page.load_annot(SPLIT_ID)
+    assert page.rotation == 270 and stroke.type[1] == "Ink"
+    assert stroke.get_oc() in page.parent.get_layer()["on"]
+    assert [len(span) for span in stroke.vertices] == [2, 2]
+    scale = page.rect.width / 1000
+    for span, expected in zip(stroke.vertices, ((500, 620), (660, 780))):
+        for point, x in zip(span, expected):
+            shown = pdf.Point(point) * page.rotation_matrix
+            assert abs(shown - pdf.Point(x, 50 + x / 2) * scale) < .01, shown
+    pixels = page.get_pixmap()
+    for x, colour in ((560, rgb), (640, (255, 255, 255)), (720, rgb)):
+        assert pixels.pixel(round(x * scale), round((50 + x / 2) * scale)) == colour, x
 
 
 def check_visibility(path):
@@ -170,11 +196,18 @@ def edit(path):
         assert stroke.colors["stroke"] == [0, 1, 0] and stroke.border["width"] == 8
         assert page.get_pixmap().pixel(100, 50) == (0, 255, 0)
         page.delete_annot(page.load_annot(blue))
+        rotated = doc[3]
+        split = rotated.load_annot(SPLIT_ID)
+        split.set_colors(stroke=(0, 1, 0))
+        split.update()
         doc.saveIncr()
     validate(path)
     with pdf.open(path) as doc:
         del after[blue]
-        assert objects(doc) == after
+        edited = objects(doc)
+        assert set(edited) == set(after)
+        assert {name for name in after if edited[name] != after[name]} == {SPLIT_ID}
+        check_split(doc[3], (0, 255, 0))
         page = doc[0]
         assert page.get_pixmap().pixel(100, 100) == (255, 255, 255)
 
@@ -192,6 +225,7 @@ def edit(path):
         page = doc[0]
         stroke = page.load_annot(red)
         stamp = page.load_annot("volti:7:0:stamp")
+        check_split(doc[3], (0, 255, 0))
         assert stamp.rect == moved
         assert stroke.get_oc() == page.load_annot("volti:8:0:text").get_oc()
         assert stroke.get_oc() in doc.get_layer()["off"] and stamp.get_oc() in doc.get_layer()["on"]
@@ -267,7 +301,7 @@ def main():
             edit_like_okular(output)
             assert source.read_bytes() == original, "Source PDF changed during editing or re-export"
             print("PASS", "object streams" if compressed else "xref table",
-                  "additive exports, cropped rotations, layer reassignment, Ink, FreeText and Stamp edits, source preservation")
+                  "additive exports, cropped rotations, split diagonal ink, layer reassignment, Ink, FreeText and Stamp edits, source preservation")
 
 
 if __name__ == "__main__":
