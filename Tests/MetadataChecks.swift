@@ -110,7 +110,56 @@ enum MetadataChecks {
         print("PASS: single and mixed library selections, No Libraries, stable IDs across sorting and changed scores")
     }
 
+    @MainActor private static func checkBatchCategories(_ base: Score) {
+        var first = base
+        first.tags = "Study"
+        first.genres = "Choir"
+        first.labels = "Blue"
+        first.composer = "Composer"
+        var second = first
+        second.id = 23
+        second.title = "Suite"
+        let scores = [first, second]
+        let editor = MetadataEditor(scores: scores, library: LibraryModel())
+        let lists: Set<MetadataField> = [.composers, .genres, .tags, .labels]
+        editor.stepPreview(forward: false, count: scores.count)
+        precondition(editor.previewIndex == 0 && editor.previewScore == first)
+        editor.stepPreview(forward: true, count: scores.count)
+        editor.stepPreview(forward: true, count: scores.count)
+        precondition(editor.previewIndex == 1 && editor.previewScore == second)
+        editor.stepPreview(forward: false, count: scores.count)
+        precondition(editor.previewIndex == 0 && editor.previewScore == first)
+        precondition(editor.adding == lists && editor.applied == lists)
+        precondition(editor.values.composers == "" && editor.values.tags == "" &&
+                     editor.values.genres == "" && editor.values.labels == "")
+        precondition(!editor.hasUnsavedChanges && editor.updatedScores() == scores)
+
+        editor.focus(.tags)
+        editor.edit("Recital", in: .tags)
+        precondition(editor.updatedScores().allSatisfy { $0.tags == "Study, Recital" })
+        editor.toggle(.tags)
+        precondition(editor.updatedScores().allSatisfy { $0.tags == "Recital" })
+        precondition(editor.adding == lists.subtracting([.tags]) && editor.applied == lists)
+        editor.edit("", in: .tags)
+        precondition(editor.updatedScores().allSatisfy { $0.tags == nil && $0.genres == first.genres })
+        editor.focus(.reference)
+        precondition(editor.updatedScores().allSatisfy { $0.tags == nil })
+        editor.toggle(.tags)
+        precondition(!editor.hasUnsavedChanges && editor.updatedScores() == scores)
+        editor.edit("Demo", in: .reference)
+        precondition(editor.updatedScores().allSatisfy { $0.reference == "Demo" && $0.tags == "Study" })
+
+        let single = MetadataEditor(scores: [first], library: LibraryModel())
+        precondition(single.adding.isEmpty && single.applied.isEmpty && single.values.tags == "Study")
+        single.edit("Solo", in: .tags)
+        precondition(single.updatedScores().first?.tags == "Solo" && single.adding.isEmpty)
+        single.toggle(.tags)
+        precondition(!single.hasUnsavedChanges && single.updatedScores() == [first])
+        print("PASS: batch category Add and Replace, empty edits, single-score toggles")
+    }
+
     @MainActor private static func checkMixedItemEdits(_ parent: Score) {
+        checkBatchCategories(parent)
         var score = parent
         score.tags = "Strings,  Strings, strings"
         score.composer = "Score Artist"
@@ -175,7 +224,6 @@ enum MetadataChecks {
         let simultaneous = MetadataEditor(scores: original, library: LibraryModel())
         simultaneous.focus(.tags)
         simultaneous.edit("STRINGS, Strings", in: .tags)
-        simultaneous.toggle(.tags)
         simultaneous.focus(.reference)
         simultaneous.edit("Cue", in: .reference)
         simultaneous.focus(.duration)
@@ -194,7 +242,6 @@ enum MetadataChecks {
         precondition((try? simultaneous.scoresForSaving(parent: nil)) == expectedBatch)
         let repeated = MetadataEditor(scores: expectedBatch, library: LibraryModel())
         repeated.edit("strings", in: .tags)
-        repeated.toggle(.tags)
         precondition(!repeated.hasUnsavedChanges && repeated.updatedScores() == expectedBatch)
         repeated.edit("strings, Flute, flute", in: .tags)
         let added = repeated.updatedScores().map(\.tags)
@@ -202,7 +249,6 @@ enum MetadataChecks {
         // A deliberate Replace on the empty field still clears mixed values.
         batch.toggle(.composers)
         precondition(batch.updatedScores().allSatisfy { $0.composer == nil })
-        batch.toggle(.composers)
         batch.toggle(.composers)
         let longTitle = String(repeating: "🎵/e\u{301}", count: 4096)
         let expected = String(repeating: "🎵e\u{301}", count: 4096)
@@ -652,10 +698,9 @@ enum MetadataChecks {
         precondition(bulk.updatedScores() == [score, other])
         bulk.focus(.tags)
         bulk.values.tags = "Classical"
-        bulk.toggle(.tags)
         precondition(bulk.updatedScores().map(\.tags) == ["Classical", "Brass, Classical"])
         bulk.values.tags = ""
-        precondition(bulk.adding.isEmpty && bulk.applied.isEmpty && !bulk.hasUnsavedChanges)
+        precondition(bulk.adding == [.composers, .genres, .tags, .labels] && !bulk.hasUnsavedChanges)
         print("PASS: Info edits, field order, duration, tempo, keys, CSV, mixed values and overflow")
     }
 

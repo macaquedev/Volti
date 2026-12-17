@@ -78,12 +78,13 @@ struct CircleIconButton: View {
 struct FilledCheckButton: View {
     let label: String
     var isEnabled = true
+    var weight: Font.Weight = .medium
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: "checkmark")
-                .font(.system(size: 22, weight: .medium))
+                .font(.system(size: 22, weight: weight))
                 .foregroundStyle(isEnabled ? Color.white : Theme.panel.disabledLabel)
                 .frame(width: 44, height: 44)
                 .background(isEnabled ? Theme.panel.accent : Theme.panel.control, in: Circle())

@@ -51,6 +51,7 @@ enum MetadataField: String, CaseIterable, Identifiable, Codable {
 
     /// The category picker and batch Add apply to the same list-valued fields.
     var category: FilterCategory? { FilterCategory(rawValue: rawValue) }
+    static let batchLists = Set(allCases.filter { $0.category != nil })
 
     func adjacent(backwards: Bool, in visible: [Self] = Self.allCases) -> Self? {
         let fields = visible.filter {
@@ -82,7 +83,7 @@ enum MetadataField: String, CaseIterable, Identifiable, Codable {
     var symbol: String { descriptor.symbol }
 }
 
-/// Values shown in the editor; for several scores a field starts empty unless they all agree.
+/// A batch shows common scalar values and starts with empty lists for new additions.
 struct MetadataValues: Codable, Equatable {
     var title = ""
     var composers = ""
@@ -117,7 +118,8 @@ struct MetadataValues: Codable, Equatable {
         var merged = MetadataValues(first)
         for score in scores.dropFirst() {
             let other = MetadataValues(score)
-            for field in MetadataField.allCases where field.property.differs(merged, other) {
+            for field in MetadataField.allCases where MetadataField.batchLists.contains(field)
+                || field.property.differs(merged, other) {
                 switch field.property {
                 case .text(let key): merged[keyPath: key] = ""
                 case .scale(let key): merged[keyPath: key] = 0
@@ -247,8 +249,12 @@ final class MetadataEditor {
     var values: MetadataValues {
         didSet { markChangedFields(from: oldValue) }
     }
-    var applied: Set<MetadataField> = []
-    var adding: Set<MetadataField> = []
+    // In a batch the checkmark switches a list from Add to Replace. Only an
+    // explicit Replace can clear that list. Typing never changes its mode.
+    private var replacing: Set<MetadataField> = []
+    private var batchLists: Set<MetadataField> { scores.count > 1 ? MetadataField.batchLists : [] }
+    var applied: Set<MetadataField> { replacing.union(batchLists) }
+    var adding: Set<MetadataField> { batchLists.subtracting(replacing) }
     var itemPages: ItemPageDraft?
     /// Steps through pages of one score, or through the selected scores in a batch.
     var previewIndex: Int
@@ -311,6 +317,12 @@ final class MetadataEditor {
         isSingle ? MetadataField.allCases : MetadataField.allCases.filter { $0 != .title }
     }
 
+    func stepPreview(forward: Bool, count: Int) {
+        let next = previewIndex + (forward ? 1 : -1)
+        guard next >= 0 && next < count else { return }
+        previewIndex = next
+    }
+
     func setAudioTracks(_ selection: [ScoreTrack]) {
         guard isSingle else { return }
         var seen = Set<ScoreTrack>()
@@ -339,18 +351,11 @@ final class MetadataEditor {
     }
 
     func toggle(_ field: MetadataField) {
-        if !applied.contains(field) {
-            applied.insert(field)
-        } else if !isSingle, field.category != nil, !adding.contains(field) {
-            adding.insert(field)
-        } else {
-            applied.remove(field)
-            adding.remove(field)
-        }
+        if !replacing.insert(field).inserted { replacing.remove(field) }
     }
 
     private func markChangedFields(from old: MetadataValues) {
-        for field in MetadataField.allCases where field.property.differs(old, values) {
+        for field in MetadataField.allCases where !batchLists.contains(field) && field.property.differs(old, values) {
             // A mixed text field displays an empty placeholder. Typing only
             // whitespace must not implicitly select Replace and clear every score.
             let restoredBlank: Bool
@@ -360,10 +365,9 @@ final class MetadataEditor {
                 restoredBlank = false
             }
             if !restoredBlank && field.property.differs(original, values) {
-                applied.insert(field)
+                replacing.insert(field)
             } else {
-                applied.remove(field)
-                adding.remove(field)
+                replacing.remove(field)
             }
         }
     }
@@ -388,7 +392,7 @@ final class MetadataEditor {
         if let old = focusedField {
             let enabled = applied.contains(old)
             values = committedValues()
-            if !enabled { applied.remove(old) }
+            if !enabled { replacing.remove(old) }
         }
         focusedField = field
         if let field, case .text(let key) = field.property {
@@ -410,7 +414,8 @@ final class MetadataEditor {
     func updatedScores() -> [Score] {
         let committed = committedValues()
         var fields = applied
-        if let field = focusedField, field.property.differs(values, committed), !field.property.differs(original, committed) {
+        if let field = focusedField, !batchLists.contains(field),
+           field.property.differs(values, committed), !field.property.differs(original, committed) {
             // Restoring a mixed, empty field must not clear all the selected scores.
             fields.remove(field)
         }

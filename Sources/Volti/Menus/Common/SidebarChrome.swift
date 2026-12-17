@@ -342,12 +342,13 @@ struct GlassIcon: View {
     let label: String
     let identifier: String
     var size: CGFloat = 46
+    var iconSize: CGFloat = 21
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: symbol)
-                .font(.system(size: 21))
+                .font(.system(size: iconSize))
                 .foregroundStyle(Theme.panel.primaryText)
                 .frame(width: size, height: size)
                 .contentShape(Rectangle())
@@ -363,11 +364,12 @@ struct GlassCircleButton: View {
     let label: String
     let identifier: String
     var size: CGFloat = 50
+    var iconSize: CGFloat = 21
     var selected = false
     let action: () -> Void
 
     var body: some View {
-        GlassIcon(symbol: symbol, label: label, identifier: identifier, size: size, action: action)
+        GlassIcon(symbol: symbol, label: label, identifier: identifier, size: size, iconSize: iconSize, action: action)
             .background {
                 Circle()
                     .fill(selected ? Theme.panel.accent : Color.clear)

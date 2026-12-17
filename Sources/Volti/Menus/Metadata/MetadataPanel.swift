@@ -108,7 +108,7 @@ struct MetadataPanel: View {
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 12) {
-                GlassCircleButton(symbol: "xmark", label: "Close", identifier: "menu.metadata.close", size: 44) {
+                GlassCircleButton(symbol: "xmark", label: "Close", identifier: "menu.metadata.close", size: 44, iconSize: 22) {
                     if editor.hasUnsavedChanges { confirmDiscard = true }
                     else { shell.dismissPanel() }
                 }
@@ -171,7 +171,7 @@ struct MetadataPanel: View {
                     if editor.isSingle {
                         Button("Fetch…", systemImage: "doc.viewfinder") { useEmbedded(editor) }
                     }
-                    if !app.isSecondaryWindow {
+                    if editor.isSingle && !app.isSecondaryWindow {
                         Divider()
                         Button("New Tab", systemImage: ReaderMenuTarget.tabSymbol) { requestOpen(.newTab) }
                     }
@@ -199,7 +199,7 @@ struct MetadataPanel: View {
             } else if tab == .midi {
                 MIDIAddButton(editor: editor, segment: midiSegment)
             }
-            FilledCheckButton(label: "Save", isEnabled: !Restrictions.preventsMetadataEditing) { save(.checkmark) }
+            FilledCheckButton(label: "Save", isEnabled: !Restrictions.preventsMetadataEditing, weight: .regular) { save(.checkmark) }
                 .accessibilityIdentifier("menu.metadata.save")
         }
         .padding(.leading, 20)
@@ -363,23 +363,29 @@ private struct PropertiesPane: View {
         let offset = range?.lowerBound ?? 0
         let showsPageControls = editor.isSingle && !score.isBookmark
         let paper = RoundedRectangle(cornerRadius: 6)
+        let thumbnail = PageThumbnail(
+            score: range == nil ? score : (document ?? score), page: offset + relativePage,
+            size: CGSize(width: 190, height: 248), revealOnPaper: true,
+            draftZoom: editor.isSingle ? editor.marginZoom : nil, showsAnnotations: !score.isBookmark
+        )
+        .clipShape(paper)
+        .overlay { paper.strokeBorder(Color(white: scheme == .dark ? 169.0 / 255 : 231.0 / 255)) }
+        .contentShape(Rectangle())
+
         return HStack(alignment: .top, spacing: 22) {
-            PageThumbnail(score: range == nil ? score : (document ?? score), page: offset + relativePage,
-                          size: CGSize(width: 190, height: 248),
-                          revealOnPaper: true, draftZoom: editor.isSingle ? editor.marginZoom : nil, showsAnnotations: !score.isBookmark)
-                .clipShape(paper)
-                .overlay { paper.strokeBorder(Color(white: scheme == .dark ? 169.0 / 255 : 231.0 / 255)) }
-                .contentShape(Rectangle())
-                .rowAction(onOpen)
-                .disabled(!editor.isSingle)
-                .accessibilityLabel("Open Page \(page)")
-                .accessibilityIdentifier("menu.metadata.preview")
-                .simultaneousGesture(DragGesture(minimumDistance: 32).onEnded { gesture in
-                    let offset = gesture.translation
-                    guard editor.isSingle, abs(offset.width) > abs(offset.height) else { return }
-                    let delta = offset.width < 0 ? 1 : -1
-                    editor.previewIndex = min(count - 1, max(0, editor.previewIndex + delta))
-                })
+            Group {
+                if editor.isSingle {
+                    thumbnail.rowAction(onOpen).accessibilityLabel("Open Page \(page)")
+                } else {
+                    thumbnail
+                }
+            }
+            .accessibilityIdentifier("menu.metadata.preview")
+            .simultaneousGesture(DragGesture(minimumDistance: 32).onEnded { gesture in
+                let offset = gesture.translation
+                guard abs(offset.width) > abs(offset.height) else { return }
+                editor.stepPreview(forward: offset.width < 0, count: count)
+            })
             VStack(alignment: .leading, spacing: 4) {
                 if editor.isSingle {
                     Text(score.documentFilename).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.panel.primaryText).lineLimit(2)
@@ -392,8 +398,12 @@ private struct PropertiesPane: View {
                     .font(.system(size: 12)).foregroundStyle(Theme.panel.primaryText).padding(.top, 4)
                 Spacer(minLength: 20)
                 HStack(spacing: 7) {
-                    stepButton("chevron.left", enabled: editor.previewIndex > 0) { editor.previewIndex -= 1 }
-                    stepButton("chevron.right", enabled: editor.previewIndex < count - 1) { editor.previewIndex += 1 }
+                    stepButton("chevron.left", enabled: editor.previewIndex > 0) {
+                        editor.stepPreview(forward: false, count: count)
+                    }
+                    stepButton("chevron.right", enabled: editor.previewIndex < count - 1) {
+                        editor.stepPreview(forward: true, count: count)
+                    }
                     if showsPageControls {
                         Button { showingOffset = true } label: {
                             Image(systemName: numbering.first == 1 ? "magazine" : "magazine.fill")
