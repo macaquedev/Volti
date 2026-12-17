@@ -6,12 +6,60 @@ struct SpreadGeometry: Equatable {
     var offset: CGPoint
     var scrollsVertically: Bool
     var divider: CGFloat? = nil
+
+    /// Gesture locations are local to the unzoomed slot. Clip like the image
+    /// mask, then normalize against the whole slot, including the hidden half.
+    func visibleUnitPoint(_ point: CGPoint, on index: Int) -> CGPoint? {
+        let frame = frames[index]
+        guard !frame.isEmpty, visibleBounds(of: frame, on: index).contains(point) else { return nil }
+        return CGPoint(x: point.x / frame.width, y: point.y / frame.height)
+    }
+
+    /// Clip a slot or marker to its sheet, returning bounds local to that view.
+    /// At a half turn the incoming page covers the top of the current one.
+    func visibleBounds(of view: CGRect, on index: Int) -> CGRect {
+        var paper = frames[index]
+        if let divider {
+            let top = index == 0 ? max(paper.minY, divider) : paper.minY
+            let bottom = index == 0 ? paper.maxY : min(paper.maxY, divider)
+            paper = CGRect(x: paper.minX, y: top, width: paper.width, height: max(0, bottom - top))
+        }
+        if paper.contains(view) { return CGRect(origin: .zero, size: view.size) }
+        let visible = paper.intersection(view)
+        return visible.isEmpty ? .zero : visible.offsetBy(dx: -view.minX, dy: -view.minY)
+    }
+}
+
+/// The divider is anchored to the outgoing sheet, independently of the toolbar.
+/// A manual position is stored as a fraction so it survives a change in size.
+struct HalfTurnGuide {
+    static let thickness: CGFloat = 4
+    static let tabHeight: CGFloat = 20
+
+    let pageHeight: CGFloat
+    let visibleHeight: CGFloat
+
+    private var limit: CGFloat { max(0, min(pageHeight, visibleHeight - Self.tabHeight - 10)) }
+
+    func position(for fraction: CGFloat?) -> CGFloat {
+        if let fraction, fraction.isFinite, fraction > 0 {
+            return min(limit, (pageHeight * fraction).rounded())
+        }
+        // Default guide aligns to the four-point grid just below mid-page.
+        let step = Self.thickness
+        return min(limit, ((pageHeight / 2 / step).rounded() + 2) * step)
+    }
+
+    func fraction(at y: CGFloat) -> CGFloat? {
+        // Dragging off the top restores the default for this page.
+        guard y > 0, limit > 0, y.isFinite else { return nil }
+        return min(limit, y) / pageHeight
+    }
 }
 
 enum ScrollAnchor { case top, bottom }
 
 struct SpreadLayout {
-    static let portraitSideMargin: CGFloat = 3
     static let landscapeScrollTopPad: CGFloat = 32
     static let landscapeScrollBottomPad: CGFloat = 25.5
 
@@ -20,6 +68,7 @@ struct SpreadLayout {
     let isHalfStep: Bool
     /// The full window. Showing the title bar moves the sheet down without rescaling it.
     var viewport: CGSize? = nil
+    var fitBelowControls = false
 
     var isLandscape: Bool { (viewport ?? container).width > (viewport ?? container).height }
     var usesTwoUp: Bool { isLandscape && options.twoUp }
@@ -28,13 +77,37 @@ struct SpreadLayout {
     var scrollsPortrait: Bool { !isLandscape && !usesHalfPage && options.displayMode != .standard }
     var scrollsPages: Bool { scrollsLandscape || scrollsPortrait }
 
+    /// In portrait, the title bar may push the bottom of a fitting page out
+    /// of view. The excess stays pannable but must not consume a turn.
+    func scrollsBeforeTurning(contentHeight: CGFloat, zoomed: Bool) -> Bool {
+        scrollsPages && (isLandscape || zoomed || contentHeight > (viewport ?? container).height + 1)
+    }
+
     func rules(pageCount: Int) -> PagingRules {
         PagingRules(pageCount: pageCount, isTwoUp: usesTwoUp, isHalfPage: usesHalfPage, pageAdvance: options.pageAdvance)
     }
 
-    func geometry(aspects: [CGFloat], anchor: ScrollAnchor = .top) -> SpreadGeometry {
+    enum Turn: Equatable {
+        case scroll(ScrollAnchor)
+        case page(ReadingPosition, anchor: ScrollAnchor)
+        case flip
+    }
+
+    /// Resolve from the outgoing sheet. An incoming page may have a very
+    /// different height, but preparation and presentation must agree on its anchor.
+    func turn(_ direction: TurnDirection, from position: ReadingPosition, pageCount: Int,
+              contentHeight: CGFloat, zoomed: Bool, atEdge: Bool) -> Turn {
+        let scrolls = scrollsBeforeTurning(contentHeight: contentHeight, zoomed: zoomed)
+        if scrolls && !atEdge { return .scroll(direction == .next ? .bottom : .top) }
+        let rules = rules(pageCount: pageCount)
+        let target = direction == .next ? rules.next(after: position) : rules.previous(before: position)
+        guard let target else { return .flip }
+        return .page(target, anchor: scrolls && direction == .previous ? .bottom : .top)
+    }
+
+    func geometry(aspects: [CGFloat], anchor: ScrollAnchor = .top, dividerFraction: CGFloat? = nil) -> SpreadGeometry {
         if usesTwoUp { return twoUpGeometry(aspects) }
-        if usesHalfPage { return halfPageGeometry(aspects) }
+        if usesHalfPage && isHalfStep && aspects.count == 2 { return halfPageGeometry(aspects, dividerFraction) }
         return singleGeometry(aspects[0], anchor: anchor)
     }
 
@@ -50,14 +123,15 @@ struct SpreadLayout {
         return centeredPair(frames)
     }
 
-    private func halfPageGeometry(_ aspects: [CGFloat]) -> SpreadGeometry {
-        let box = CGSize(width: container.width - 2 * Self.portraitSideMargin, height: container.height)
-        let frames = aspects.map { aspect -> CGRect in
-            let size = pageSize(in: box, aspect: aspect)
-            return CGRect(origin: CGPoint(x: (container.width - size.width) / 2, y: 0), size: size)
-        }
-        let divider = isHalfStep && frames.count > 1 ? frames[0].midY : nil
-        return SpreadGeometry(content: container, frames: frames, offset: .zero, scrollsVertically: false, divider: divider)
+    private func halfPageGeometry(_ aspects: [CGFloat], _ fraction: CGFloat?) -> SpreadGeometry {
+        // Use the same page rectangles as a normal turn, even with the title bar visible.
+        let sizes = aspects.map { portraitSize(aspect: $0) }
+        let content = CGSize(width: max(container.width, sizes[0].width, sizes[1].width),
+                             height: max(container.height, sizes[0].height, sizes[1].height))
+        let frames = sizes.map { CGRect(x: (content.width - $0.width) / 2, y: 0, width: $0.width, height: $0.height) }
+        let guide = HalfTurnGuide(pageHeight: sizes[0].height, visibleHeight: container.height)
+        return SpreadGeometry(content: content, frames: frames, offset: centeringOffset(content),
+                              scrollsVertically: false, divider: guide.position(for: fraction))
     }
 
     private func pageSize(in box: CGSize, aspect: CGFloat) -> CGSize {
@@ -84,6 +158,7 @@ struct SpreadLayout {
     }
 
     private func portraitSize(aspect: CGFloat) -> CGSize {
+        if fitBelowControls { return container.fittingPage(aspect: aspect) }
         let window = viewport ?? container
         let fullHeightWidth = (window.height * 0.75).rounded(.down)
         let standardWidth = min(window.width, fullHeightWidth)

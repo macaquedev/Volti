@@ -2,10 +2,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-trap 'rm -f "$tmp/check-reader"; rmdir "$tmp"' EXIT
-swiftc Sources/Volti/Settings/ViewingEnums.swift \
-    Sources/Volti/Reader/{ViewingOptions,PageSize,PlaybackQueue,SpreadLayout,PageNumbering,Annotation/AnnotationSpace}.swift \
+trap 'rm -rf "$tmp"' EXIT
+src=Sources/Volti
+# Use the production draft, marker fields and time codec without SwiftUI or the database.
+{
+    echo 'import Foundation'
+    sed -n '/^struct ReaderTapSequence {/,/^}/p' "$src/Reader/ReaderViewController.swift"
+    sed '/^import GRDB/d; /^    mutating func didInsert/,$d; s/, FetchableRecord, MutablePersistableRecord//' "$src/Reader/PageButton.swift"
+    echo '}'
+    echo 'enum MetadataValues {}'
+    sed -n '/^extension MetadataValues {/,/^}/p' "$src/Menus/Metadata/MetadataInput.swift"
+    sed -n '/^struct PageButtonDraft {/,/^}/p' "$src/Menus/Tools/ButtonsScreen.swift"
+} > "$tmp/Draft.swift"
+swiftc -whole-module-optimization "$tmp/Draft.swift" Sources/Volti/Settings/{ViewingEnums,MIDICommand}.swift Sources/Volti/Input/FaceGestureModels.swift \
+    Sources/Volti/Reader/{ButtonValue,MIDIButtonValue,ViewingOptions,PageSize,PlaybackQueue,SpreadLayout,PageNumbering,Annotation/AnnotationSpace}.swift \
     Sources/Volti/Shell/SeekBarLayout.swift \
     Sources/Volti/Menus/Search/SearchCategory.swift \
-    Tests/ReaderChecks.swift -o "$tmp/check-reader"
+    Sources/Volti/Tabs/TabHistory.swift Tests/TabHistoryChecks.swift Tests/ReaderChecks.swift -o "$tmp/check-reader"
 "$tmp/check-reader"

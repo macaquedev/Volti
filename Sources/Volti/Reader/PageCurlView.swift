@@ -84,11 +84,14 @@ final class PageCurlPipeline: @unchecked Sendable {
     """
 }
 
-/// Renders a page peeling from one of its right-hand corners. The pose is the corner's travel from its
+/// Renders a page peeling from one of its corners. The pose is the corner's travel from its
 /// resting place: a distance and an angle above the page edge; the fold is the perpendicular bisector.
 @MainActor
 final class PageCurlView: MTKView {
-    enum Origin { case bottomRight, topRight }
+    struct Origin {
+        let top: Bool
+        let left: Bool
+    }
 
     struct Pose {
         var distance: CGFloat
@@ -150,11 +153,11 @@ final class PageCurlView: MTKView {
     required init(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
     private var corner: CGPoint {
-        CGPoint(x: bounds.maxX, y: origin == .bottomRight ? bounds.maxY : bounds.minY)
+        CGPoint(x: origin.left ? bounds.minX : bounds.maxX, y: origin.top ? bounds.minY : bounds.maxY)
     }
 
     private func travel(_ angle: CGFloat) -> CGVector {
-        CGVector(dx: -cos(angle), dy: origin == .bottomRight ? -sin(angle) : sin(angle))
+        CGVector(dx: origin.left ? cos(angle) : -cos(angle), dy: origin.top ? sin(angle) : -sin(angle))
     }
 
     private func reach(_ angle: CGFloat) -> CGFloat {
@@ -181,7 +184,7 @@ final class PageCurlView: MTKView {
     func track(translation: CGPoint) {
         stopAnimating()
         let dx = min(0, translation.x)
-        let dy = origin == .bottomRight ? min(0, translation.y) : max(0, translation.y)
+        let dy = origin.top ? max(0, translation.y) : min(0, translation.y)
         let distance = hypot(dx, dy)
         let angle = distance < 1 ? Self.restingAngle : atan2(abs(dy), -dx)
         pose = Pose(distance: distance, angle: min(Self.angleRange.upperBound, max(Self.angleRange.lowerBound, angle)))

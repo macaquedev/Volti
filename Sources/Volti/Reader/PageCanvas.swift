@@ -5,7 +5,12 @@ import UIKit
 final class PageCanvas: UIScrollView, UIScrollViewDelegate {
     static let maximumZoom: CGFloat = 5
 
-    let geometry: SpreadGeometry
+    let renderToken = RenderToken()
+    private(set) var geometry: SpreadGeometry
+    var onDividerMoved: ((CGFloat?) -> Void)?
+    private var dividerView: HalfPageDivider?
+    private var dragOrigin: CGFloat?
+    private var markers: [(dot: PageMarker, index: Int)] = []
     let pages: [Int]
     private let host = UIView()
     private(set) var slots: [UIImageView] = []
@@ -54,26 +59,71 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
             highlightSlots.append(highlight)
         }
         if let divider = geometry.divider {
-            maskSlotsAroundDivider(divider)
-            host.addSubview(HalfPageDivider(width: geometry.content.width, y: divider))
+            let guide = HalfPageDivider(width: geometry.content.width, y: divider)
+            dividerView = guide
+            host.addSubview(guide)
+            let drag = UIPanGestureRecognizer(target: self, action: #selector(dragDivider(_:)))
+            drag.maximumNumberOfTouches = 1
+            guide.addGestureRecognizer(drag)
+            panGestureRecognizer.require(toFail: drag)
+            applyDivider(at: divider)
         } else if geometry.frames.count == 2 {
             host.addSubview(GutterShadow(frame: gutterFrame))
         }
     }
 
-    /// The turned-in next page covers the top of the screen; the current page stays put below the divider.
-    private func maskSlotsAroundDivider(_ divider: CGFloat) {
-        for (index, frame) in geometry.frames.enumerated() {
-            let visibleY = index == 0 ? divider : frame.minY
-            let visibleHeight = index == 0 ? frame.maxY - divider : divider - frame.minY
-            let visible = CGRect(x: 0, y: visibleY - frame.minY, width: frame.width, height: max(0, visibleHeight))
-            for views in [slots, annotationSlots, highlightSlots] {
-                let mask = CALayer()
-                mask.backgroundColor = UIColor.black.cgColor
-                mask.frame = visible
-                views[index].layer.mask = mask
+    func isDividerTouch(_ view: UIView?) -> Bool {
+        guard let dividerView else { return false }
+        return view?.isDescendant(of: dividerView) == true
+    }
+
+    @objc private func dragDivider(_ gesture: UIPanGestureRecognizer) {
+        guard let first = geometry.frames.first, let current = geometry.divider else { return }
+        switch gesture.state {
+        case .began:
+            dragOrigin = current
+            gesture.setTranslation(.zero, in: host)
+        case .changed, .ended:
+            guard let origin = dragOrigin else { return }
+            let guide = HalfTurnGuide(pageHeight: first.height, visibleHeight: bounds.height)
+            let fraction = guide.fraction(at: origin + gesture.translation(in: host).y)
+            applyDivider(at: guide.position(for: fraction))
+            if gesture.state == .ended {
+                dragOrigin = nil
+                onDividerMoved?(fraction)
             }
+        case .cancelled, .failed:
+            if let dragOrigin { applyDivider(at: dragOrigin) }
+            dragOrigin = nil
+        default: break
         }
+    }
+
+    private func applyDivider(at y: CGFloat) {
+        geometry.divider = y
+        preparedFlap = nil
+        dividerView?.move(to: y)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for index in geometry.frames.indices {
+            for views in [slots, annotationSlots, highlightSlots] { clipToPage(views[index], on: index) }
+        }
+        for (dot, index) in markers { dot.isHidden = !clipToPage(dot, on: index) }
+        CATransaction.commit()
+    }
+
+    @discardableResult
+    private func clipToPage(_ view: UIView, on index: Int) -> Bool {
+        let visible = geometry.visibleBounds(of: view.frame, on: index)
+        if visible == view.bounds {
+            view.layer.mask = nil
+        } else {
+            let mask = view.layer.mask ?? CALayer()
+            mask.backgroundColor = UIColor.black.cgColor
+            mask.frame = visible
+            view.layer.mask = mask
+        }
+        return !visible.isEmpty
     }
 
     private var gutterFrame: CGRect {
@@ -82,6 +132,8 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
         return CGRect(x: spine - GutterShadow.halfWidth, y: top, width: 2 * GutterShadow.halfWidth,
                       height: geometry.content.height - top - SpreadLayout.landscapeScrollBottomPad)
     }
+
+    deinit { renderToken.cancel() }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
@@ -98,7 +150,14 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
     func scrollToTop(animated: Bool) { setContentOffset(CGPoint(x: contentOffset.x, y: 0), animated: animated) }
     func scrollToBottom(animated: Bool) { setContentOffset(CGPoint(x: contentOffset.x, y: maxOffsetY), animated: animated) }
 
-    func resetZoom() { setZoomScale(1, animated: true) }
+    // Refitting under a disappearing toolbar must not carry the old pinch into the new canvas.
+    private(set) var isResettingZoom = false
+
+    func resetZoom(at offset: CGPoint? = nil) {
+        guard isZoomed else { return }
+        isResettingZoom = true
+        zoom(to: CGRect(origin: offset ?? geometry.offset, size: bounds.size), animated: true)
+    }
 
     /// The overlay spans the whole page, clipped to the slot, so ink keeps whole-page coordinates.
     func addEditingOverlay(_ overlay: UIView, onSlot index: Int) {
@@ -107,41 +166,103 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
         clip.clipsToBounds = true
         clip.addSubview(overlay)
         host.addSubview(clip)
+        // Rings stay above the ink. Only the active sheet can move or erase them.
+        for marker in markers { host.bringSubviewToFront(marker.dot) }
     }
 
     /// Where the whole page lies inside its slot when the slot shows only `crop`.
     func wholePageFrame(onSlot index: Int, crop: CGRect) -> CGRect {
-        let slot = slots[index].bounds
-        let whole = CGSize(width: slot.width / crop.width, height: slot.height / crop.height)
-        return CGRect(origin: CGPoint(x: -crop.minX * whole.width, y: -crop.minY * whole.height), size: whole)
+        PageCrop.paper(in: slots[index].bounds, showing: crop)
     }
 
     var isEditingAnnotations = false {
-        didSet { panGestureRecognizer.minimumNumberOfTouches = isEditingAnnotations ? 2 : 1 }
+        didSet {
+            panGestureRecognizer.minimumNumberOfTouches = isEditingAnnotations ? 2 : 1
+            guard oldValue != isEditingAnnotations else { return }
+            if !isEditingAnnotations { markerTool = nil }
+            refreshMarkers()
+        }
     }
 
-    private var largeMarkers = false
+    /// Only the active virtual page is editable, even when both slots share one PDF page.
+    enum MarkerTool: Equatable { case move(Int), erase(Int) }
+    var markerTool: MarkerTool? {
+        didSet {
+            if isEditingAnnotations, markerTool != oldValue { refreshMarkers() }
+        }
+    }
+
+    private var markerSize: LinkSize = .medium
+    private var refreshMarkers: () -> Void = {}
 
     func setMarkers(links: [PageLink], buttons: [PageButton], frames: [PageFrame], actions: MarkerActions,
-                    large: Bool, contextualMenus: Bool) {
-        largeMarkers = large
-        host.subviews.compactMap { $0 as? PageMarker }.forEach { $0.removeFromSuperview() }
-        for index in pages.indices {
-            let diameter = PageMarker.diameter(forPageWidth: slots[index].frame.width, large: largeMarkers)
-            let frame = frames[index]
-            for link in links where frame.shows(page: link.fromPage, x: link.fromX, y: link.fromY) {
-                let dot = PageMarker.link(link, diameter: diameter, actions: actions)
-                dot.center = position(x: link.fromX, y: link.fromY, slot: index, frame: frame)
-                if !contextualMenus { dot.menu = nil }
-                host.addSubview(dot)
-            }
-            for button in buttons where frame.shows(page: button.page, x: button.x, y: button.y) {
-                let dot = PageMarker.button(button, diameter: diameter, actions: actions)
-                dot.center = position(x: button.x, y: button.y, slot: index, frame: frame)
-                if !contextualMenus { dot.menu = nil }
-                host.addSubview(dot)
+                    size: LinkSize, contextualMenus: Bool) {
+        markerSize = size
+        // Reuse the most recent visible rows for tool changes without rebuilding the editor.
+        refreshMarkers = { [weak self] in
+            guard let self else { return }
+            for marker in markers { marker.dot.removeFromSuperview() }
+            markers.removeAll(keepingCapacity: true)
+            for index in pages.indices {
+                let diameter = size.diameter(forPageWidth: slots[index].frame.width)
+                let frame = frames[index]
+                let page = pages[index]
+                @MainActor func editing(_ title: String, _ marker: ReaderStorage.Marker) -> PageMarker {
+                    let dot = PageMarker.editing(title, erasing: self.markerTool == .erase(page)) {
+                        actions.erase(marker)
+                    }
+                    if self.markerTool == .move(page) {
+                        dot.enableMove { [weak self] drag, origin in
+                            self?.moveMarker(drag, origin: origin, on: index, frame: frame) {
+                                actions.move(marker, $0)
+                            }
+                        }
+                    }
+                    return dot
+                }
+                for link in links where frame.shows(page: link.fromPage, x: link.fromX, y: link.fromY) {
+                    let dot = isEditingAnnotations
+                        ? editing(link.markerTitle, .link(link))
+                        : PageMarker.link(link, diameter: diameter, actions: actions, contextualMenus: contextualMenus)
+                    place(dot, x: link.fromX, y: link.fromY, slot: index, frame: frame)
+                }
+                for button in buttons where frame.shows(page: button.page, x: button.x, y: button.y) {
+                    let dot = isEditingAnnotations
+                        ? editing(button.markerTitle, .button(button))
+                        : PageMarker.button(button, diameter: diameter, actions: actions)
+                    place(dot, x: button.x, y: button.y, slot: index, frame: frame)
+                }
             }
         }
+        refreshMarkers()
+    }
+
+    /// Follow the finger in unzoomed slot coordinates. Only the release stages a change.
+    private func moveMarker(_ drag: UIPanGestureRecognizer, origin: CGPoint, on index: Int,
+                            frame: PageFrame, commit: (CGPoint) -> Bool) {
+        guard let dot = drag.view, dot.superview === host, dot.window != nil else { return }
+        var center = origin
+        if [.began, .changed, .ended].contains(drag.state), !isZooming,
+           let unit = geometry.visibleUnitPoint(drag.location(in: slots[index]), on: index),
+           let point = frame.paperPoint(at: unit) {
+            if drag.state == .ended {
+                if commit(point) { return }
+            } else {
+                center = drag.location(in: host)
+            }
+        }
+        dot.center = center
+        clipToPage(dot, on: index)
+    }
+
+    private func place(_ dot: PageMarker, x: Double, y: Double, slot index: Int, frame: PageFrame) {
+        dot.center = position(x: x, y: y, slot: index, frame: frame)
+        let visible = clipToPage(dot, on: index)
+        guard visible || dividerView != nil else { return }
+        dot.isHidden = !visible
+        markers.append((dot, index))
+        if let dividerView { host.insertSubview(dot, belowSubview: dividerView) }
+        else { host.addSubview(dot) }
     }
 
     private func position(x: Double, y: Double, slot index: Int, frame: PageFrame) -> CGPoint {
@@ -150,28 +271,74 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
         return CGPoint(x: slot.frame.minX + slot.frame.width * point.x, y: slot.frame.minY + slot.frame.height * point.y)
     }
 
-    /// Fades an orange dot over a link's destination, scrolling it to mid-screen when the page is taller than the view.
-    func flashArrival(page: Int, x: Double, y: Double, frames: [PageFrame]) {
-        guard let index = pages.firstIndex(of: page) else { return }
-        let centre = position(x: x, y: y, slot: index, frame: frames[index])
-        let diameter = PageMarker.diameter(forPageWidth: slots[index].frame.width, large: largeMarkers)
-        if maxOffsetY > 0 {
-            let scaled = centre.y * zoomScale
-            panTo(CGPoint(x: contentOffset.x, y: scaled - bounds.height / 2))
-        }
-        let flash = UIView(frame: CGRect(x: 0, y: 0, width: diameter, height: diameter))
-        flash.center = centre
-        flash.isUserInteractionEnabled = false
-        flash.layer.cornerRadius = diameter / 2
-        flash.backgroundColor = UIColor.systemOrange.withAlphaComponent(0.55)
-        host.addSubview(flash)
-        UIView.animateKeyframes(withDuration: 1.4, delay: 0, options: []) {
-            UIView.addKeyframe(withRelativeStartTime: 0.1, relativeDuration: 0.25) { flash.alpha = 0 }
-            UIView.addKeyframe(withRelativeStartTime: 0.35, relativeDuration: 0.2) { flash.alpha = 1 }
-            UIView.addKeyframe(withRelativeStartTime: 0.65, relativeDuration: 0.35) { flash.alpha = 0 }
+    /// Search selections live in the untrimmed sheet's coordinate space, just like links.
+    func highlightText(page: Int, area: CGRect, frames: [PageFrame]) {
+        guard let index = frames.firstIndex(where: { $0.shows(page: page, x: area.midX, y: area.midY) }) else { return }
+        let frame = frames[index]
+        let center = position(x: area.midX, y: area.midY, slot: index, frame: frame)
+        let slot = slots[index].frame
+        let size = CGSize(width: slot.width * area.width / frame.region.width,
+                          height: slot.height * area.height / frame.region.height)
+        let marker = UIView(frame: CGRect(origin: .zero, size: size).insetBy(dx: -5, dy: -5))
+        marker.center = center
+        marker.isUserInteractionEnabled = false
+        marker.layer.cornerRadius = 4
+        marker.layer.borderWidth = 2.5
+        let yellow = UIColor.systemYellow.resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+        marker.layer.borderColor = yellow.cgColor
+        marker.backgroundColor = yellow.withAlphaComponent(0.2)
+        host.addSubview(marker)
+        let rotation = CGAffineTransform(rotationAngle: frame.angle * .pi / 180)
+        marker.transform = rotation
+        scrollRectToVisible(marker.convert(marker.bounds.insetBy(dx: -20, dy: -20), to: self), animated: true)
+        marker.transform = rotation.scaledBy(x: 0.8, y: 0.8)
+        marker.alpha = 0
+        UIView.animate(withDuration: 0.3, delay: 0.25, options: [.allowUserInteraction, .curveEaseOut]) {
+            marker.transform = rotation
+            marker.alpha = 1
         } completion: { _ in
+            UIView.animate(withDuration: 0.45, delay: 1.6, options: .allowUserInteraction) {
+                marker.alpha = 0
+            } completion: { _ in
+                Task { @MainActor in marker.removeFromSuperview() }
+            }
+        }
+    }
+
+    /// Fades an orange dot over a link's destination, scrolling it to mid-screen when the page is taller than the view.
+    func flashArrival(on index: Int, x: Double, y: Double, frame: PageFrame) {
+        let centre = position(x: x, y: y, slot: index, frame: frame)
+        let diameter = markerSize.diameter(forPageWidth: slots[index].frame.width)
+        let flash = PageMarker.arrival(diameter: diameter)
+        flash.center = centre
+        guard clipToPage(flash, on: index) else { return }
+        var offset = geometry.offset
+        if geometry.scrollsVertically {
+            let limit = max(0, geometry.content.height - bounds.height)
+            offset.y = min(limit, max(0, centre.y - bounds.height / 2))
+        }
+        if isZoomed {
+            resetZoom(at: offset)
+        } else if geometry.scrollsVertically {
+            panTo(offset)
+        }
+        host.addSubview(flash)
+        flash.alpha = 0
+        let pulse = CABasicAnimation(keyPath: "opacity")
+        // Pin the full-strength dot to the paper while it returns to reading scale.
+        pulse.beginTime = flash.layer.convertTime(CACurrentMediaTime(), from: nil) + 0.22
+        pulse.fillMode = .backwards
+        pulse.fromValue = 1
+        pulse.toValue = 0
+        pulse.duration = 0.5
+        pulse.repeatCount = 2
+        pulse.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        CATransaction.begin()
+        CATransaction.setCompletionBlock {
             Task { @MainActor in flash.removeFromSuperview() }
         }
+        flash.layer.add(pulse, forKey: "arrival")
+        CATransaction.commit()
     }
 
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { host }
@@ -185,6 +352,7 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) { onScrollSettled?(self) }
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        isResettingZoom = false
         onZoomSettled?(self)
     }
 }
@@ -203,73 +371,203 @@ final class EditingClip: UIView {
     }
 }
 
+private extension PageLink {
+    var markerTitle: String { "Link to page \(toPage + 1)" }
+}
+
+private extension PageButton {
+    var markerTitle: String { label.isEmpty ? action.title : label }
+}
+
 struct MarkerActions {
     var follow: (PageLink) -> Void
     var deleteLink: (PageLink) -> Void
     var press: (PageButton) -> Void
-    var deleteButton: (PageButton) -> Void
+    var editButton: (PageButton) -> Void
+    var erase: (ReaderStorage.Marker) -> Void
+    var move: (ReaderStorage.Marker, CGPoint) -> Bool
 }
 
 final class PageMarker: UIButton {
-    static func diameter(forPageWidth width: CGFloat, large: Bool = false) -> CGFloat {
-        min(88, max(34, width * 0.07)) * (large ? 1.5 : 1)
+    // CALayer masks affect drawing only. Match the hit target to the visible part.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard super.point(inside: point, with: event), layer.mask?.frame.contains(point) != false else { return false }
+        return (stageErase == nil && onMove == nil) || hypot(point.x - bounds.midX, point.y - bounds.midY) <= bounds.width / 2
     }
 
-    static func link(_ link: PageLink, diameter: CGFloat, actions: MarkerActions) -> PageMarker {
+    static func arrival(diameter: CGFloat) -> PageMarker {
         let marker = PageMarker(diameter: diameter)
-        marker.backgroundColor = UIColor.systemBlue.withAlphaComponent(0.4)
-        marker.layer.borderWidth = 1
-        marker.layer.borderColor = UIColor.systemBlue.withAlphaComponent(0.6).cgColor
-        marker.accessibilityLabel = "Link to page \(link.toPage + 1)"
-        marker.addAction(UIAction { _ in actions.follow(link) }, for: .touchUpInside)
-        marker.attachDeleteMenu { actions.deleteLink(link) }
+        marker.backgroundColor = UIColor(red: 1, green: 0.57, blue: 0, alpha: 0.3)
+        marker.isUserInteractionEnabled = false
+        marker.isAccessibilityElement = false
         return marker
+    }
+
+    private var removeLink: (() -> Void)?
+    var isLink: Bool { removeLink != nil }
+    private lazy var linkMenu = UIEditMenuInteraction(delegate: self)
+
+    static func link(_ link: PageLink, diameter: CGFloat, actions: MarkerActions, contextualMenus: Bool) -> PageMarker {
+        let marker = PageMarker(diameter: diameter)
+        marker.backgroundColor = UIColor(red: 0, green: 0.5, blue: 1, alpha: 0.3)
+        marker.accessibilityLabel = link.markerTitle
+        marker.addAction(UIAction { [weak marker] _ in
+            guard let marker, marker.window != nil, marker.isUserInteractionEnabled else { return }
+            let feedback = CABasicAnimation(keyPath: "backgroundColor")
+            feedback.fromValue = UIColor.black.withAlphaComponent(0.3).cgColor
+            feedback.toValue = marker.backgroundColor?.cgColor
+            feedback.duration = 0.2
+            feedback.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            marker.layer.add(feedback, forKey: "follow")
+            actions.follow(link)
+        }, for: .touchUpInside)
+        marker.removeLink = { actions.deleteLink(link) }
+        // UIButton.menu also consumes a finger hold, which belongs to the reader.
+        if contextualMenus {
+            marker.addInteraction(marker.linkMenu)
+            let click = UITapGestureRecognizer(target: marker, action: #selector(PageMarker.secondaryClick(_:)))
+            click.buttonMaskRequired = .secondary
+            click.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+            marker.addGestureRecognizer(click)
+        }
+        return marker
+    }
+
+    private var stageErase: (() -> Void)?
+
+    /// A separate control keeps playback, link navigation and settings gestures
+    /// out of annotation mode, even during a pinch or a tool change.
+    static func editing(_ title: String, erasing: Bool, erase: @escaping () -> Void) -> PageMarker {
+        let dot = PageMarker(diameter: 36)
+        dot.isUserInteractionEnabled = erasing
+        dot.isAccessibilityElement = erasing
+        if erasing {
+            dot.backgroundColor = .red
+            dot.layer.borderWidth = 3
+            dot.layer.borderColor = UIColor(red: 0.6, green: 0, blue: 0, alpha: 1).cgColor
+            let minus = CALayer()
+            minus.frame = dot.bounds.insetBy(dx: 6, dy: 15)
+            minus.backgroundColor = UIColor.white.cgColor
+            dot.layer.addSublayer(minus)
+            dot.accessibilityLabel = "Remove " + title
+            dot.stageErase = erase
+            dot.addGestureRecognizer(UITapGestureRecognizer(target: dot, action: #selector(PageMarker.eraseTapped)))
+        } else {
+            dot.backgroundColor = UIColor.white.withAlphaComponent(0.8)
+            dot.layer.borderWidth = 2
+            dot.layer.borderColor = UIColor(red: 0, green: 0.3, blue: 0.6, alpha: 0.5).cgColor
+        }
+        return dot
+    }
+
+    private var onMove: ((UIPanGestureRecognizer, CGPoint) -> Void)?
+    private var dragOrigin = CGPoint.zero
+
+    func enableMove(_ move: @escaping (UIPanGestureRecognizer, CGPoint) -> Void) {
+        onMove = move
+        isUserInteractionEnabled = true
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(moveMarker(_:)))
+        pan.maximumNumberOfTouches = 1
+        addGestureRecognizer(pan)
+    }
+
+    @objc private func moveMarker(_ drag: UIPanGestureRecognizer) {
+        if drag.state == .began { dragOrigin = center }
+        onMove?(drag, dragOrigin)
+    }
+
+    @objc private func eraseTapped() {
+        guard window != nil, !isHidden, isUserInteractionEnabled else { return }
+        stageErase?()
+    }
+
+    override func accessibilityActivate() -> Bool {
+        guard stageErase != nil else { return super.accessibilityActivate() }
+        eraseTapped()
+        return true
+    }
+
+    @objc private func secondaryClick(_ click: UITapGestureRecognizer) {
+        linkMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: click.location(in: self)))
     }
 
     static func button(_ button: PageButton, diameter: CGFloat, actions: MarkerActions) -> PageMarker {
         let marker = PageMarker(diameter: diameter)
         let colour = button.action.category.colour
-        if button.isRing {
-            marker.layer.borderWidth = 3
-            marker.layer.borderColor = colour.withAlphaComponent(0.8).cgColor
-        } else {
-            marker.backgroundColor = colour.withAlphaComponent(0.45)
+        marker.backgroundColor = colour.withAlphaComponent(0.3)
+        if !button.label.isEmpty {
+            // The stored appearance flag changes the label, leaving the circle filled.
+            let atTop = button.isRing
+            let label = UILabel()
+            label.text = button.label
+            label.textAlignment = .center
+            label.font = .systemFont(ofSize: diameter * (atTop ? 0.14 : 0.24), weight: .bold)
+            label.adjustsFontSizeToFitWidth = true
+            label.textColor = atTop ? UIColor(white: 0.27, alpha: 1) : colour
+            if atTop {
+                label.shadowColor = UIColor.white.withAlphaComponent(0.7)
+                label.shadowOffset = CGSize(width: 0, height: 1)
+            }
+            let width = diameter * (atTop ? 0.55 : 0.9)
+            label.bounds.size = CGSize(width: width, height: ceil(label.font.lineHeight))
+            label.center = CGPoint(x: diameter / 2, y: diameter * (atTop ? 0.12 : 0.5))
+            label.isAccessibilityElement = false
+            marker.addSubview(label)
         }
-        marker.setTitle(button.label, for: .normal)
-        marker.setTitleColor(.label, for: .normal)
-        marker.titleLabel?.font = .systemFont(ofSize: diameter * 0.4, weight: .semibold)
-        marker.titleLabel?.adjustsFontSizeToFitWidth = true
-        marker.accessibilityLabel = button.label.isEmpty ? button.action.title : button.label
+        marker.accessibilityLabel = button.markerTitle
         marker.addAction(UIAction { _ in actions.press(button) }, for: .touchUpInside)
-        marker.attachDeleteMenu { actions.deleteButton(button) }
+        marker.onHold = { actions.editButton(button) }
+        let hold = UILongPressGestureRecognizer(target: marker, action: #selector(PageMarker.handleHold(_:)))
+        // A completed hold must never also activate the button when the finger lifts.
+        hold.cancelsTouchesInView = true
+        marker.addGestureRecognizer(hold)
         return marker
+    }
+
+    private var onHold: (() -> Void)?
+
+    @objc private func handleHold(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        onHold?()
     }
 
     private init(diameter: CGFloat) {
         super.init(frame: CGRect(x: 0, y: 0, width: diameter, height: diameter))
         layer.cornerRadius = diameter / 2
+        layer.borderWidth = 1
+        layer.borderColor = UIColor.black.withAlphaComponent(0.3).cgColor
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+}
 
-    private func attachDeleteMenu(_ delete: @escaping () -> Void) {
+extension PageMarker: @preconcurrency UIEditMenuInteractionDelegate {
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+                             suggestedActions: [UIMenuElement]) -> UIMenu? {
+        guard isLink, isUserInteractionEnabled else { return nil }
         let confirm = UIMenu(title: "Delete\u{2026}", image: UIImage(systemName: "trash"), options: .destructive, children: [
-            UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { _ in delete() },
+            UIAction(title: "Delete", image: UIImage(systemName: "trash"), attributes: .destructive) { [weak self] _ in
+                guard let self, window != nil, !isHidden, isUserInteractionEnabled else { return }
+                removeLink?()
+            },
             UIAction(title: "Cancel", image: UIImage(systemName: "trash.slash")) { _ in }
         ])
-        menu = UIMenu(children: [confirm])
-        showsMenuAsPrimaryAction = false
+        return UIMenu(children: [confirm])
     }
 }
 
 extension ButtonAction.Category {
     var colour: UIColor {
         switch self {
-        case .metronome: .systemRed
-        case .tempo: .systemOrange
-        case .pitch: .systemGreen
-        case .navigation: .systemPurple
-        case .link: .systemGray
+        case .metronome: .red
+        case .tempo: UIColor(red: 1, green: 0.40, blue: 0, alpha: 1)
+        case .seekAudio: UIColor(red: 1, green: 0.81, blue: 0, alpha: 1)
+        case .playAudio: UIColor(red: 0.81, green: 1, blue: 0, alpha: 1)
+        case .pitch: UIColor(red: 0.21, green: 0.83, blue: 0, alpha: 1)
+        case .midi: UIColor(red: 0, green: 0.26, blue: 1, alpha: 1)
+        case .note: UIColor(red: 0.37, green: 0, blue: 1, alpha: 1)
+        case .navigation: UIColor(red: 0.86, green: 0, blue: 0.87, alpha: 1)
+        case .link: .gray
         }
     }
 }
@@ -294,29 +592,50 @@ private final class GutterShadow: UIView {
 }
 
 private final class HalfPageDivider: UIView {
-    static let lineHeight: CGFloat = 8
-    static let shadowHeight: CGFloat = 15
-    static let tabSize = CGSize(width: 63, height: 40)
-    static let blue = UIColor(red: 0, green: 0.62, blue: 0.796, alpha: 1)
+    private static let lineHeight = HalfTurnGuide.thickness
+    private static let shadowHeight: CGFloat = 26
+    private static let tabSize = CGSize(width: 31.5, height: HalfTurnGuide.tabHeight)
+    private static let blue = UIColor(displayP3Red: 51 / 255, green: 118 / 255, blue: 161 / 255, alpha: 1)
+
+    func move(to y: CGFloat) {
+        frame.origin.y = y - Self.lineHeight / 2 - Self.shadowHeight
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        point.x >= bounds.maxX - Self.tabSize.width && point.y >= Self.shadowHeight && bounds.contains(point)
+    }
 
     init(width: CGFloat, y: CGFloat) {
         let top = y - Self.lineHeight / 2
         super.init(frame: CGRect(x: 0, y: top - Self.shadowHeight, width: width, height: Self.shadowHeight + Self.tabSize.height))
-        isUserInteractionEnabled = false
         let shadow = CAGradientLayer()
         shadow.frame = CGRect(x: 0, y: 0, width: width, height: Self.shadowHeight)
-        shadow.colors = [UIColor.black.withAlphaComponent(0), UIColor.black.withAlphaComponent(0.14)].map(\.cgColor)
+        shadow.colors = [0, 0.005, 0.026, 0.058, 0.085, 0.15].map { UIColor.black.withAlphaComponent($0).cgColor }
+        shadow.locations = [0, 0.25, 0.5, 0.75, 0.865, 1]
         layer.addSublayer(shadow)
         let line = UIView(frame: CGRect(x: 0, y: Self.shadowHeight, width: width, height: Self.lineHeight))
         line.backgroundColor = Self.blue
         addSubview(line)
         let tab = UIView(frame: CGRect(x: width - Self.tabSize.width, y: Self.shadowHeight, width: Self.tabSize.width, height: Self.tabSize.height))
-        tab.backgroundColor = Self.blue
-        tab.layer.cornerRadius = 12
-        tab.layer.maskedCorners = [.layerMinXMaxYCorner]
+        // Round the inside corner where the handle meets the rule as well as the outer edge.
+        let radius: CGFloat = 2.5
+        let bottom = tab.bounds.height
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: tab.bounds.width, y: Self.lineHeight))
+        path.addLine(to: CGPoint(x: -radius, y: Self.lineHeight))
+        path.addArc(withCenter: CGPoint(x: -radius, y: Self.lineHeight + radius), radius: radius,
+                    startAngle: -.pi / 2, endAngle: 0, clockwise: true)
+        path.addArc(withCenter: CGPoint(x: radius, y: bottom - radius), radius: radius,
+                    startAngle: .pi, endAngle: .pi / 2, clockwise: false)
+        path.addLine(to: CGPoint(x: tab.bounds.width, y: bottom))
+        path.close()
+        let grip = CAShapeLayer()
+        grip.fillColor = Self.blue.cgColor
+        grip.path = path.cgPath
+        tab.layer.addSublayer(grip)
         addSubview(tab)
         for row in 0..<3 {
-            let bar = UIView(frame: CGRect(x: 15, y: 14 + CGFloat(row) * 7, width: 34, height: 3))
+            let bar = UIView(frame: CGRect(x: 5, y: 6 + CGFloat(row) * 3.5, width: 22, height: 1.5))
             bar.backgroundColor = .white
             tab.addSubview(bar)
         }

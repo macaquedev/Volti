@@ -19,6 +19,50 @@ final class RenderToken: @unchecked Sendable {
     }
 }
 
+/// Frames carry absolute PDF indices for ink, links and crop geometry. Saved
+/// positions count physical sheets from the start of this particular entry.
+struct ReaderPageMap {
+    let documentRange: Range<Int>
+    let frames: [PageFrame]
+    private let starts: [Int]
+
+    init?(documentRange: Range<Int>, physicalCount: Int,
+          adjustments: PageAdjustments = .init(), marginZoom: Double = 1) {
+        guard !documentRange.isEmpty, documentRange.lowerBound >= 0,
+              documentRange.upperBound <= physicalCount else { return nil }
+        self.documentRange = documentRange
+        var starts: [Int] = [], frames: [PageFrame] = []
+        starts.reserveCapacity(documentRange.count)
+        frames.reserveCapacity(documentRange.count)
+        for physical in documentRange {
+            starts.append(frames.count)
+            let angle = adjustments.angles[physical] ?? 0
+            let regions = adjustments.regions(physical, marginZoom: marginZoom)
+            for region in regions {
+                frames.append(PageFrame(physical: physical, region: region, angle: angle, aspect: 0, isSplit: regions.count == 2))
+            }
+        }
+        self.starts = starts
+        self.frames = frames
+    }
+
+    func firstFrame(of physical: Int) -> Int? {
+        guard documentRange.contains(physical) else { return nil }
+        return starts[physical - documentRange.lowerBound]
+    }
+
+    func position(of index: Int) -> LastPosition {
+        let index = min(max(index, 0), frames.count - 1)
+        let page = frames[index].physical - documentRange.lowerBound
+        return LastPosition(page: page, half: index - starts[page])
+    }
+
+    func virtualPage(for position: LastPosition) -> Int {
+        let first = starts[min(max(position.page, 0), starts.count - 1)]
+        return position.half == 1 && frames[first].isSplit ? first + 1 : first
+    }
+}
+
 final class PageRenderer: @unchecked Sendable {
     static let previewScale: CGFloat = 0.25
 
@@ -26,8 +70,10 @@ final class PageRenderer: @unchecked Sendable {
     private let metadata: PDFDocument
     private let aspectLock = NSLock()
     private var aspects: [Int: CGFloat] = [:]
+    private var linkRegions: [Int: [PDFInternalLink]] = [:]
     private var adjustments = PageAdjustments()
-    private var frames: [PageFrame] = []
+    private var pages: ReaderPageMap
+    var documentRange: Range<Int> { aspectLock.withLock { pages.documentRange } }
     private let foreground: RenderLane
     private let background: RenderLane
     // A render already in flight may finish after a crop or margin change. Keep those
@@ -35,8 +81,10 @@ final class PageRenderer: @unchecked Sendable {
     private final class RenderCache: @unchecked Sendable {
         let images = NSCache<NSString, UIImage>()
         let previews = NSCache<NSNumber, UIImage>()
+        let visibility: PDFAnnotationVisibility
 
-        init() {
+        init(visibility: PDFAnnotationVisibility = .current) {
+            self.visibility = visibility
             images.totalCostLimit = 160 << 20
             previews.totalCostLimit = 24 << 20
         }
@@ -52,26 +100,23 @@ final class PageRenderer: @unchecked Sendable {
     private let generationLock = NSLock()
     private var prefetchGeneration = 0
 
-    static func load(source: PDFSource) async -> PageRenderer? {
-        await Task.detached(priority: .userInitiated) { PageRenderer(source: source) }.value
+    static func load(source: PDFSource, documentRange: Range<Int>) async -> PageRenderer? {
+        await Task.detached(priority: .userInitiated) { PageRenderer(source: source, documentRange: documentRange) }.value
     }
 
-    init?(source: PDFSource) {
-        guard let open = try? source.opener(), let first = open(), first.pageCount > 0,
-              let second = open(), let third = open() else { return nil }
+    init?(source: PDFSource, documentRange: Range<Int>) {
+        guard let open = try? source.opener(), let first = open(),
+              let pages = ReaderPageMap(documentRange: documentRange, physicalCount: first.pageCount),
+              let second = open(), let third = open(), second.pageCount == first.pageCount,
+              third.pageCount == first.pageCount else { return nil }
+        self.pages = pages
         physicalCount = first.pageCount
         metadata = third
         foreground = RenderLane(document: first, label: "volti.render.foreground", qos: .userInteractive)
         background = RenderLane(document: second, label: "volti.render.background", qos: .utility)
-        frames = (0..<first.pageCount).map { PageFrame(physical: $0, region: PageCrop.full, angle: 0, aspect: 0, isSplit: false) }
     }
 
-    /// Reader pages: one per physical page, two for a split page.
-    var pageCount: Int {
-        aspectLock.lock()
-        defer { aspectLock.unlock() }
-        return frames.count
-    }
+    var pageCount: Int { aspectLock.withLock { pages.frames.count } }
 
     /// Aspect of what the reader shows: the page's visible region.
     func aspect(of index: Int) -> CGFloat {
@@ -91,8 +136,7 @@ final class PageRenderer: @unchecked Sendable {
         if let known = aspects[physical] { return known }
         var value: CGFloat = 0.77
         if let page = metadata.page(at: physical) {
-            var size = page.bounds(for: .cropBox).size
-            if page.rotation % 180 != 0 { size = CGSize(width: size.height, height: size.width) }
+            let size = page.displayedCropSize
             if size.width > 0, size.height > 0 { value = size.width / size.height }
         }
         aspects[physical] = value
@@ -102,35 +146,32 @@ final class PageRenderer: @unchecked Sendable {
     func frame(of index: Int) -> PageFrame {
         aspectLock.lock()
         defer { aspectLock.unlock() }
-        guard frames.indices.contains(index) else {
-            return PageFrame(physical: max(0, min(index, physicalCount - 1)), region: PageCrop.full, angle: 0, aspect: 0.77, isSplit: false)
-        }
-        var frame = frames[index]
-        frame.aspect = knownAspect(of: frame.physical)
-        return frame
+        return frame(withAspectAt: min(max(0, index), pages.frames.count - 1))
     }
 
     func crop(of index: Int) -> CGRect { frame(of: index).region }
     func physical(of index: Int) -> Int { frame(of: index).physical }
 
     /// The first reader page showing a physical page; where `point` is given, the half that holds it.
-    func virtualPage(of physical: Int, containing point: CGPoint? = nil) -> Int {
+    func virtualPage(of physical: Int, containing point: CGPoint? = nil) -> Int? {
         aspectLock.lock()
         defer { aspectLock.unlock() }
-        let shown = frames.indices.filter { frames[$0].physical == physical }
-        guard let first = shown.first else { return max(0, min(frames.count - 1, physical)) }
-        guard let point else { return first }
-        return shown.first { frame(withAspectAt: $0).contains(x: point.x, y: point.y) } ?? first
+        guard let first = pages.firstFrame(of: physical) else { return nil }
+        guard let point, pages.frames[first].isSplit,
+              frame(withAspectAt: first + 1).contains(x: point.x, y: point.y) else { return first }
+        return first + 1
     }
 
     func virtualPage(for position: LastPosition) -> Int {
-        let first = virtualPage(of: position.page)
-        let target = first + position.half
-        return target < pageCount && physical(of: target) == position.page ? target : first
+        aspectLock.withLock { pages.virtualPage(for: position) }
+    }
+
+    func position(of index: Int) -> LastPosition {
+        aspectLock.withLock { pages.position(of: index) }
     }
 
     private func frame(withAspectAt index: Int) -> PageFrame {
-        var frame = frames[index]
+        var frame = pages.frames[index]
         frame.aspect = knownAspect(of: frame.physical)
         return frame
     }
@@ -142,32 +183,59 @@ final class PageRenderer: @unchecked Sendable {
     }
 
     /// Replaces every page's adjustments, rebuilds the reader pages and drops images rendered for the old ones.
-    func setAdjustments(_ new: PageAdjustments, marginZoom: Double) {
+    func setAdjustments(_ new: PageAdjustments, marginZoom: Double, documentRange: Range<Int>) -> Bool {
         aspectLock.lock()
         var cleaned = new
         cleaned.crops = new.crops.filter { !PageCrop.isFull($0.value) }
         cleaned.angles = new.angles.filter { abs($0.value) > 0.001 }
         let zoom = MarginZoom.clamped(marginZoom)
-        guard cleaned != adjustments || zoom != self.marginZoom else {
+        guard cleaned != adjustments || zoom != self.marginZoom || documentRange != pages.documentRange else {
             aspectLock.unlock()
-            return
+            return true
+        }
+        guard let updated = ReaderPageMap(documentRange: documentRange, physicalCount: physicalCount,
+                                         adjustments: cleaned, marginZoom: zoom) else {
+            aspectLock.unlock()
+            return false
         }
         self.marginZoom = zoom
         adjustments = cleaned
-        var built: [PageFrame] = []
-        for physical in 0..<physicalCount {
-            let angle = cleaned.angles[physical] ?? 0
-            let regions = cleaned.regions(physical, marginZoom: zoom)
-            for region in regions {
-                built.append(PageFrame(physical: physical, region: region, angle: angle, aspect: 0, isSplit: regions.count == 2))
-            }
-        }
-        frames = built
-        renderCache = RenderCache()
+        pages = updated
+        renderCache = RenderCache(visibility: renderCache.visibility)
         aspectLock.unlock()
-        generationLock.lock()
-        prefetchGeneration += 1
-        generationLock.unlock()
+        _ = bumpGeneration()
+        return true
+    }
+
+    /// Refresh on reader activation and preference changes, deferring while
+    /// editing. In-flight work can only fill its original cache.
+    @discardableResult
+    func refreshPDFAnnotationVisibility() -> Bool {
+        let visibility = PDFAnnotationVisibility.current
+        aspectLock.lock()
+        guard renderCache.visibility != visibility else {
+            aspectLock.unlock()
+            return false
+        }
+        renderCache = RenderCache(visibility: visibility)
+        aspectLock.unlock()
+        _ = bumpGeneration()
+        return true
+    }
+
+    /// Hit test a normalized reader slot. The caller navigates to a physical
+    /// page, never a URL, script, or external document.
+    func pdfLinkTarget(index: Int, at point: CGPoint) -> Int? {
+        aspectLock.lock()
+        defer { aspectLock.unlock() }
+        guard renderCache.visibility.contains(.hyperlinks), pages.frames.indices.contains(index) else { return nil }
+        let frame = self.frame(withAspectAt: index)
+        if linkRegions[frame.physical] == nil {
+            linkRegions[frame.physical] = metadata.page(at: frame.physical)?.internalLinks(in: metadata) ?? []
+        }
+        guard let target = PDFInternalLink.target(in: linkRegions[frame.physical] ?? [], frame: frame, at: point),
+              pages.documentRange.contains(target) else { return nil }
+        return target
     }
 
     func cachedImage(index: Int, pixelSize: CGSize) -> UIImage? {
@@ -180,27 +248,40 @@ final class PageRenderer: @unchecked Sendable {
 
     /// PDF layer selections and their thumbnail use the whole sheet, even if
     /// the reader only shows a cropped or split portion of it.
-    func originalPageImage(physical: Int, width: CGFloat) async -> UIImage? {
+    func originalPageImage(physical: Int, width: CGFloat, scope: ReaderPageScope = .entry) async -> UIImage? {
         let aspect = pageAspect(of: physical)
         let size = CGSize(width: width, height: min(width / aspect, 4096)).fittingPage(aspect: aspect)
         let frame = PageFrame(physical: physical, region: PageCrop.full, angle: 0, aspect: aspect, isSplit: false)
-        return await foreground.render(index: physical, size: size, frame: frame, token: nil)
+        return await cropPreview(frame: frame, size: size, scope: scope)
+    }
+
+    /// Editor previews are transient. Keep them out of the reader's committed caches.
+    func cropPreview(frame: PageFrame, size: CGSize, scope: ReaderPageScope = .entry) async -> UIImage? {
+        guard scope.range(entry: documentRange, physicalCount: physicalCount).contains(frame.physical) else { return nil }
+        let token = RenderToken()
+        return await withTaskCancellationHandler {
+            await foreground.render(size: size, frame: frame, visibility: cache.visibility, token: token)
+        } onCancel: { token.cancel() }
     }
 
     func preview(index: Int, pixelSize: CGSize, token: RenderToken? = nil) async -> UIImage? {
-        let previews = cache.previews
+        guard (0..<pageCount).contains(index) else { return nil }
+        let batch = cache
+        let previews = batch.previews
         if let hit = previews.object(forKey: NSNumber(value: index)) { return hit }
         let small = Self.previewSize(for: pixelSize)
-        let image = await foreground.render(index: index, size: small, frame: frame(of: index), token: token)
+        let image = await foreground.render(size: small, frame: frame(of: index), visibility: batch.visibility, token: token)
         if let image { previews.setObject(image, forKey: NSNumber(value: index), cost: Self.cost(of: image)) }
         return image
     }
 
     func image(index: Int, pixelSize: CGSize, token: RenderToken? = nil) async -> UIImage? {
-        let images = cache.images
+        guard (0..<pageCount).contains(index) else { return nil }
+        let batch = cache
+        let images = batch.images
         let key = Self.key(index, pixelSize)
         if let hit = images.object(forKey: key as NSString) { return hit }
-        let image = await foreground.render(index: index, size: pixelSize, frame: frame(of: index), token: token)
+        let image = await foreground.render(size: pixelSize, frame: frame(of: index), visibility: batch.visibility, token: token)
         if let image { images.setObject(image, forKey: key as NSString, cost: Self.cost(of: image)) }
         return image
     }
@@ -215,11 +296,11 @@ final class PageRenderer: @unchecked Sendable {
             background.async { [self] document in
                 let images = batch.images, previews = batch.previews
                 guard isCurrent(generation), images.object(forKey: key as NSString) == nil else { return }
-                guard let image = RenderLane.draw(document, index: index, size: size, frame: frame) else { return }
+                guard let image = RenderLane.draw(document, size: size, frame: frame, visibility: batch.visibility) else { return }
                 images.setObject(image, forKey: key as NSString, cost: Self.cost(of: image))
                 if previews.object(forKey: NSNumber(value: index)) == nil {
                     let small = Self.previewSize(for: size)
-                    if let preview = RenderLane.draw(document, index: index, size: small, frame: frame) {
+                    if let preview = RenderLane.draw(document, size: small, frame: frame, visibility: batch.visibility) {
                         previews.setObject(preview, forKey: NSNumber(value: index), cost: Self.cost(of: preview))
                     }
                 }
@@ -266,45 +347,85 @@ private final class RenderLane: @unchecked Sendable {
         queue.async { [self] in work(document) }
     }
 
-    func render(index: Int, size: CGSize, frame: PageFrame, token: RenderToken?) async -> UIImage? {
+    func render(size: CGSize, frame: PageFrame,
+                visibility: PDFAnnotationVisibility, token: RenderToken?) async -> UIImage? {
         await withCheckedContinuation { continuation in
             queue.async { [self] in
                 if token?.isCancelled == true {
                     continuation.resume(returning: nil)
                     return
                 }
-                continuation.resume(returning: Self.draw(document, index: index, size: size, frame: frame))
+                continuation.resume(returning: Self.draw(document, size: size, frame: frame, visibility: visibility))
             }
         }
     }
 
-    static func draw(_ document: PDFDocument, index: Int, size: CGSize, frame: PageFrame) -> UIImage? {
+    static func draw(_ document: PDFDocument, size: CGSize, frame: PageFrame,
+                     visibility: PDFAnnotationVisibility) -> UIImage? {
         guard let page = document.page(at: frame.physical) else { return nil }
+        // Each serial lane has its own private document. Only suppress marks
+        // that the PDF itself allows to display, and restore them on every exit.
+        let hidden: [PDFAnnotation] = visibility == .all ? [] : page.annotations.filter {
+            $0.shouldDisplay && !visibility.shows($0.type)
+        }
+        for mark in hidden { mark.shouldDisplay = false }
+        defer { for mark in hidden { mark.shouldDisplay = true } }
+        let links = visibility.contains(.hyperlinks) ? page.internalLinks(in: document) : []
         let crop = frame.region
-        guard !PageCrop.isFull(crop) || frame.angle != 0 else { return page.thumbnail(of: size, for: .cropBox) }
-        let whole = CGSize(width: (size.width / crop.width).rounded(), height: (size.height / crop.height).rounded())
-        guard var full = page.thumbnail(of: whole, for: .cropBox).cgImage else { return nil }
-        if frame.angle != 0 { full = rotated(full, degrees: frame.angle) ?? full }
-        let region = CGRect(
-            x: crop.minX * CGFloat(full.width), y: crop.minY * CGFloat(full.height),
-            width: crop.width * CGFloat(full.width), height: crop.height * CGFloat(full.height)).integral
-        guard let part = full.cropping(to: region) else { return nil }
-        return UIImage(cgImage: part, scale: 1, orientation: .up)
-    }
-
-    /// Turns the page about its centre on white paper, keeping the bitmap size.
-    private static func rotated(_ image: CGImage, degrees: Double) -> CGImage? {
-        let width = image.width, height = image.height
-        guard let context = CGContext(
-            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        guard !links.isEmpty || !hidden.isEmpty || !PageCrop.isFull(crop) || frame.angle != 0 else { return page.thumbnail(of: size, for: .cropBox) }
+        // Allocate only the destination. A tiny crop can otherwise request a bitmap
+        // tens of thousands of pixels wide. PDFKit also draws embedded annotations.
+        let width = Int(size.width.rounded()), height = Int(size.height.rounded())
+        guard width > 0, height > 0, crop.width > 0, crop.height > 0,
+              let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        let output = CGRect(x: 0, y: 0, width: width, height: height)
+        let paper = PageCrop.paper(in: output, showing: crop)
+        let bounds = page.displayedCropSize
+        guard bounds.width > 0, bounds.height > 0 else { return nil }
         context.setFillColor(UIColor.white.cgColor)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
-        context.translateBy(x: CGFloat(width) / 2, y: CGFloat(height) / 2)
-        context.rotate(by: -degrees * .pi / 180)
-        context.interpolationQuality = .high
-        context.draw(image, in: CGRect(x: -CGFloat(width) / 2, y: -CGFloat(height) / 2, width: CGFloat(width), height: CGFloat(height)))
-        return context.makeImage()
+        context.fill(output)
+        // Core Graphics uses a bottom-left origin, unlike the top-left crop and ink.
+        context.translateBy(x: paper.midX, y: output.height - paper.midY)
+        context.rotate(by: -frame.angle * .pi / 180)
+        context.translateBy(x: -paper.width / 2, y: -paper.height / 2)
+        context.scaleBy(x: paper.width / bounds.width, y: paper.height / bounds.height)
+        context.clip(to: CGRect(origin: .zero, size: bounds))
+        context.saveGState()
+        page.draw(with: .cropBox, to: context)
+        context.restoreGState()
+        for link in links {
+            let rect = link.paperBounds
+            context.setFillColor(red: 0.27, green: 0.61, blue: 0.78, alpha: 0.12)
+            context.fill(rect)
+            context.setStrokeColor(red: 0.27, green: 0.61, blue: 0.78, alpha: 1)
+            context.stroke(rect.insetBy(dx: 0.3, dy: 0.3), width: 0.6)
+        }
+        guard let result = context.makeImage() else { return nil }
+        return UIImage(cgImage: result)
+    }
+}
+
+extension PDFPage {
+    fileprivate func internalLinks(in document: PDFDocument) -> [PDFInternalLink] {
+        guard let ref = pageRef else { return [] }
+        let paper = CGRect(origin: .zero, size: displayedCropSize)
+        guard !paper.isEmpty else { return [] }
+        let transform = ref.getDrawingTransform(.cropBox, rect: paper, rotate: 0, preserveAspectRatio: false)
+        return annotations.compactMap { mark in
+            guard mark.shouldDisplay, PDFAnnotationVisibility.hyperlinks.shows(mark.type),
+                  let action = mark.action as? PDFActionGoTo, let destination = action.destination.page,
+                  destination.document === document else { return nil }
+            let target = document.index(for: destination)
+            guard (0..<document.pageCount).contains(target) else { return nil }
+            return PDFInternalLink(bounds: mark.bounds.applying(transform), paper: paper, target: target)
+        }
     }
 
+    var displayedCropSize: CGSize {
+        let size = bounds(for: .cropBox).size
+        return rotation % 180 == 0 ? size : CGSize(width: size.height, height: size.width)
+    }
 }

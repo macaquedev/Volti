@@ -13,14 +13,26 @@ final class ReaderModel: Identifiable {
     private(set) var currentPage: Int
     private(set) var isHalfStep = false
     var visiblePageCount = 1
+    struct PageNotice: Identifiable {
+        enum Content { case turns(split: Bool), flag(Bool) }
+        let id = UUID()
+        let content: Content
+    }
+    var pageNotice: PageNotice?
+    @ObservationIgnored private var flagRequest: UInt64 = 0
+    var noteSession = ScoreNoteSession()
     private(set) var pageCount = 0
     var queue: PlaybackQueue<Score>
     private(set) var flaggedPages: Set<Int> = []
     private(set) var links: [PageLink] = []
     private(set) var buttons: [PageButton] = []
-    @ObservationIgnored var onLinksChange: () -> Void = {}
-    @ObservationIgnored var onButtonsChange: () -> Void = {}
+    @ObservationIgnored var onMarkersChange: () -> Void = {}
+    @ObservationIgnored var onPageEditError: (String) -> Void = { DebugLog.write($0) }
+    @ObservationIgnored var otherReaders: () -> [ReaderModel] = { [] }
+    @ObservationIgnored private var savedPages: ReaderStorage.Pages?
+    let documentHash: String
     @ObservationIgnored var arrive: (_ page: Int, _ x: Double, _ y: Double) -> Void = { _, _, _ in }
+    @ObservationIgnored var highlightText: (_ page: Int, _ area: CGRect) -> Void = { _, _ in }
     @ObservationIgnored var performExternal: (PageButton) -> Void = { _ in }
     @ObservationIgnored var onCropsChange: () -> Void = {}
     @ObservationIgnored private(set) var storage: ReaderStorage?
@@ -38,8 +50,8 @@ final class ReaderModel: Identifiable {
     @ObservationIgnored var swipe: (TurnDirection) -> Void = { _ in }
     @ObservationIgnored var reclaimKeyboardFocus: () -> Void = {}
     @ObservationIgnored var onToggleControls: () -> Void = {}
-    @ObservationIgnored var onShowDisplayOptions: () -> Void = {}
-    @ObservationIgnored var onAnnotate: () -> Void = {}
+    @ObservationIgnored var onShowDisplayOptions: (Bool?) -> Void = { _ in }
+    @ObservationIgnored var onAnnotate: (ReaderModel) -> Bool = { _ in true }
     @ObservationIgnored var onFlip: (TurnDirection, CGImage?) -> Bool = { _, _ in false }
     /// The previous score's last view, for the reader to turn away from when this score was flipped to.
     @ObservationIgnored var incomingTurn: (snapshot: CGImage, direction: TurnDirection)?
@@ -49,8 +61,9 @@ final class ReaderModel: Identifiable {
 
     init(score: Score, source: PDFSource, queue: PlaybackQueue<Score>, startPage: Int? = nil, renderer preloaded: PageRenderer? = nil) {
         self.score = score
+        documentHash = score.sha256
         self.queue = queue
-        currentPage = startPage ?? score.lastPage
+        currentPage = max(0, min(startPage ?? score.lastPage, score.pageCount - 1))
         restoredHalf = startPage == nil ? score.lastHalf : 0
         if let preloaded {
             adopt(preloaded)
@@ -63,38 +76,124 @@ final class ReaderModel: Identifiable {
 
     func loaded() async { await loadTask?.value }
 
-    func beginAnnotating() {
-        guard let annotations, renderer != nil else { return }
-        onAnnotate()
+    var pencilActivity = PencilActivity()
+    @ObservationIgnored weak var pencilSurface: UIView?
+
+    func beginAnnotating(pencil: Bool = false) {
+        guard let annotations, renderer != nil, onAnnotate(self) else { return }
+        guard !annotations.isEditing else { return }
+        let exit = UserDefaults.standard.string(forKey: PencilPreferences.exit).flatMap(PencilPreferences.Exit.init(rawValue:))
+        pencilActivity.exit = pencil ? (exit ?? .never) : .never
         annotations.beginEditing(page: physicalPage)
     }
 
     func attach(storage: ReaderStorage) {
         self.storage = storage
-        guard let scoreID = score.id else { return }
-        let annotations = AnnotationModel(scoreID: scoreID, store: AnnotationStore(dbQueue: storage.dbQueue))
+        guard let scoreID = score.documentID else { return }
+        let document = AnnotationDocument(scoreID: scoreID, sha256: documentHash, addedAt: score.documentAddedAt)
+        let annotations = AnnotationModel(document: document, store: AnnotationStore(dbQueue: storage.dbQueue))
         self.annotations = annotations
+        annotations.markerReader = self
         Task { flaggedPages = (try? await storage.flaggedPages(scoreID: scoreID)) ?? [] }
-        Task { await reloadLinks() }
-        Task { await reloadButtons() }
-        Task { await reloadAdjustments() }
+        Task { [weak self] in
+            do {
+                let snapshot = try await storage.loadPages(scoreID: scoreID)
+                // A save in another reader may have already installed a newer snapshot.
+                guard let self, savedPages == nil else { return }
+                accept(snapshot)
+            } catch { self?.onPageEditError(error.localizedDescription) }
+        }
     }
 
-    func reloadAdjustments() async {
-        guard let storage, let scoreID = score.id, let renderer else { return }
-        let stored: PageAdjustments
-        do { stored = try await storage.adjustments(scoreID: scoreID) } catch {
-            DebugLog.write("adjustments load failed: \(error)")
-            return
+    func accept(_ pages: ReaderStorage.Pages, localGuide: Bool = false) {
+        // Crops already refresh the canvas. Don't replace it after its own drag.
+        let refreshGuide: Bool
+        if !localGuide, isHalfStep, renderer?.adjustmentsInUse == pages.adjustments,
+           let key = guideKey(for: currentPage) {
+            refreshGuide = savedPages?.halfTurnGuides[key] != pages.halfTurnGuides[key]
+        } else {
+            refreshGuide = false
         }
-        if stored != renderer.adjustmentsInUse { applyAdjustments(stored, to: renderer) }
+        savedPages = pages
+        if let renderer { applySavedAdjustments(to: renderer) }
+        if refreshGuide { onCropsChange() }
+        updateMarkers()
+    }
+
+    private func guideKey(for virtualPage: Int) -> LastPosition? {
+        guard let renderer, (0..<renderer.pageCount).contains(virtualPage) else { return nil }
+        var key = renderer.position(of: virtualPage)
+        key.page += renderer.documentRange.lowerBound
+        return key
+    }
+
+    func halfTurnGuide(for virtualPage: Int) -> CGFloat? {
+        guard let key = guideKey(for: virtualPage) else { return nil }
+        return savedPages?.halfTurnGuides[key]
+    }
+
+    /// The canvas previews the drag locally. Publish only its final position.
+    @discardableResult
+    func setHalfTurnGuide(_ fraction: CGFloat?, for virtualPage: Int) -> Bool {
+        guard isHalfStep, currentPage == virtualPage, let key = guideKey(for: virtualPage),
+              let savedPages, savedPages.adjustments == adjustments else {
+            onCropsChange()
+            return false
+        }
+        let original = savedPages.halfTurnGuides[key]
+        guard original != fraction else { return true }
+        let saved = commit(.halfTurnGuide(key, adjustments: adjustments, from: original, to: fraction))
+        if !saved { onCropsChange() }
+        return saved
+    }
+
+    private func updateMarkers() {
+        guard let savedPages else { return }
+        let range = score.documentRange
+        let links = savedPages.links.filter { range.contains($0.fromPage) && range.contains($0.toPage) }
+        let buttons = savedPages.buttons.filter { range.contains($0.page) }
+        guard self.links != links || self.buttons != buttons else { return }
+        self.links = links
+        self.buttons = buttons
+        onMarkersChange()
+    }
+
+    private func applySavedAdjustments(to renderer: PageRenderer) {
+        guard let savedAdjustments = savedPages?.adjustments else { return }
+        if savedAdjustments != renderer.adjustmentsInUse { applyAdjustments(savedAdjustments, to: renderer) }
         restoreHalf(in: renderer)
+    }
+
+    var editableRange: Range<Int>? {
+        guard let renderer, renderer.documentRange == score.documentRange, score.sha256 == documentHash else { return nil }
+        return renderer.documentRange
+    }
+
+    func publish(_ pages: ReaderStorage.Pages, localGuide: Bool = false) {
+        accept(pages, localGuide: localGuide)
+        for model in otherReaders() { model.accept(pages) }
+    }
+
+    /// Save and publish on the main actor in commit order, including background tabs.
+    @discardableResult
+    func commit(_ change: ReaderStorage.Change) -> Bool {
+        guard let storage, let document = annotations?.document, let editableRange else { return false }
+        do {
+            let pages = try storage.commit(change, scoreID: document.scoreID, sha256: document.sha256,
+                                           addedAt: document.addedAt, documentRange: editableRange)
+            let localGuide = if case .halfTurnGuide = change { true } else { false }
+            publish(pages, localGuide: localGuide)
+            return true
+        } catch {
+            onPageEditError(error.localizedDescription)
+            return false
+        }
     }
 
     private func restoreHalf(in renderer: PageRenderer) {
         defer { restoredHalf = 0 }
         guard restoredHalf > 0 else { return }
-        let target = renderer.virtualPage(for: LastPosition(page: physicalPage, half: restoredHalf))
+        let target = renderer.virtualPage(for: LastPosition(page: relativePage, half: restoredHalf))
         if target != currentPage {
             currentPage = target
             jump(target)
@@ -105,79 +204,63 @@ final class ReaderModel: Identifiable {
 
     var physicalPageCount: Int { renderer?.physicalCount ?? pageCount }
     var lastPosition: LastPosition {
-        let physical = physicalPage
-        return LastPosition(page: physical, half: max(0, currentPage - (renderer?.virtualPage(of: physical) ?? currentPage)))
-    }
-    var physicalPage: Int { renderer?.physical(of: currentPage) ?? currentPage }
-
-    /// Persists and shows new adjustments. Nothing is rewritten in the PDF.
-    func setAdjustments(_ new: PageAdjustments) {
-        guard let renderer, let storage, let scoreID = score.id else { return }
-        applyAdjustments(new, to: renderer)
-        Task {
-            do { try await storage.setAdjustments(new, scoreID: scoreID) } catch { DebugLog.write("adjustments save failed: \(error)") }
+        guard var position = renderer?.position(of: currentPage) else {
+            return LastPosition(page: currentPage, half: restoredHalf)
         }
+        // The renderer may arrive before the saved page splits.
+        if restoredHalf > 0 { position.half = restoredHalf }
+        return position
     }
+
+    /// Saved positions and new tabs are relative to this entry; all ink and markers
+    /// refer to the physical page of the parent PDF, including during loading.
+    var relativePage: Int { lastPosition.page }
+    var physicalPage: Int { renderer?.physical(of: currentPage) ?? score.documentOffset + currentPage }
 
     /// Shows a physical page, for bookmarks, links, search hits and other whole-page references.
     func show(physicalPage page: Int, at point: CGPoint? = nil) {
-        jump(renderer?.virtualPage(of: page, containing: point) ?? page)
+        guard let target = renderer?.virtualPage(of: page, containing: point) else { return }
+        jump(target)
     }
 
     private func applyAdjustments(_ new: PageAdjustments, to renderer: PageRenderer) {
         let position = lastPosition
-        renderer.setAdjustments(new, marginZoom: score.marginZoom)
+        guard renderer.setAdjustments(new, marginZoom: score.marginZoom, documentRange: score.documentRange) else {
+            self.renderer = nil
+            pageCount = 0
+            return
+        }
         pageCount = renderer.pageCount
         currentPage = renderer.virtualPage(for: position)
         onCropsChange()
     }
 
-    func reloadLinks() async {
-        guard let storage, let scoreID = score.id else { return }
-        links = (try? await storage.links(scoreID: scoreID)) ?? []
-        onLinksChange()
-    }
-
-    func addLink(_ link: PageLink) {
-        guard let storage else { return }
-        Task { try? await storage.add(link); await reloadLinks() }
-    }
-
-    func deleteLink(_ link: PageLink) {
-        guard let storage, let id = link.id else { return }
-        Task { try? await storage.deleteLink(id: id); await reloadLinks() }
-    }
+    func deleteLink(_ link: PageLink) { commit(.removeLink(link)) }
 
     func follow(_ link: PageLink) {
-        let page = renderer?.virtualPage(of: link.toPage, containing: CGPoint(x: link.toX, y: link.toY)) ?? link.toPage
+        guard links.contains(link),
+              let page = renderer?.virtualPage(of: link.toPage, containing: CGPoint(x: link.toX, y: link.toY)) else { return }
         jump(page)
         arrive(page, link.toX, link.toY)
     }
 
-    func reloadButtons() async {
-        guard let storage, let scoreID = score.id else { return }
-        buttons = (try? await storage.buttons(scoreID: scoreID)) ?? []
-        onButtonsChange()
-    }
+    func deleteButton(_ button: PageButton) { commit(.removeButton(button)) }
 
-    func addButton(_ button: PageButton) {
-        guard let storage else { return }
-        Task { try? await storage.add(button); await reloadButtons() }
-    }
-
-    func deleteButton(_ button: PageButton) {
-        guard let storage, let id = button.id else { return }
-        Task { try? await storage.deleteButton(id: id); await reloadButtons() }
-    }
-
-    func press(_ button: PageButton) {
+    func press(_ button: PageButton, partialTurn: () -> Void) {
+        guard buttons.contains(button) else { return }
         switch button.action {
         case .nextScore: _ = onFlip(.next, nil)
         case .previousScore: _ = onFlip(.previous, nil)
-        case .partialTurn: turn(.next)
+        case .partialTurn: partialTurn()
         case .fullTurn: jump(min(pageCount - 1, currentPage + max(1, visiblePageCount)))
-        case .goTo: show(physicalPage: (Int(button.value) ?? 1) - 1)
-        case .metronome, .tempo, .pitch, .openLink: performExternal(button)
+        case .goTo:
+            if let page = ButtonDestination.legacyPage(button.value) {
+                show(physicalPage: page)
+            } else {
+                performExternal(button)
+            }
+        case .note: noteSession.showButton(button.value, page: button.page)
+        case .metronome, .tempo, .seekAudio, .playAudio, .pitch, .midi, .openLink: performExternal(button)
         }
     }
 
@@ -185,36 +268,52 @@ final class ReaderModel: Identifiable {
 
     var pageRangeLabel: String {
         let first = numbering.label(currentPage)
-        guard visiblePageCount > 1 else { return "p. \(first) of \(numbering.lastLabel)" }
-        let last = numbering.label(currentPage + visiblePageCount - 1)
-        return "pp. \(first)-\(last) of \(numbering.lastLabel)"
+        let last = min(currentPage + visiblePageCount - 1, pageCount - 1)
+        let span = last > currentPage ? "pp. \(first)-\(numbering.label(last))" : "p. \(first)"
+        return "\(span) of \(numbering.lastLabel)" + (score.isItemBookmark ? " (Bookmark)" : "")
     }
 
     var isCurrentPageFlagged: Bool { flaggedPages.contains(physicalPage) }
 
     func updateMetadata(_ updated: Score) {
         guard updated.id == score.id else { return }
-        let changed = score.marginZoom != updated.marginZoom
+        let rangeChanged = score.documentRange != updated.documentRange
+        let changed = rangeChanged || score.marginZoom != updated.marginZoom
         score = updated
         if changed, let renderer { applyAdjustments(renderer.adjustmentsInUse, to: renderer) }
+        if rangeChanged { updateMarkers() }
     }
 
     func updateFlags(_ pages: Set<Int>) { flaggedPages = pages }
 
-    func toggleFlag() {
-        guard let storage, let scoreID = score.id else { return }
+    func toggleFlag(ifCurrently expected: Bool? = nil, onSaved: ((Bool) -> Void)? = nil) {
+        guard let storage, let document = annotations?.document, let range = editableRange else { return }
         let page = physicalPage
-        let flag = !flaggedPages.contains(page)
+        let current = flaggedPages.contains(page)
+        if let expected, current != expected { return }
+        let flag = !current
+        flagRequest &+= 1
+        let request = flagRequest
         if flag { flaggedPages.insert(page) } else { flaggedPages.remove(page) }
-        Task { try? await storage.setFlag(flag, page: page, scoreID: scoreID) }
+        Task {
+            do {
+                try await storage.setFlag(flag, page: page, document: document, documentRange: range)
+                guard request == flagRequest, page == physicalPage, range == editableRange,
+                      isCurrentPageFlagged == flag else { return }
+                onSaved?(flag)
+            } catch {
+                if let saved = try? await storage.flaggedPages(scoreID: document.scoreID) { updateFlags(saved) }
+                onPageEditError(error.localizedDescription)
+            }
+        }
     }
 
-    var nextInQueue: Score? { queue.moved(by: 1)?.current }
-    var previousInQueue: Score? { queue.moved(by: -1)?.current }
-
     func positionDidChange(_ position: ReadingPosition) {
+        guard (0..<pageCount).contains(position.page) else { return }
         isHalfStep = position.half
         guard position.page != currentPage else { return }
+        noteSession.dismiss()
+        restoredHalf = 0
         currentPage = position.page
         DebugLog.write("page \(position.page + 1)/\(pageCount) of \(score.title)")
         onPageChange(lastPosition)
@@ -222,18 +321,16 @@ final class ReaderModel: Identifiable {
 
 
     private func load(source: PDFSource) async {
-        adopt(await PageRenderer.load(source: source))
+        adopt(await PageRenderer.load(source: source, documentRange: score.documentRange))
     }
 
     private func adopt(_ loaded: PageRenderer?) {
-        if let loaded {
-            loaded.setAdjustments(loaded.adjustmentsInUse, marginZoom: score.marginZoom)
-            currentPage = loaded.virtualPage(of: currentPage)
-        }
-        renderer = loaded
-        pageCount = loaded?.pageCount ?? 0
-        currentPage = min(currentPage, max(0, pageCount - 1))
         isLoading = false
-        if storage != nil { Task { await reloadAdjustments() } }
+        guard let loaded, loaded.setAdjustments(loaded.adjustmentsInUse, marginZoom: score.marginZoom,
+                                                 documentRange: score.documentRange) else { return }
+        currentPage = loaded.virtualPage(for: LastPosition(page: currentPage, half: restoredHalf))
+        renderer = loaded
+        pageCount = loaded.pageCount
+        applySavedAdjustments(to: loaded)
     }
 }

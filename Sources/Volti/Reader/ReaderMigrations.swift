@@ -114,4 +114,19 @@ enum ReaderMigrations {
             try db.alter(table: "annotationMark") { $0.add(column: "orientation", .text) }
         }
     }
+
+    static func halfTurnGuides(in migrator: inout DatabaseMigrator) {
+        migrator.registerMigration("reader-half-turn-guides") { db in
+            try db.execute(sql: """
+                CREATE TABLE halfTurnGuide (
+                    scoreID INTEGER NOT NULL REFERENCES score(id) ON DELETE CASCADE,
+                    sha256 TEXT NOT NULL,
+                    page INTEGER NOT NULL CHECK(page >= 0),
+                    half INTEGER NOT NULL CHECK(half IN (0, 1)),
+                    fraction REAL NOT NULL CHECK(fraction > 0 AND fraction <= 1),
+                    PRIMARY KEY(scoreID, sha256, page, half)
+                )
+                """)
+        }
+    }
 }
