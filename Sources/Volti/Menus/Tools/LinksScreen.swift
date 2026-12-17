@@ -11,22 +11,22 @@ struct LinksScreen: View {
     @State private var target: CGPoint?
 
     var body: some View {
-        if let reader = tabs.active, let scoreID = reader.score.id {
+        if let reader = tabs.active, let scoreID = reader.score.documentID {
             VStack(spacing: 0) {
                 PlacementHeader(title: "Links",
-                                about: "Tap the left page where the link should sit and the right page where it should lead, then tap + to add another or Save. Tap a link dot while reading to jump; touch and hold it to delete.",
-                                canAdd: source != nil && target != nil,
+                                about: "Links let you jump between two places in a score. On the left, tap where the blue circle should appear. On the right, tap where it should take you. Tap + to add another link or Save to return to your score.",
+                                canAdd: source != nil && target != nil, horizontalInset: 10,
                                 add: { commit(reader, scoreID: scoreID) },
-                                save: { commit(reader, scoreID: scoreID); shell.dismissPanel() })
-                HStack(spacing: 27) {
+                                save: { if commit(reader, scoreID: scoreID) { shell.dismissPanel() } })
+                HStack(spacing: 28) {
                     PlacementPage(reader: reader, page: $sourcePage, point: $source, colour: .blue,
-                                  existing: reader.links.filter { $0.fromPage == sourcePage }.map { CGPoint(x: $0.fromX, y: $0.fromY) })
+                                  existing: reader.linkSources(on: sourcePage))
                     PlacementPage(reader: reader, page: $targetPage, point: $target, colour: .orange,
-                                  existing: reader.links.filter { $0.fromPage == targetPage }.map { CGPoint(x: $0.fromX, y: $0.fromY) })
+                                  existing: reader.linkSources(on: targetPage))
                 }
-                .padding(.horizontal, 27).padding(.bottom, 20)
+                .padding(.horizontal, 28).padding(.bottom, 20)
             }
-            .background(Theme.panel.card.ignoresSafeArea())
+            .background(Theme.panel.editorBackground.ignoresSafeArea())
             .onAppear {
                 sourcePage = reader.physicalPage
                 targetPage = reader.physicalPage
@@ -34,11 +34,14 @@ struct LinksScreen: View {
         }
     }
 
-    private func commit(_ reader: ReaderModel, scoreID: Int64) {
-        guard let source, let target else { return }
-        reader.addLink(PageLink(scoreID: scoreID, fromPage: sourcePage, fromX: source.x, fromY: source.y,
-                                toPage: targetPage, toX: target.x, toY: target.y))
+    @discardableResult
+    private func commit(_ reader: ReaderModel, scoreID: Int64) -> Bool {
+        guard let source, let target else { return false }
+        let link = PageLink(scoreID: scoreID, fromPage: sourcePage, fromX: source.x, fromY: source.y,
+                            toPage: targetPage, toX: target.x, toY: target.y)
+        guard reader.commit(.addLink(link)) else { return false }
         self.source = nil
         self.target = nil
+        return true
     }
 }
