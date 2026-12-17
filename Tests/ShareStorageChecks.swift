@@ -159,6 +159,27 @@ private struct ShareFixture {
         let editable = try ForScoreShare.parse(list.data(for: .editable))
         try await reject(editable, title: "Suite", collision: .fail)
         let url = store.fileURL(for: local)
+        // A matched PDF can change without changing length. All three operations
+        // must reject the new bytes before moving files or changing the library.
+        let before = try await queue.read { try Score.fetchOne($0, key: local.id) }
+        var changed = data
+        changed[changed.startIndex] ^= 1
+        try changed.write(to: url)
+        do {
+            try await store.moveToTrash(local)
+            preconditionFailure("Trashed a changed PDF")
+        } catch CocoaError.fileReadUnknown {}
+        var renamed = local
+        renamed.title = "Changed PDF"
+        do {
+            _ = try await store.save([renamed], originals: [local])
+            preconditionFailure("Renamed a changed PDF")
+        } catch CocoaError.fileReadUnknown {}
+        try await reject(embedded, title: "Changed PDF", collision: .preferExisting)
+        let after = try await queue.read { try Score.fetchOne($0, key: local.id) }
+        let untouched = try Data(contentsOf: url)
+        precondition(before != nil && after == before && untouched == changed)
+
         try Data("replaced".utf8).write(to: url)
         try await reject(editable, title: "Stale", collision: .keepBoth)
         try await reject(embedded, title: "Stale", collision: .preferExisting)

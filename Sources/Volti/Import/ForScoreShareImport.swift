@@ -60,12 +60,7 @@ extension ScoreStore {
 
         // Duplicate occurrences use UUID keys. Validate each matched filename
         // once, even if no imported row will link to that local score.
-        let sources = try matches.mapValues { score in
-            try Task.checkCancellation()
-            let source = try CopySource(score, store: self, offset: 0)
-            try verifyBytes(of: score, file: source.file)
-            return source
-        }
+        let sources = try matches.mapValues { try verifiedCopySource(for: $0) }
         let existing = Set(try files.compactMap { item -> String? in
             try Task.checkCancellation()
             guard let score = matches[item.key] else { return nil }

@@ -20,12 +20,7 @@ extension ScoreStore {
         }
         guard !scores.isEmpty else { return }
         let bookmarks = scores.filter(\.isBookmark)
-        let sources = try files.filter { !$0.isBookmark }.map { score in
-            try Task.checkCancellation()
-            let source = try CopySource(score, store: self, offset: 0)
-            try verifyBytes(of: score, file: source.file)
-            return source
-        }
+        let sources = try files.filter { !$0.isBookmark }.map { try verifiedCopySource(for: $0) }
         try await scanner.trash(sources, count: scores.count - bookmarks.count, bookmarks: bookmarks, in: self)
     }
 
@@ -61,6 +56,14 @@ extension ScoreStore {
         let file = try DiskFile(url: fileURL(for: score))
         try verifyBytes(of: score, file: file)
         return file.url
+    }
+
+    /// Verify the physical file before mutation. Recheck its identity in the transaction.
+    func verifiedCopySource(for score: Score) throws -> CopySource {
+        try Task.checkCancellation()
+        let source = try CopySource(score, store: self, offset: 0)
+        try verifyBytes(of: score, file: source.file)
+        return source
     }
 
     nonisolated func verifyBytes(of score: Score, file: DiskFile) throws {
@@ -162,10 +165,7 @@ extension ScoreStore {
             }
             var source: CopySource?
             if !original.isBookmark, renamePDFs, original.title != score.title, original.filename != score.titleFilename {
-                try Task.checkCancellation()
-                let candidate = try CopySource(original, store: self, offset: 0)
-                try verifyBytes(of: original, file: candidate.file)
-                source = candidate
+                source = try verifiedCopySource(for: original)
             }
             return (id, original, score, source)
         }
