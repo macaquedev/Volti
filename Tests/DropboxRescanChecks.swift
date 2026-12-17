@@ -34,10 +34,23 @@ extension ScannedFile {
 }
 
 @MainActor
-struct TransferCenter {
-    func begin(name: String, direction: TransferDirection) -> UUID { UUID() }
+final class TransferCenter {
+    private var active: Set<UUID> = []
+    private(set) var directions: [TransferDirection] = []
+    private(set) var results: [Error?] = []
+
+    func begin(name: String, direction: TransferDirection) -> UUID {
+        let id = UUID()
+        active.insert(id)
+        directions.append(direction)
+        return id
+    }
     func update(_ id: UUID, progress: Double) {}
-    func finish(_ id: UUID, error: Error?) {}
+    func finish(_ id: UUID, error: Error?) {
+        let removed = active.remove(id)
+        precondition(removed != nil, "Unknown or already finished ticket")
+        results.append(error)
+    }
 }
 
 struct DropboxClient: Sendable {
@@ -125,10 +138,13 @@ func checkDropboxRescans() async throws {
     let worker = DropboxTransferWorker(accountID: "A", client: client, store: store, center: TransferCenter())
     await checkManualBatches(worker)
     let uploaded = try await worker.upload(stale, toFolder: "", policy: .duplicate)
-    precondition(!uploaded)
+    precondition(!uploaded && worker.center.directions.isEmpty)
     let config = DropboxSyncConfig(accountID: "A", folderPath: "", folderDisplay: "/", includeSubfolders: false, uploadLocalImports: true)
     let counts = try await engine.syncFolder(config)
     precondition(counts.downloaded == 1 && counts.uploaded == 0 && counts.updated == 0)
+    // Both the renamed missing score and the new score transfer, but only the latter installs.
+    precondition(engine.center.directions == [.download, .download])
+    precondition(engine.center.results.count == 2 && engine.center.results.allSatisfy { $0 == nil })
     let files = try FileManager.default.contentsOfDirectory(atPath: directory.path)
     precondition(files == ["new.pdf"])
     try Data("original".utf8).write(to: local)
@@ -217,6 +233,8 @@ private func checkSourceUploads(_ queue: DatabaseQueue, _ store: ScoreStore, _ d
         try await worker.upload(score, toFolder: "", policy: .duplicate)
         preconditionFailure("Expected interrupted transfer")
     } catch is CancellationError {}
+    precondition(worker.center.directions == [.upload] && worker.center.results.count == 1)
+    precondition(worker.center.results[0] is CancellationError)
     let staged = await probe.received
     precondition(staged.count == 1 && !FileManager.default.fileExists(atPath: staged[0].path))
     let unchanged = try Data(contentsOf: source)
@@ -246,6 +264,8 @@ private func checkSourceUploads(_ queue: DatabaseQueue, _ store: ScoreStore, _ d
         try await worker.upload(score, toFolder: "", policy: .duplicate)
         preconditionFailure("Sent the replacement")
     } catch CocoaError.fileReadUnknown {}
+    precondition(worker.center.results.count == 2)
+    precondition((worker.center.results[1] as? CocoaError)?.code == .fileReadUnknown)
     let attempts = await probe.received
     precondition(attempts.count == 1)
     try legacy.write(to: source)
