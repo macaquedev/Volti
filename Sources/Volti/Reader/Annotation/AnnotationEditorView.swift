@@ -135,6 +135,12 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard let hit = super.hitTest(point, with: event) else { return nil }
+        // A touch that dismisses Brush Style must never start an ink stroke.
+        return model.brushEditorID == nil ? hit : self
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         layoutImage()

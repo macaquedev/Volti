@@ -66,6 +66,7 @@ final class AnnotationModel {
     }
     var showsLayers = false
     var showsToolPanel = false
+    var brushEditorID: UUID?
     var showsDiscardPrompt = false
     var hiddenLayerWarning = false
     var eraserWidth: CGFloat = {
@@ -384,6 +385,7 @@ final class AnnotationModel {
         isEditing = false
         showsLayers = false
         showsToolPanel = false
+        brushEditorID = nil
         showsDiscardPrompt = false
         hiddenLayerWarning = false
         isRulerActive = false

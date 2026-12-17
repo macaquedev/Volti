@@ -15,7 +15,6 @@ struct AnnotationToolbar: View {
     let reader: ReaderModel
     let annotations: AnnotationModel
     @State private var gripTranslation: CGFloat = 0
-    @State private var editingPreset: UUID?
     @AppStorage(SettingsReset.drawingPresetsKey) private var storedPresets: Data?
     @State private var showsPresets = false
     @State private var toolbarWidth: CGFloat = 1024
@@ -49,8 +48,8 @@ struct AnnotationToolbar: View {
         .accessibilityHidden(reader.pencilActivity.exit != .never)
         .onChange(of: storedPresets, initial: true) { _, _ in
             annotations.refreshPresets()
-            if let id = editingPreset, !annotations.presets.contains(where: { $0.id == id }) {
-                editingPreset = nil
+            if let id = annotations.brushEditorID, !annotations.presets.contains(where: { $0.id == id }) {
+                annotations.brushEditorID = nil
             }
         }
         .onChange(of: phase) { _, phase in
@@ -194,13 +193,14 @@ struct AnnotationToolbar: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 0) {
                         ForEach(annotations.presets) { preset in
-                            PresetButton(preset: preset, annotations: annotations, editingID: $editingPreset,
-                                         toolbarWidth: toolbarWidth)
+                            PresetButton(preset: preset, annotations: annotations, toolbarWidth: toolbarWidth)
                         }
                         Button {
                             let id = annotations.addPreset()
                             // Wait for the new popover anchor to join the toolbar.
-                            DispatchQueue.main.async { editingPreset = id }
+                            DispatchQueue.main.async {
+                                if annotations.isEditing { annotations.brushEditorID = id }
+                            }
                         } label: {
                             Image(systemName: "plus")
                                 .font(.system(size: 24, weight: .regular))
@@ -213,7 +213,7 @@ struct AnnotationToolbar: View {
                         .accessibilityIdentifier("annotation.addPreset")
                     }
                 }
-                .onChange(of: editingPreset) { _, id in if let id { proxy.scrollTo(id) } }
+                .onChange(of: annotations.brushEditorID) { _, id in if let id { proxy.scrollTo(id) } }
             }
             Spacer(minLength: 0)
             divider
@@ -558,13 +558,14 @@ private enum StrokeSizes {
 private struct PresetButton: View {
     let preset: AnnotationPreset
     let annotations: AnnotationModel
-    @Binding var editingID: UUID?
     let toolbarWidth: CGFloat
     @Environment(ShellModel.self) private var shell
 
     private var isSelected: Bool { annotations.tool == .preset(preset.id) }
     private var editing: Binding<Bool> {
-        Binding(get: { editingID == preset.id }, set: { if !$0 && editingID == preset.id { editingID = nil } })
+        Binding(get: { annotations.brushEditorID == preset.id }, set: { presented in
+            if !presented, annotations.brushEditorID == preset.id { annotations.brushEditorID = nil }
+        })
     }
 
     private func chooseSize(_ value: Int) {
@@ -593,7 +594,7 @@ private struct PresetButton: View {
             if shell.dockedWidth > 0 { shell.annotationPaletteID = preset.id }
             else { annotations.showsToolPanel.toggle() }
         } else {
-            editingID = preset.id
+            annotations.brushEditorID = preset.id
         }
     }
 
