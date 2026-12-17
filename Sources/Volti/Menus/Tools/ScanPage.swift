@@ -13,16 +13,26 @@ struct ScanCorners: Equatable, Sendable {
         .zero, CGPoint(x: 1, y: 0), CGPoint(x: 1, y: 1), CGPoint(x: 0, y: 1)
     ]
 
-    mutating func move(_ index: Int, to location: CGPoint) {
-        guard points.indices.contains(index) else { return }
-        var next = points
-        next[index] = CGPoint(x: min(1, max(0, location.x)), y: min(1, max(0, location.y)))
+    init() {}
+
+    // A detected rectangle must be validated as a whole. Replacing one
+    // corner at a time can reject a valid vertex against the old diagonals.
+    init?(points: [CGPoint]) {
+        guard points.count == 4, points.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else { return nil }
+        let next = points.map { CGPoint(x: min(1, max(0, $0.x)), y: min(1, max(0, $0.y))) }
         // Keep a convex, non-degenerate quadrilateral for CIPerspectiveCorrection.
         for i in 0..<4 {
             let a = next[i], b = next[(i + 1) % 4], c = next[(i + 2) % 4]
-            guard (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) > 0.002 else { return }
+            guard (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) > 0.002 else { return nil }
         }
-        points = next
+        self.points = next
+    }
+
+    mutating func move(_ index: Int, to location: CGPoint) {
+        guard points.indices.contains(index) else { return }
+        var next = points
+        next[index] = location
+        if let valid = ScanCorners(points: next) { self = valid }
     }
 
     mutating func rotateClockwise() {

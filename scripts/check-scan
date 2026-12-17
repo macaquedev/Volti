@@ -2,6 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-trap 'rm -f "$tmp/check-scan"; rmdir "$tmp"' EXIT
+trap 'rm -f "$tmp/check-scan" "$tmp/check-skew"; rmdir "$tmp"' EXIT
 swiftc Sources/Volti/Menus/Tools/ScanPage.swift Tests/ScanChecks.swift -o "$tmp/check-scan"
 "$tmp/check-scan"
+swiftc -O Sources/Volti/Menus/Tools/SkewDetector.swift Tests/ScanSkewChecks.swift -o "$tmp/check-skew"
+"$tmp/check-skew"

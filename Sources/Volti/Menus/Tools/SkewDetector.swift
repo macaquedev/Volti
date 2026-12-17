@@ -1,5 +1,7 @@
-import CoreGraphics
+import Foundation
+#if canImport(UIKit)
 import UIKit
+#endif
 
 /// Estimates how far a scanned page is tilted from the sharpness of its staff lines: the right
 /// tilt makes dark pixels pile into few rows.
@@ -7,21 +9,28 @@ enum SkewDetector {
     private static let sampleWidth = 900
     private static let darkLevel: UInt8 = 190
 
-    /// Degrees to turn the page clockwise to level it, within ±`PageAdjustments.maximumAngle`.
+    #if canImport(UIKit)
     static func correction(for image: UIImage) -> Double? {
-        guard let cgImage = image.cgImage, cgImage.width > 0 else { return nil }
-        let width = sampleWidth
-        let height = max(1, Int((Double(width) * Double(cgImage.height) / Double(cgImage.width)).rounded()))
-        var pixels = [UInt8](repeating: 255, count: width * height)
-        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
-            guard let context = CGContext(
-                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
-                space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
-            context.interpolationQuality = .high
-            context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
-            return true
-        }
-        guard drawn else { return nil }
+        guard let cgImage = image.cgImage,
+              let size = sampleSize(width: cgImage.width, height: cgImage.height),
+              let pixels = CropDetector.grayPixels(cgImage, width: size.width, height: size.height, quality: .high)
+        else { return nil }
+        return correction(pixels, width: size.width, height: size.height)
+    }
+    #endif
+
+    // A narrow source must not expand into an arbitrarily tall bitmap.
+    static func sampleSize(width: Int, height: Int) -> (width: Int, height: Int)? {
+        guard width > 0, height > 0 else { return nil }
+        let scale = min(Double(sampleWidth) / Double(width), 1600 / Double(height))
+        let w = Int((Double(width) * scale).rounded())
+        let h = Int((Double(height) * scale).rounded())
+        guard w > 0, h > 0 else { return nil }
+        return (w, h)
+    }
+
+    static func correction(_ pixels: [UInt8], width: Int, height: Int) -> Double? {
+        guard width > 0, height > 0, pixels.count / width >= height else { return nil }
         var dark: [(x: Double, y: Double)] = []
         for y in 0..<height {
             for x in 0..<width where pixels[y * width + x] < darkLevel {
@@ -29,11 +38,19 @@ enum SkewDetector {
             }
         }
         guard dark.count > 200 else { return nil }
-        let limit = PageAdjustments.maximumAngle
-        let coarse = stride(from: -limit, through: limit, by: 0.25).max { sharpness(dark, tilt: $0, rows: height) < sharpness(dark, tilt: $1, rows: height) } ?? 0
-        let best = stride(from: coarse - 0.25, through: coarse + 0.25, by: 0.05).max {
-            sharpness(dark, tilt: $0, rows: height) < sharpness(dark, tilt: $1, rows: height)
-        } ?? coarse
+        // Score each candidate once. Keep the fine search inside the same
+        // ±5° range as the coarse pass, independent of the manual crop ruler.
+        let limit = 5.0
+        func strongest(from start: Double, through end: Double, by step: Double) -> Double {
+            var best = 0.0, highest = -1.0
+            for angle in stride(from: start, through: end, by: step) {
+                let score = sharpness(dark, tilt: angle, rows: height)
+                if score > highest { best = angle; highest = score }
+            }
+            return best
+        }
+        let coarse = strongest(from: -limit, through: limit, by: 0.25)
+        let best = strongest(from: max(-limit, coarse - 0.25), through: min(limit, coarse + 0.25), by: 0.05)
         return abs(best) < 0.1 ? 0 : -best
     }
 

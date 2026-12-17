@@ -19,20 +19,16 @@ actor ScanRendering {
     }
 
     func detectCorners(_ page: ScanPage) throws -> ScanCorners {
+        try Task.checkCancellation()
         let image = try source(page, limit: 1400)
         let request = VNDetectRectanglesRequest()
         request.maximumObservations = 1
         request.minimumSize = 0.3
         request.minimumConfidence = 0.6
         try VNImageRequestHandler(ciImage: image, options: [:]).perform([request])
-        var corners = ScanCorners()
-        if let rectangle = request.results?.first {
-            let vertices = [rectangle.topLeft, rectangle.topRight, rectangle.bottomRight, rectangle.bottomLeft]
-            for (index, vertex) in vertices.enumerated() {
-                corners.move(index, to: CGPoint(x: vertex.x, y: 1 - vertex.y))
-            }
-        }
-        return corners
+        guard let rectangle = request.results?.first else { return ScanCorners() }
+        let vertices = [rectangle.topLeft, rectangle.topRight, rectangle.bottomRight, rectangle.bottomLeft]
+        return ScanCorners(points: vertices.map { CGPoint(x: $0.x, y: 1 - $0.y) }) ?? ScanCorners()
     }
 
     func render(_ page: ScanPage, limit: CGFloat? = nil, cropping: Bool = false) throws -> CGImage {

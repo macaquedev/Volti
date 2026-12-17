@@ -3,35 +3,43 @@ import UIKit
 
 /// Finds the music on a rendered page: the bounding box of every pixel darker than a threshold.
 enum CropDetector {
-    private static let sampleWidth = 400
-    private static let margin: CGFloat = 0.015
+    private static let longestSide = 1600
 
-    /// `sensitivity` runs 0...1; higher ignores fainter marks and crops tighter.
-    static func contentRect(of image: UIImage, sensitivity: Double) -> CGRect? {
-        guard let cgImage = image.cgImage, cgImage.width > 0 else { return nil }
-        let width = sampleWidth
-        let height = max(1, Int((Double(width) * Double(cgImage.height) / Double(cgImage.width)).rounded()))
+    static func contentRect(of image: UIImage) -> CGRect? {
+        guard let cgImage = image.cgImage, cgImage.width > 0, cgImage.height > 0 else { return nil }
+        let scale = min(1, CGFloat(longestSide) / CGFloat(max(cgImage.width, cgImage.height)))
+        let width = max(1, Int((CGFloat(cgImage.width) * scale).rounded()))
+        let height = max(1, Int((CGFloat(cgImage.height) * scale).rounded()))
+        guard let pixels = grayPixels(cgImage, width: width, height: height, quality: .medium) else { return nil }
+        return CropViewport.contentBounds(pixels, width: width, height: height)
+    }
+
+    static func grayPixels(_ cgImage: CGImage, width: Int, height: Int, quality: CGInterpolationQuality) -> [UInt8]? {
         var pixels = [UInt8](repeating: 255, count: width * height)
         let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(
                 data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
                 space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
-            context.interpolationQuality = .medium
+            context.interpolationQuality = quality
             context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
             return true
         }
-        guard drawn else { return nil }
-        let threshold = UInt8(250 - 150 * sensitivity)
-        var minX = width, maxX = -1, minY = height, maxY = -1
-        for y in 0..<height {
-            for x in 0..<width where pixels[y * width + x] < threshold {
-                minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
-            }
+        return drawn ? pixels : nil
+    }
+}
+
+extension UIImage {
+    /// The image turned about its centre on white, same size.
+    func turned(degrees: Double) -> UIImage {
+        guard degrees != 0 else { return self }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        return UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            context.cgContext.translateBy(x: size.width / 2, y: size.height / 2)
+            context.cgContext.rotate(by: degrees * .pi / 180)
+            draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2))
         }
-        guard maxX >= minX, maxY >= minY else { return nil }
-        let box = CGRect(
-            x: CGFloat(minX) / CGFloat(width), y: CGFloat(minY) / CGFloat(height),
-            width: CGFloat(maxX - minX + 1) / CGFloat(width), height: CGFloat(maxY - minY + 1) / CGFloat(height))
-        return PageCrop.normalised(box.insetBy(dx: -margin, dy: -margin))
     }
 }
