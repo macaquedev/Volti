@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Apple's SDK provides the module. Linux supplies only zlib.h and libz.
 set -euo pipefail
-if [[ $(uname -s) != Linux ]]; then exec swiftc "$@"; fi
-exec swiftc -I "$(dirname "$0")/linux-zlib" "$@"
+if [[ $(uname -s) == Linux ]]; then set -- -I "$(dirname "$0")/linux-zlib" "$@"; fi
+# Compile each host check in a single frontend pass, keeping debug assertions enabled.
+exec swiftc -whole-module-optimization "$@"
