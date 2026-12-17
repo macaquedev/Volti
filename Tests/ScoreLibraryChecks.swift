@@ -307,15 +307,16 @@ private func checkBookmarkCopies() async throws {
     let id = try await store.registerImported(filenames: [url.lastPathComponent]).first!.id!
     // The host scanner does not inspect PDF page counts.
     try await queue.write { try $0.execute(sql: "UPDATE score SET pageCount = 3 WHERE id = ?", arguments: [id]) }
-    try await lists.addBookmark(scoreID: id, title: "Cue", startPage: 0, endPage: nil)
-    try await lists.addBookmark(scoreID: id, title: "Solo", startPage: 1, endPage: 2)
+    let owner = try await queue.read { try Score.available.fetchOne($0)! }
+    let document = AnnotationDocument(scoreID: id, sha256: owner.sha256, addedAt: owner.addedAt)
+    try await lists.saveBookmark(nil, for: document, title: "Cue", startPage: 0, endPage: nil)
+    try await lists.saveBookmark(nil, for: document, title: "Solo", startPage: 1, endPage: 2)
     let children = try await queue.read { db in
         try Score.availableEntries.filter(Column("parentScoreID") == id).order(Column("bookmarkStart")).fetchAll(db)
     }
     let page = children[0].id!, item = children[1].id!
     // The Libraries tab is absent for a Page, an Item and mixed selections.
     // Stale requests must roll back even when the parent is processed first.
-    let owner = try await queue.read { try Score.available.fetchOne($0)! }
     let before = try await queue.read { try LibrarySnapshot.load($0) }
     for child in children {
         try await rejectedLibraryEdit {

@@ -600,8 +600,9 @@ private func checkSharedLibraryMembership(in folder: URL) async throws {
     try await store.selectLibrary(source)
     let (local, _) = try await fixture.importLocalScore()
     let id = local.id!
-    try await collections.addBookmark(scoreID: id, title: "Page", startPage: 0, endPage: nil)
-    try await collections.addBookmark(scoreID: id, title: "Item", startPage: 1, endPage: 2)
+    let document = AnnotationDocument(scoreID: id, sha256: local.sha256, addedAt: local.addedAt)
+    try await collections.saveBookmark(nil, for: document, title: "Page", startPage: 0, endPage: nil)
+    try await collections.saveBookmark(nil, for: document, title: "Item", startPage: 1, endPage: 2)
     let original = try await queue.read { db in try Set(Score.fetchAll(db)) }
     precondition(original.count == 3)
 

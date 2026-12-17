@@ -11,6 +11,8 @@ try migrator.migrate(db)
 // This focused harness omits ScoreLibrary's migration and its score dependencies.
 try db.write { db in
     try db.execute(sql: """
+        ALTER TABLE score ADD COLUMN sha256 TEXT NOT NULL DEFAULT 'current';
+        ALTER TABLE score ADD COLUMN addedAt DATETIME NOT NULL DEFAULT '1970-01-01';
         ALTER TABLE score ADD COLUMN pageCount INTEGER NOT NULL DEFAULT 5;
         ALTER TABLE score ADD COLUMN bookmarkID INTEGER REFERENCES pageBookmark(id) ON DELETE CASCADE;
         CREATE TABLE activeLibrary(singleton INTEGER PRIMARY KEY, libraryID INTEGER NOT NULL);
@@ -512,17 +514,20 @@ try await checkBookmarkWrites(in: db)
 
 private func checkBookmarkWrites(in db: DatabaseQueue) async throws {
     let store = CollectionsStore(dbQueue: db)
+    func document(_ id: Int64) -> AnnotationDocument {
+        AnnotationDocument(scoreID: id, sha256: "current", addedAt: Date(timeIntervalSince1970: 0))
+    }
     func bookmarks() async throws -> [PageBookmark] {
         try await db.read { try PageBookmark.filter(Column("scoreID") == 2).order(Column("id")).fetchAll($0) }
     }
     for (start, end) in [(-1, nil), (5, nil), (3, 2), (0, 5)] as [(Int, Int?)] {
         do {
-            try await store.addBookmark(scoreID: 2, title: "Outside", startPage: start, endPage: end)
+            try await store.saveBookmark(nil, for: document(2), title: "Outside", startPage: start, endPage: end)
             preconditionFailure("Accepted invalid pages")
         } catch CollectionsStore.BookmarkError.invalidRange {}
     }
-    try await store.addBookmark(scoreID: 2, title: "Page", startPage: 4, endPage: nil)
-    try await store.addBookmark(scoreID: 2, title: "Item", startPage: 0, endPage: 1)
+    try await store.saveBookmark(nil, for: document(2), title: "Page", startPage: 4, endPage: nil)
+    try await store.saveBookmark(nil, for: document(2), title: "Item", startPage: 0, endPage: 1)
     let original = try await bookmarks()
     precondition(original.count == 2)
     // Mirror the virtual rows without running the full score migration.
@@ -530,17 +535,16 @@ private func checkBookmarkWrites(in db: DatabaseQueue) async throws {
         try db.execute(sql: "INSERT INTO score(id, bookmarkID, pageCount) VALUES (5, ?, 1), (6, ?, 2)",
                        arguments: [original[0].id, original[1].id])
     }
-    // Physical records with no pages still resolve. Page validation
-    // reports the range error rather than treating the parent as stale.
+    // The physical row resolves, then ReaderStorage rejects its empty document.
     try await db.write { try $0.execute(sql: "INSERT INTO score(id, pageCount) VALUES (7, 0)") }
     do {
-        try await store.addBookmark(scoreID: 7, title: "Empty", startPage: 0, endPage: nil)
+        try await store.saveBookmark(nil, for: document(7), title: "Empty", startPage: 0, endPage: nil)
         preconditionFailure("Accepted a page in an empty PDF")
-    } catch CollectionsStore.BookmarkError.invalidRange {}
+    } catch ReaderStorage.Conflict.score {}
     try await db.write { try $0.execute(sql: "DELETE FROM score WHERE id = 7") }
     for parent: Int64 in [3, 4, 5, 6] {
         do {
-            try await store.addBookmark(scoreID: parent, title: "Invalid parent", startPage: 0, endPage: nil)
+            try await store.saveBookmark(nil, for: document(parent), title: "Invalid parent", startPage: 0, endPage: nil)
             preconditionFailure("Accepted trashed, missing or virtual parent")
         } catch CollectionsStore.BookmarkError.stale {}
     }
@@ -551,9 +555,13 @@ private func checkBookmarkWrites(in db: DatabaseQueue) async throws {
                                arguments: [list.id])
         }
     }
-    try await store.updateBookmark(original[1], title: "Edited", startPage: 3, endPage: 4)
     do {
-        try await store.updateBookmark(original[1], title: "Late", startPage: 2, endPage: nil)
+        try await store.saveBookmark(original[1], for: document(1), title: "Wrong parent", startPage: 1, endPage: nil)
+        preconditionFailure("Moved a bookmark to a different document with the same digest and date")
+    } catch CollectionsStore.BookmarkError.stale {}
+    try await store.saveBookmark(original[1], for: document(2), title: "Edited", startPage: 3, endPage: 4)
+    do {
+        try await store.saveBookmark(original[1], for: document(2), title: "Late", startPage: 2, endPage: nil)
         preconditionFailure("Overwrote a newer edit")
     } catch CollectionsStore.BookmarkError.stale {}
     do {
@@ -593,7 +601,6 @@ private func checkBookmarkWrites(in db: DatabaseQueue) async throws {
 // The preceding fixtures include deleted, missing and virtual scores (3, 4 and 5).
 try db.write { db in
     try db.execute(sql: """
-        ALTER TABLE score ADD COLUMN sha256 TEXT NOT NULL DEFAULT 'current';
         CREATE TABLE scoreNote(scoreID INTEGER, sha256 TEXT, page INTEGER, text TEXT, remind INTEGER,
                                PRIMARY KEY(scoreID, sha256, page));
         INSERT INTO scoreNote VALUES

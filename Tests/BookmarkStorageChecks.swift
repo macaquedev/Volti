@@ -96,7 +96,7 @@ private func checkIndexVisibility(in queue: DatabaseQueue, parent: Score, docume
         preconditionFailure("A stale mixed selection deleted a hidden Page")
     } catch CollectionsStore.BookmarkError.stale {}
     do {
-        try await store.updateBookmark(marks[0], title: "Other", startPage: 0, endPage: 2)
+        try await store.saveBookmark(marks[0], for: document, title: "Other", startPage: 0, endPage: 2)
         preconditionFailure("Edited a hidden namesake")
     } catch CollectionsStore.BookmarkError.stale {}
     try await queue.read { db in
@@ -131,7 +131,7 @@ private func checkIndexVisibility(in queue: DatabaseQueue, parent: Score, docume
     // Filing the physical score exposes its other bookmarks without
     // requiring separate explicit assignments for each virtual entry.
     try await library.setMembership(in: named, scores: [parent], included: true)
-    try await store.updateBookmark(marks[2], title: "Updated", startPage: 0, endPage: 2)
+    try await store.saveBookmark(marks[2], for: document, title: "Updated", startPage: 0, endPage: 2)
     print("PASS: repeated index import, stale mixed removal, child-only scope and retained sibling occurrences")
 }
 
@@ -206,7 +206,7 @@ private func checkCloneSequence(_ store: CollectionsStore, _ document: Annotatio
     let third = try await queue.read { db in
         try PageBookmark.filter(Column("title") == "Item 3").fetchOne(db)!
     }
-    try await store.addBookmark(scoreID: 1, title: "Item 5", startPage: 1, endPage: nil)
+    try await store.saveBookmark(nil, for: document, title: "Item 5", startPage: 1, endPage: nil)
     let page = try await latest()
     try await clone([source, page])
     // A failure while copying the second Item's metadata must roll back
@@ -234,7 +234,7 @@ private func checkCloneSequence(_ store: CollectionsStore, _ document: Annotatio
     }
     try await store.deleteBookmarks([second])
     try await clone([third, source])
-    try await store.addBookmark(scoreID: 1, title: "Allegro 23", startPage: 1, endPage: nil)
+    try await store.saveBookmark(nil, for: document, title: "Allegro 23", startPage: 1, endPage: nil)
     try await clone([latest()])
     let titles = try await queue.read { db in try String.fetchAll(db, sql: "SELECT title FROM pageBookmark ORDER BY id") }
     precondition(titles.suffix(4) == ["Item 10", "Item 2", "Allegro 23", "Allegro 24"])

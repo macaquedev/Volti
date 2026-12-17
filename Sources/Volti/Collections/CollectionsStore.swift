@@ -505,10 +505,6 @@ struct CollectionsStore: Sendable {
         }
     }
 
-    func addBookmark(scoreID: Int64, title: String, startPage: Int, endPage: Int?) async throws {
-        try await writeBookmark(nil, scoreID: scoreID, document: nil, title: title, startPage: startPage, endPage: endPage)
-    }
-
     private static func currentBookmarkIDs(_ bookmarks: [PageBookmark], in db: Database) throws -> [Int64] {
         let ids = bookmarks.compactMap(\.id)
         guard ids.count == bookmarks.count,
@@ -580,32 +576,17 @@ struct CollectionsStore: Sendable {
         guard db.changesCount == 1 else { throw BookmarkError.stale }
     }
 
-    func updateBookmark(_ original: PageBookmark, title: String, startPage: Int, endPage: Int?) async throws {
-        try await writeBookmark(original, scoreID: original.scoreID, document: nil,
-                                title: title, startPage: startPage, endPage: endPage)
-    }
-
     /// A draft describes pages in the physical PDF that was open when editing began.
     func saveBookmark(_ original: PageBookmark?, for document: AnnotationDocument,
                       title: String, startPage: Int, endPage: Int?) async throws {
-        try await writeBookmark(original, scoreID: document.scoreID, document: document,
-                                title: title, startPage: startPage, endPage: endPage)
-    }
-
-    private func writeBookmark(_ original: PageBookmark?, scoreID: Int64, document: AnnotationDocument?,
-                               title: String, startPage: Int, endPage: Int?) async throws {
+        let scoreID = document.scoreID
         try await dbQueue.write { db in
             var editing: [Int64] = []
             if let original {
                 guard original.scoreID == scoreID else { throw BookmarkError.stale }
                 editing = try Self.currentBookmarkIDs([original], in: db)
             }
-            let count: Int
-            if let document {
-                count = try Self.bookmarkPageCount(for: document, editing: editing, in: db)
-            } else {
-                count = try Self.checkBookmarkParent(scoreID, editing: editing, in: db)
-            }
+            let count = try Self.bookmarkPageCount(for: document, editing: editing, in: db)
             var bookmark = PageBookmark(id: original?.id, scoreID: scoreID, title: title,
                                         startPage: startPage, endPage: endPage, createdAt: original?.createdAt ?? Date())
             try Self.checkBookmarkRange(bookmark, pageCount: count)
