@@ -162,6 +162,12 @@ struct PDFPageAssembly {
         var references: [PDFReference: PDFReference] = [:]
         for (page, target, _) in group { references[page.reference] = target }
 
+        func includedDestination(_ entry: PDFValue) -> PDFValue? {
+            let destination = source.destination(entry)
+            if let target = file.resolve(destination).array?.first?.reference, excluded.contains(target) { return nil }
+            return destination
+        }
+
         // Indirect references form a graph. Queue each object once, including
         // shared fonts, photos, cyclic annotations and their appearance streams.
         var pending: [(source: PDFReference, target: PDFReference)] = []
@@ -181,9 +187,13 @@ struct PDFPageAssembly {
                 let detached = dictionary["IRT"]?.reference.map(excluded.contains) == true
                 for (key, entry) in dictionary.entries {
                     if detached && (key == "IRT" || key == "RT") { continue }
+                    // Skip a local action before copying its reference. Dropping only
+                    // /D would leave an incomplete GoTo and queue the action object.
+                    if key == "A", !excluded.isEmpty, let action = file.resolve(entry).dictionary,
+                       file.resolve(action["S"]).name == "GoTo", let target = action["D"],
+                       includedDestination(target) == nil { continue }
                     if key == "Dest" || (key == "D" && file.resolve(dictionary["S"]).name == "GoTo") {
-                        let destination = source.destination(entry)
-                        if let target = file.resolve(destination).array?.first?.reference, excluded.contains(target) { continue }
+                        guard let destination = includedDestination(entry) else { continue }
                         result[key] = copy(destination)
                     } else {
                         result[key] = copy(entry)

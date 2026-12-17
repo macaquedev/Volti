@@ -39,12 +39,27 @@ struct PDFAssemblyChecks {
         var writer = PDFUpdate()
         let root = writer.reserve()
         let pages = (0..<512).map { _ in writer.reserve() }
-        let links: [PDFDictionary] = [
+        let omitted = PDFValue.array([.reference(pages[2]), .name("Fit")])
+        let shared = PDFValue.reference(writer.add(.dictionary(PDFDictionary(["S": .name("GoTo"), "D": .text("Coda")]))))
+        let remote = PDFValue.dictionary(PDFDictionary(["S": .name("GoToR"), "F": .text("other.pdf"), "D": .text("Excluded")]))
+        let missing = PDFValue.dictionary(PDFDictionary(["S": .name("GoTo")]))
+        let unknown = PDFValue.dictionary(PDFDictionary(["S": .name("GoTo"), "D": .text("Unknown")]))
+        var links: [PDFDictionary] = [
             PDFDictionary(["Dest": .name("Chorus")]),
             PDFDictionary(["A": .dictionary(PDFDictionary(["S": .name("GoTo"), "D": .text("Coda")]))]),
             PDFDictionary(["Dest": .text("Excluded")]),
             PDFDictionary(["A": .dictionary(PDFDictionary(["S": .name("GoToR"), "F": .text("other.pdf"), "D": .text("Coda")]))]),
+            PDFDictionary(["A": shared]), PDFDictionary(["A": shared]),
+            PDFDictionary(["A": remote]), PDFDictionary(["A": missing]), PDFDictionary(["A": unknown]),
         ]
+        let firstAction = links.count
+        for destination in [omitted, .name("LegacyExcluded"), .text("Excluded")] {
+            let action = PDFValue.dictionary(PDFDictionary([
+                "S": .name("GoTo"), "D": destination, "TestMarker": .name("OmittedAction"),
+            ]))
+            links.append(PDFDictionary(["A": action]))
+            links.append(PDFDictionary(["A": .reference(writer.add(action))]))
+        }
         let annotations = links.map { link -> PDFValue in
             var item = link
             item["Subtype"] = .name("Link")
@@ -63,21 +78,36 @@ struct PDFAssemblyChecks {
         let target = PDFValue.array([.reference(pages[1]), .name("Fit")])
         let names = writer.add(.dictionary(PDFDictionary(["Names": .array([
             .text("Coda"), .dictionary(PDFDictionary(["D": target])),
-            .text("Excluded"), .array([.reference(pages[2]), .name("Fit")]),
+            .text("Excluded"), .dictionary(PDFDictionary(["D": omitted])),
         ])])))
         let catalog = writer.add(.dictionary(PDFDictionary([
             "Type": .name("Catalog"), "Pages": .reference(root),
-            "Dests": .dictionary(PDFDictionary(["Chorus": target])),
+            "Dests": .dictionary(PDFDictionary(["Chorus": target, "LegacyExcluded": omitted])),
             "Names": .dictionary(PDFDictionary(["Dests": .dictionary(PDFDictionary(["Kids": .array([.reference(names)])]))])),
         ])))
         let bytes = writer.serialized(trailer: PDFDictionary(["Root": .reference(catalog)]))
         let input = try PDFFile(bytes: Array(bytes))
+        // Including the target must retain both direct and indirect action shapes.
+        var control = PDFPageAssembly()
+        try control.append(file: input, pages: 0..<3)
+        let included = try PDFFile(bytes: Array(control.document()))
+        let leaves = try included.pages()
+        let kept = included.resolve(leaves[0].dictionary["Annots"]).array!
+        precondition(kept.count == links.count)
+        for (index, link) in kept.dropFirst(firstAction).enumerated() {
+            let entry = included.resolve(link).dictionary!["A"]!
+            precondition((entry.reference != nil) == !index.isMultiple(of: 2))
+            let action = included.resolve(entry).dictionary!
+            precondition(action["S"] == .name("GoTo") && action["TestMarker"] == .name("OmittedAction"))
+            precondition(action["D"] == .array([.reference(leaves[2].reference), .name("Fit")]))
+        }
         var output = PDFPageAssembly()
         let selection = [(0, 90), (1, 0), (0, 0), (1, -90), (0, 180)] + (3..<pages.count).map { ($0, 0) }
         try output.append(PDFPageAssembly.Source(input), selecting: selection)
         let file = try PDFFile(bytes: Array(output.document()))
         let result = try file.pages()
         precondition(result.count == selection.count)
+        var dangling = 0
         for (from, to) in [(0, 1), (2, 3), (4, 1)] {
             let copied = file.resolve(result[from].dictionary["Annots"]).array!.map { file.resolve($0).dictionary! }
             let expected = PDFValue.array([.reference(result[to].reference), .name("Fit")])
@@ -85,7 +115,17 @@ struct PDFAssemblyChecks {
             precondition(file.resolve(copied[1]["A"]).dictionary?["D"] == expected)
             precondition(copied[2]["Dest"] == nil)
             precondition(file.resolve(copied[3]["A"]).dictionary?["D"] == .text("Coda"))
+            precondition(copied[4]["A"]?.reference != nil && copied[4]["A"] == copied[5]["A"])
+            precondition(file.resolve(copied[4]["A"]).dictionary?["D"] == expected)
+            precondition(copied[6]["A"] == remote && copied[7]["A"] == missing && copied[8]["A"] == unknown)
+            precondition(copied.count == links.count)
+            dangling += copied.dropFirst(firstAction).filter { $0["A"] != nil }.count
         }
+        // An indirect action must never be queued and left behind as an unreachable object.
+        let marked = file.entries.keys.filter { number in
+            file.object(PDFReference(number: number, generation: 0)).dictionary?["TestMarker"] == .name("OmittedAction")
+        }
+        precondition(dangling == 0 && marked.isEmpty, "Excluded links kept \(dangling) actions and \(marked.count) action objects")
         precondition(input.bytes == Array(bytes))
     }
 
