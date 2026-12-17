@@ -478,13 +478,13 @@ private struct ToolOptionsButton<Options: View>: View {
 private struct EraserSizePopover: View {
     let annotations: AnnotationModel
 
-    private let range: ClosedRange<CGFloat> = 2...42
+    private let range: ClosedRange<CGFloat> = 4...44
 
     var body: some View {
         // Older versions allowed 60 pt. Opening the slider should not rewrite the stored value.
         let size = Binding(get: { min(range.upperBound, max(range.lowerBound, annotations.eraserWidth)) },
                            set: { annotations.eraserWidth = $0 })
-        HStack(spacing: 11) {
+        HStack(spacing: 10) {
             Slider(value: size, in: range)
                 .tint(Theme.annotationBar.accent)
                 .accessibilityIdentifier("annotation.eraser.size")
@@ -493,9 +493,10 @@ private struct EraserSizePopover: View {
                 .frame(width: size.wrappedValue, height: size.wrappedValue)
                 .frame(width: range.upperBound, height: range.upperBound)
         }
-        .padding(.leading, 24)
-        .padding(.trailing, 11)
+        .padding(.leading, 27)
+        .padding(.trailing, 7)
         .frame(width: 320, height: 64)
+        .offset(y: -1.5)
         .presentationCompactAdaptation(.popover)
     }
 }
