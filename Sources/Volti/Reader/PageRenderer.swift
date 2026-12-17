@@ -248,19 +248,21 @@ final class PageRenderer: @unchecked Sendable {
 
     /// PDF layer selections and their thumbnail use the whole sheet, even if
     /// the reader only shows a cropped or split portion of it.
-    func originalPageImage(physical: Int, width: CGFloat, scope: ReaderPageScope = .entry) async -> UIImage? {
+    func originalPageImage(physical: Int, width: CGFloat, scope: ReaderPageScope = .entry,
+                           paperOnly: Bool = false) async -> UIImage? {
         let aspect = pageAspect(of: physical)
         let size = CGSize(width: width, height: min(width / aspect, 4096)).fittingPage(aspect: aspect)
         let frame = PageFrame(physical: physical, region: PageCrop.full, angle: 0, aspect: aspect, isSplit: false)
-        return await cropPreview(frame: frame, size: size, scope: scope)
+        return await cropPreview(frame: frame, size: size, scope: scope, paperOnly: paperOnly)
     }
 
     /// Editor previews are transient. Keep them out of the reader's committed caches.
-    func cropPreview(frame: PageFrame, size: CGSize, scope: ReaderPageScope = .entry) async -> UIImage? {
+    func cropPreview(frame: PageFrame, size: CGSize, scope: ReaderPageScope = .entry,
+                     paperOnly: Bool = false) async -> UIImage? {
         guard scope.range(entry: documentRange, physicalCount: physicalCount).contains(frame.physical) else { return nil }
         let token = RenderToken()
         return await withTaskCancellationHandler {
-            await foreground.render(size: size, frame: frame, visibility: cache.visibility, token: token)
+            await foreground.render(size: size, frame: frame, visibility: paperOnly ? nil : cache.visibility, token: token)
         } onCancel: { token.cancel() }
     }
 
@@ -348,7 +350,7 @@ private final class RenderLane: @unchecked Sendable {
     }
 
     func render(size: CGSize, frame: PageFrame,
-                visibility: PDFAnnotationVisibility, token: RenderToken?) async -> UIImage? {
+                visibility: PDFAnnotationVisibility?, token: RenderToken?) async -> UIImage? {
         await withCheckedContinuation { continuation in
             queue.async { [self] in
                 if token?.isCancelled == true {
@@ -361,7 +363,9 @@ private final class RenderLane: @unchecked Sendable {
     }
 
     static func draw(_ document: PDFDocument, size: CGSize, frame: PageFrame,
-                     visibility: PDFAnnotationVisibility) -> UIImage? {
+                     visibility mask: PDFAnnotationVisibility?) -> UIImage? {
+        // A nil mask requests unannotated paper at exact pixel dimensions for analysis.
+        let visibility = mask ?? []
         guard let page = document.page(at: frame.physical) else { return nil }
         // Each serial lane has its own private document. Only suppress marks
         // that the PDF itself allows to display, and restore them on every exit.
@@ -372,7 +376,9 @@ private final class RenderLane: @unchecked Sendable {
         defer { for mark in hidden { mark.shouldDisplay = true } }
         let links = visibility.contains(.hyperlinks) ? page.internalLinks(in: document) : []
         let crop = frame.region
-        guard !links.isEmpty || !hidden.isEmpty || !PageCrop.isFull(crop) || frame.angle != 0 else { return page.thumbnail(of: size, for: .cropBox) }
+        if mask != nil, links.isEmpty, hidden.isEmpty, PageCrop.isFull(crop), frame.angle == 0 {
+            return page.thumbnail(of: size, for: .cropBox)
+        }
         // Allocate only the destination. A tiny crop can otherwise request a bitmap
         // tens of thousands of pixels wide. PDFKit also draws embedded annotations.
         let width = Int(size.width.rounded()), height = Int(size.height.rounded())

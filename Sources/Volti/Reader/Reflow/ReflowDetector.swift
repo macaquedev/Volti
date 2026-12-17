@@ -6,68 +6,21 @@ import UIKit
 enum ReflowDetector {
     #if canImport(UIKit)
     static func detect(renderer: PageRenderer, page: Int) async throws -> [CGRect] {
-        try Task.checkCancellation()
-        guard (0..<renderer.physicalCount).contains(page) else { throw CocoaError(.fileReadCorruptFile) }
-        let aspect = renderer.pageAspect(of: page)
-        guard aspect.isFinite, aspect > 0 else { throw CocoaError(.fileReadCorruptFile) }
-        let target = min(1224, 1800 * aspect)
-        guard target >= 1, target / aspect >= 1 else { throw CocoaError(.fileReadCorruptFile) }
-        let image = await renderer.originalPageImage(physical: page, width: target)
-        try Task.checkCancellation()
-        guard let source = image?.cgImage else { throw CocoaError(.fileReadCorruptFile) }
-        let scale = min(1, target / CGFloat(source.width), 1800 / CGFloat(source.height))
-        let width = Int((CGFloat(source.width) * scale).rounded())
-        let height = Int((CGFloat(source.height) * scale).rounded())
-        guard width > 0, height > 0,
-              let pixels = CropDetector.grayPixels(source, width: width, height: height, quality: .medium)
-        else { throw CocoaError(.fileReadCorruptFile) }
-        return try zones(pixels, width: width, height: height)
+        let raster = try await renderer.staffRaster(physical: page, paperOnly: false)
+        return try zones(raster.pixels, width: raster.width, height: raster.height)
     }
     #endif
 
-    private struct Row {
-        var left = Int.max
-        var right = -1
-        var count = 0
-    }
+    private typealias Row = StaffScan.Row
 
     static func zones(_ pixels: [UInt8], width: Int, height: Int) throws -> [CGRect] {
-        try Task.checkCancellation()
-        guard width > 0, height > 0, pixels.count / width >= height else { throw CocoaError(.fileReadCorruptFile) }
-        var rows = [Row](repeating: Row(), count: height)
-        var lines: [Range<Int>] = []
-        for y in rows.indices {
-            if y.isMultiple(of: 64) { try Task.checkCancellation() }
-            var row = Row()
-            for x in 0..<width where pixels[y * width + x] < 200 {
-                row.left = min(row.left, x)
-                row.right = x
-                row.count += 1
-            }
-            rows[y] = row
-            // Collapse multi-pixel horizontal rules into a single band.
-            if row.count > width / 3 {
-                if let previous = lines.last, previous.upperBound == y {
-                    lines[lines.count - 1] = previous.lowerBound..<(y + 1)
-                } else {
-                    lines.append(y..<(y + 1))
-                }
-            }
-        }
-
+        let scan = try StaffScan(pixels, width: width, height: height, columns: 0..<max(0, width))
+        let rows = scan.rows, lines = scan.lines
         var staves: [Range<Int>] = []
-        var i = 0
-        while i + 5 <= lines.count {
-            let staff = lines[i..<(i + 5)]
-            let top = lines[i].lowerBound, bottom = lines[i + 4].upperBound
-            let span = lines[i + 4].lowerBound - top
-            i += 1
-            // Require five thin, evenly spaced rules and notation between them.
-            // Plain manuscript paper and solid headers are not systems.
-            guard span >= 12, staff.enumerated().allSatisfy({ index, band in
-                band.count <= span / 8 && abs(4 * (band.lowerBound - top) - index * span) <= max(4, span / 4)
-            }) else { continue }
-            i += 4
+        for group in scan.groups {
+            let top = lines[group.lowerBound].lowerBound
+            let bottom = lines[group.upperBound - 1].upperBound
+            // Reflow requires notation between the rules as well.
             guard rows[top..<bottom].contains(where: { $0.count > width / 40 && $0.count <= width / 3 }) else { continue }
             staves.append(top..<bottom)
         }

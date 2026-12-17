@@ -3,6 +3,7 @@ import Foundation
 @main
 struct ReflowDetectionChecks {
     static func main() async throws {
+        try checkStaffPlacement()
         let width = 1224, height = 1584
         let white = [UInt8](repeating: 255, count: width * height)
         var pixels = white
@@ -101,6 +102,62 @@ struct ReflowDetectionChecks {
             _ = try await cancelled.value
             preconditionFailure("Cancellation ignored")
         } catch is CancellationError {}
+        let cancelledPlacement = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try StaffPlacement(white, width: width, height: height)
+        }
+        do {
+            _ = try await cancelledPlacement.value
+            preconditionFailure("Cancelled lookup still built an index")
+        } catch is CancellationError {}
         print("Reflow detection passed blank, isolated, connected, dark header, mixed, grid bounds, invalid input and cancellation checks")
+    }
+
+    private static func checkStaffPlacement() throws {
+        // The synthetic tiled page was 1208 pixels across at (840, 64).
+        let width = 1208, height = 1563
+        var pixels = [UInt8](repeating: 255, count: width * height)
+        func draw(_ lines: [Int], from left: Int = 60, to right: Int = 1148) {
+            for y in lines {
+                for row in (y - 65)...(y - 64) {
+                    for x in left..<right { pixels[row * width + x] = 45 }
+                }
+            }
+        }
+        for y in [408, 584, 760, 935, 1110, 1286] {
+            draw((0..<5).map { y + 12 * $0 })
+        }
+        draw([1460, 1472, 1484, 1496, 1508], from: 100, to: 550)
+        draw([1460, 1472, 1484, 1496, 1508, 1520], from: 710, to: 1130)
+        draw([212, 224, 237, 239, 260])
+        let placement = try StaffPlacement(pixels, width: width, height: height)
+        let unit = AnnotationSpace.width / CGFloat(width)
+        func tap(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: (x * 4 - 840) * unit, y: (y * 4 - 64) * unit)
+        }
+        func check(_ a: CGPoint, _ b: CGPoint, _ tops: [CGFloat]) {
+            let spans = placement.lookup(from: a, to: b)
+            precondition(spans.count == tops.count)
+            for (span, top) in zip(spans, tops) {
+                precondition(abs(span.lowerBound / unit + 64 - top) < 0.001)
+                precondition(abs(span.upperBound / unit + 64 - top - 48) < 0.001)
+            }
+        }
+        check(tap(259, 126), tap(428, 186), [584])
+        check(tap(262, 145), tap(261, 164), [584])
+        check(tap(334, 84), tap(372, 273), [408, 584, 760, 935])
+        check(tap(390, 360), tap(309, 278), [1110, 1286])
+        check(tap(470, 352), tap(274, 385), [1460])
+        check(tap(334, 110), tap(372, 241), [584, 760]) // Partial staves at both ends.
+        for (a, b) in [(tap(274, 122), tap(321, 138)), (tap(433, 151), tap(405, 155)),
+                       (tap(350, 127), tap(352, 144)), (tap(289, 200), tap(289, 200)),
+                       (tap(274, 352), tap(470, 385)), (tap(260, 44), tap(281, 72)),
+                       (tap(211, 126), tap(211, 186)), (tap(290, 126), tap(520, 186))] {
+            precondition(placement.lookup(from: a, to: b).isEmpty)
+        }
+        for (w, h) in [(width, height + 1), (0, 8), (1225, 2), (1, 1801), (Int.max, 1)] {
+            precondition((try? StaffPlacement(pixels, width: w, height: h)) == nil)
+        }
+        print("Repeat bars passed one and multiple staves, reverse drag, local support and manual fallback")
     }
 }

@@ -39,6 +39,12 @@ struct PanelPreset {
         guard annotations.isEditing, tiled || annotations.selectedPreset?.id == value.id,
               let current = annotations.presets.first(where: { $0.id == value.id }),
               current.kind == value.kind else { return nil }
+        // Another scene can edit the shared palette before this scene sees the
+        // preferences notification. Check before any stamp artwork is written.
+        guard PresetLibrary.isCurrent(current) else {
+            annotations.refreshPresets()
+            return nil
+        }
         return current
     }
 

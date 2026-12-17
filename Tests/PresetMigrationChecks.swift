@@ -8,6 +8,7 @@ struct PresetMigrationChecks {
 
     static func main() throws {
         defer { defaults.removePersistentDomain(forName: suite) }
+        try checkShapeSettings()
         var legacy = AnnotationPreset.defaults()
         let brushes: [(RGBA, Double)] = [
             (RGBA(red: 0.86, green: 0.1, blue: 0.1), 1.5),
@@ -39,8 +40,15 @@ struct PresetMigrationChecks {
         expected[1].width = 2
         defaults.set(try JSONEncoder().encode(expected), forKey: key)
         precondition(PresetLibrary.load() == expected)
+        let pending = upgraded[0]
+        precondition(PresetLibrary.isCurrent(pending), "An edit to another tool blocked the stamp")
+        expected[0].stampSize = 73
+        defaults.set(try JSONEncoder().encode(expected), forKey: key)
+        precondition(!PresetLibrary.isCurrent(pending), "A stale stamp was allowed to publish new artwork")
+        precondition(PresetLibrary.isCurrent(expected[0]))
         SettingsReset.drawingPresets(in: defaults)
         let reset = PresetLibrary.load()
+        precondition(!PresetLibrary.isCurrent(expected[0]))
         precondition(Set(reset.map(\.id)).isDisjoint(with: stock.map(\.id)))
         precondition(PresetLibrary.load() == reset && entry(reset) == .preset(reset[2].id))
         print("PASS: stock brush migration, external changes, reset and remembered tools")
@@ -54,6 +62,39 @@ struct PresetMigrationChecks {
         let persisted = try JSONDecoder().decode([AnnotationPreset].self, from: defaults.data(forKey: key)!)
         precondition(persisted == legacy && PresetLibrary.load() == legacy)
         print("PASS: swapping the stamp and arc preserves every legacy brush and preset ID")
+    }
+
+    private static func checkShapeSettings() throws {
+        let factory = AnnotationPreset.defaults().first { $0.kind == .arc }!
+        let encoder = JSONEncoder(), decoder = JSONDecoder()
+        func legacy(_ original: AnnotationPreset, lines: Int? = nil) throws -> AnnotationPreset {
+            var object = try JSONSerialization.jsonObject(with: encoder.encode(original)) as! [String: Any]
+            object.removeValue(forKey: "shapeFills")
+            object.removeValue(forKey: "smartPlacement")
+            object["staffLines"] = lines
+            return try decoder.decode(AnnotationPreset.self, from: JSONSerialization.data(withJSONObject: object))
+        }
+        let restored = try legacy(factory)
+        precondition(restored == factory && restored.staffLines == 5 && restored.smartPlacement)
+        precondition(restored.isFilled(.rectangle) && restored.colour(for: .rectangle) == .white)
+        precondition(!restored.isFilled(.ellipse) && restored.colour(for: .ellipse) == .black)
+        var custom = factory
+        custom.shape = .rectangle
+        let selected = try legacy(custom, lines: 25)
+        precondition(!selected.fillsShape && selected.shapeColour == .black && selected.staffLines == 12)
+        custom.shape = .arc
+        custom.shapeColours[AnnotationShape.rectangle.rawValue] = .red
+        var edited = try legacy(custom, lines: -3)
+        precondition(!edited.isFilled(.rectangle) && edited.colour(for: .rectangle) == .red && edited.staffLines == 3)
+        edited.shape = .ellipse
+        edited.shapeFills[AnnotationShape.ellipse.rawValue] = true
+        edited.shapeColours[AnnotationShape.ellipse.rawValue] = .blue
+        edited.smartPlacement = false
+        edited.staffLines = 8
+        let roundTrip = try decoder.decode(AnnotationPreset.self, from: encoder.encode(edited))
+        precondition(roundTrip == edited && roundTrip.id == factory.id)
+        precondition(roundTrip.fillsShape && !roundTrip.isFilled(.rectangle) && roundTrip.shapeColour == .blue)
+        print("PASS: shape settings defaults, legacy rectangle strokes, independent fills and colours")
     }
 
     private static func entry(_ presets: [AnnotationPreset]) -> AnnotationTool {

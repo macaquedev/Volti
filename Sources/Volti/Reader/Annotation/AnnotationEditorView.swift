@@ -6,6 +6,9 @@ import UIKit
 @MainActor
 final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     private let model: AnnotationModel
+    private let renderer: PageRenderer
+    private var staffTask: Task<Void, Never>?
+    private var staffIndex: StaffPlacement?
     let page: Int
     let layerID: Int64
     private let canvas = BrushCanvas()
@@ -48,7 +51,9 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     private var toView: CGAffineTransform { AnnotationRenderer.pageToView(bounds.size) }
     private var toPage: CGAffineTransform { toView.inverted() }
 
-    init(frame: CGRect, model: AnnotationModel, page: Int, layerID: Int64, pageImage: UIImage? = nil) {
+    init(frame: CGRect, model: AnnotationModel, renderer: PageRenderer,
+         page: Int, layerID: Int64, pageImage: UIImage? = nil) {
+        self.renderer = renderer
         self.model = model
         self.page = page
         self.layerID = layerID
@@ -96,9 +101,6 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         eraseTracker.onCancelled = { [weak self] in self?.cancelErasing() }
         canvas.addGestureRecognizer(eraseTracker)
 
-        shapePreview.fillColor = UIColor.clear.cgColor
-        shapePreview.lineCap = .round
-        shapePreview.lineJoin = .round
         touchLayer.layer.addSublayer(shapePreview)
 
         pasteOutline.fillColor = nil
@@ -135,6 +137,8 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
+            staffTask?.cancel()
+            staffTask = nil
             cancelRuledStroke()
             finishInlineEdit()
             commitSelection()
@@ -142,6 +146,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
             undoObservers = []
             return
         }
+        prepareStaffPlacement()
         model.undoManager = canvas.undoManager
         model.reloadLiveDrawing = { [weak self] in self?.loadDrawing() }
         model.liveEditsAreSettled = { [weak self] in self?.liveEditsAreSettled == true }
@@ -220,11 +225,26 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         return [first, CGPoint(x: last.x, y: first.y), last, CGPoint(x: first.x, y: last.y)]
     }
 
+    /// Precompute against the same physical sheet while the shapes picker is
+    /// open. A page turn replaces this editor and cancels outstanding work.
+    private func prepareStaffPlacement() {
+        guard window != nil, staffTask == nil, staffIndex == nil,
+              let preset = model.selectedPreset, preset.kind == .arc, preset.smartPlacement else { return }
+        staffTask = Task { [weak self, renderer, page] in
+            let index = await renderer.staffPlacement(physical: page)
+            guard !Task.isCancelled, let self, self.window != nil, self.model.isEditing,
+                  self.model.editingPage == page, self.model.activeLayerID == self.layerID else { return }
+            self.staffIndex = index
+            self.staffTask = nil
+        }
+    }
+
     func applyTool() {
         pencilHover.hide()
         removeLassoPopup()
         guard commitSelection() else { return }
         cancelRuledStroke()
+        prepareStaffPlacement()
         canvas.drawingPolicy = model.pencilOnly ? .pencilOnly : .anyInput
         let pencil = NSNumber(value: UITouch.TouchType.pencil.rawValue)
         let all = [pencil, NSNumber(value: UITouch.TouchType.direct.rawValue), NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
@@ -986,13 +1006,38 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         }
         let location = recognizer.location(in: self)
         let start = touchLayer.convert(origin, to: self)
-        let outline = preset.shape.outline(
-            from: endpoint(start), to: endpoint(location), diameter: preset.width)
+        guard !finished || (hypot(location.x - start.x, location.y - start.y) > 8 &&
+            model.isEditing && model.editingPage == page && model.activeLayerID == layerID) else { return }
+        let from = endpoint(start), to = endpoint(location)
+        let ink = PKInk(.pen, color: preset.shapeColour.uiColor)
+        if preset.fillsShape {
+            guard let fill = ShapeFill(shape: preset.shape, from: from, to: to) else {
+                withoutAnimation { shapePreview.path = nil }
+                return
+            }
+            if finished {
+                let placement = CGAffineTransform(translationX: fill.bounds.minX, y: fill.bounds.minY)
+                    .scaledBy(x: fill.scale, y: fill.scale).concatenating(toView)
+                let path = strokePath(fill.centreLine, diameter: ShapeFill.diameter)
+                let mask = UIBezierPath(cgPath: fill.kind.path(in: fill.localBounds))
+                let stroke = PKStroke(ink: ink, path: path, transform: placement, mask: mask,
+                                      randomSeed: fill.kind.rawValue)
+                append([stroke])
+            } else {
+                preview(fill.kind.path(in: fill.bounds.applying(toView)), colour: preset.shapeColour)
+            }
+            return
+        }
+        let staves = preset.shape == .repeatBar && preset.smartPlacement
+            ? (staffIndex?.lookup(from: from, to: to) ?? []) : []
+        let strokes = preset.shape.strokes(from: from, to: to, diameter: preset.width,
+                                           staffLines: preset.staffLines, repeatStaves: staves)
         if finished {
-            guard hypot(location.x - start.x, location.y - start.y) > 8, !outline.isEmpty else { return }
-            appendStroke(outline, diameter: preset.width, ink: PKInk(.pen, color: preset.shapeColour.uiColor))
+            append(strokes.map { stroke in
+                PKStroke(ink: ink, path: strokePath(stroke.points, diameter: stroke.diameter), transform: toView)
+            })
         } else {
-            previewStroke(outline, diameter: preset.width, colour: preset.shapeColour)
+            previewStrokes(strokes, colour: preset.shapeColour)
         }
     }
 
@@ -1011,7 +1056,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
             let p = ruler.convert(screenPoint, to: self).applying(toPage)
             if guidedPoints.last != p { guidedPoints.append(p) }
         }
-        previewStroke(guidedPoints, diameter: preset.width, colour: preset.colour)
+        previewStrokes([ShapeStroke(points: guidedPoints, diameter: preset.width)], colour: preset.colour)
     }
 
     private func cancelRuledStroke() {
@@ -1026,31 +1071,42 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         guard guide != nil, !guidedPoints.isEmpty, let preset = model.selectedPreset, !isHidden,
               model.isEditing, model.editingPage == page, model.activeLayerID == layerID else { return }
         let ink = PKInk(preset.overlay ? .monoline : .pen, color: preset.colour.uiColor)
-        appendStroke(guidedPoints, diameter: preset.width, ink: ink)
+        append([PKStroke(ink: ink, path: strokePath(guidedPoints, diameter: preset.width), transform: toView)])
     }
 
-    private func previewStroke(_ outline: [CGPoint], diameter: CGFloat, colour: RGBA) {
+    private func previewStrokes(_ strokes: [ShapeStroke], colour: RGBA) {
         let path = CGMutablePath()
-        path.addLines(between: outline, transform: toView)
+        for stroke in strokes {
+            let line = CGMutablePath()
+            line.addLines(between: stroke.points, transform: toView)
+            path.addPath(line.copy(strokingWithWidth: stroke.diameter * toView.a,
+                                   lineCap: .round, lineJoin: .round, miterLimit: 1))
+        }
+        preview(path, colour: colour)
+    }
+
+    private func preview(_ path: CGPath, colour: RGBA) {
         withoutAnimation {
-            shapePreview.strokeColor = colour.uiColor.cgColor
-            shapePreview.lineWidth = diameter * toView.a
+            shapePreview.fillColor = colour.uiColor.cgColor
             shapePreview.path = path
         }
     }
 
-    /// Arc and ruler paths both produce a single editable stroke in the same
-    /// history as freehand ink. Screen-only guides never enter the document.
-    private func appendStroke(_ outline: [CGPoint], diameter: CGFloat, ink: PKInk) {
+    private func strokePath(_ outline: [CGPoint], diameter: CGFloat) -> PKStrokePath {
         let size = BrushSize.pointSize(forDiameter: diameter)
         let points = outline.enumerated().map { index, location in
             PKStrokePoint(
                 location: location, timeOffset: TimeInterval(index) * 0.01,
                 size: CGSize(width: size, height: size), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
         }
-        let path = PKStrokePath(controlPoints: points, creationDate: Date())
+        return PKStrokePath(controlPoints: points, creationDate: Date())
+    }
+
+    // A multi-part figure enters the drawing and its undo history in one operation.
+    private func append(_ strokes: [PKStroke]) {
+        guard !strokes.isEmpty else { return }
         var drawing = canvas.drawing
-        drawing.strokes.append(PKStroke(ink: ink, path: path, transform: toView))
+        drawing.strokes.append(contentsOf: strokes)
         replaceDrawing(drawing)
     }
 }

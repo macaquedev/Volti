@@ -507,7 +507,8 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         canvas.undoManager?.removeAllActions()
         let frame = renderer.frame(of: position.page)
         let editor = AnnotationEditorView(
-            frame: canvas.wholePageFrame(onSlot: slot, crop: frame.region), model: annotations, page: frame.physical, layerID: layerID)
+            frame: canvas.wholePageFrame(onSlot: slot, crop: frame.region), model: annotations, renderer: renderer,
+            page: frame.physical, layerID: layerID)
         editor.transform = CGAffineTransform(rotationAngle: frame.angle * .pi / 180)
         editor.presentTextPopover = { [weak self, weak editor] action, mark, rect in
             guard let self, let editor, let annotations = self.annotations else { return }

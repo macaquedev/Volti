@@ -88,7 +88,22 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
     var shapeColours: [String: RGBA] = [:]
     var tintsStamps = true
 
-    func colour(for shape: AnnotationShape) -> RGBA { shapeColours[shape.rawValue] ?? colour }
+    static let staffLineRange = 3...12
+    var staffLines = 5
+    var smartPlacement = true
+    var shapeFills: [String: Bool] = [:]
+
+    func isFilled(_ shape: AnnotationShape) -> Bool {
+        guard shape == .ellipse || shape == .rectangle else { return false }
+        return shapeFills[shape.rawValue] ?? (shape == .rectangle)
+    }
+
+    var fillsShape: Bool { isFilled(shape) }
+
+    func colour(for shape: AnnotationShape) -> RGBA {
+        shapeColours[shape.rawValue] ?? (shape == .rectangle ? .white : colour)
+    }
+
     var shapeColour: RGBA { colour(for: shape) }
 
     var stampSize: Double {
@@ -133,6 +148,7 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
 extension AnnotationPreset {
     private enum CodingKeys: String, CodingKey {
         case id, kind, colour, width, stamp, stampPercentages, overlay, shape, shapeColours, tintsStamps
+        case staffLines, smartPlacement, shapeFills
     }
 
     init(from decoder: Decoder) throws {
@@ -147,6 +163,21 @@ extension AnnotationPreset {
         shape = try values.decodeIfPresent(AnnotationShape.self, forKey: .shape) ?? .arc
         shapeColours = try values.decodeIfPresent([String: RGBA].self, forKey: .shapeColours) ?? [:]
         tintsStamps = try values.decodeIfPresent(Bool.self, forKey: .tintsStamps) ?? true
+        if let lines = try? values.decode(Int.self, forKey: .staffLines) {
+            staffLines = min(Self.staffLineRange.upperBound, max(Self.staffLineRange.lowerBound, lines))
+        }
+        smartPlacement = (try? values.decode(Bool.self, forKey: .smartPlacement)) ?? true
+        if let fills = try? values.decode([String: Bool].self, forKey: .shapeFills) {
+            shapeFills = fills
+        } else if kind == .arc {
+            // Older rectangles were strokes inheriting the pen colour. Keep a
+            // selected or individually coloured one unchanged across upgrades.
+            let key = AnnotationShape.rectangle.rawValue
+            if shape == .rectangle || shapeColours[key] != nil {
+                shapeFills[key] = false
+                shapeColours[key] = shapeColours[key] ?? colour
+            }
+        }
     }
 }
 
@@ -161,6 +192,10 @@ enum PresetLibrary {
     // A continuous slider changes at frame rate. Compare the encoded data
     // with defaults to avoid decoding the palette on every movement.
     private static var cache: (data: Data, presets: [AnnotationPreset])?
+
+    static func isCurrent(_ preset: AnnotationPreset) -> Bool {
+        load().contains(preset)
+    }
 
     static func edit(_ change: (inout [AnnotationPreset]) -> Void) -> [AnnotationPreset] {
         let original = load()
