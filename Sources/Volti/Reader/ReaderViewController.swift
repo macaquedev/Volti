@@ -382,6 +382,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
                 guard let self, let target, self.canvas === target, let app = self.app,
                       app.isActive, app.tabs.active === self.model, !self.options.performanceMode,
                       self.annotations?.isEditing != true else { return }
+                self.pendingTap?.cancel()
                 self.model.follow(link)
             },
             deleteLink: { [weak self, weak target] link in
@@ -393,6 +394,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             },
             press: { [weak self, weak target] button in
                 guard let self, let target, self.canvas === target, self.annotations?.isEditing != true else { return }
+                self.pendingTap?.cancel()
                 self.model.press(button) { self.turnPartial(.next) }
             },
             editButton: { [weak self, weak target] button in
@@ -1089,12 +1091,17 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         guard taps.accepts(now) else { return }
         let zone = tapZone(at: fraction)
         if zone == .centre && doubleTapAction == .toggleNavigationBar { return }
-        if canvas?.isZoomed == true {
+        if let canvas, canvas.isZoomed {
+            // Wait for a possible zoom reset, but never replay the tap on another sheet or overlay.
+            let controls = app?.shell.controlsVisible
             pendingTap?.cancel()
-            pendingTap = Task { [weak self] in
+            pendingTap = Task { [weak self, weak canvas] in
                 try? await Task.sleep(for: Self.zoomedTapDelay)
-                guard !Task.isCancelled else { return }
-                self?.perform(zone)
+                guard !Task.isCancelled, let self, let canvas, self.canvas === canvas, canvas.isZoomed,
+                      let app = self.app, app.isActive, app.tabs.active === self.model,
+                      !app.restoringLibrary, !app.blocksExternalNavigation, !self.taps.menuVisible,
+                      app.shell.controlsVisible == controls else { return }
+                self.perform(zone)
             }
             return
         }
