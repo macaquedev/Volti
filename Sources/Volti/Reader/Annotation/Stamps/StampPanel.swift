@@ -238,7 +238,8 @@ struct StampPanel: View {
     private func cell(_ stamp: Stamp, index: Int, selectedID: String) -> some View {
         let selected = editMode == .select ? chosen.contains(stamp.id) :
             editMode == .none && selectedID == stamp.id
-        let tile = StampGlyph(stamp: stamp, colour: .primary, inPicker: true)
+        let tint = editMode == .none && selected ? panel.value.stampTint?.color : nil
+        let tile = StampGlyph(stamp: stamp, tint: tint, inPicker: true)
             .frame(width: 38, height: 38)
             .frame(width: 48, height: 48)
             .background(selected ? Color.primary.opacity(0.2) : .clear, in: RoundedRectangle(cornerRadius: 6))

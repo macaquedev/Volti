@@ -660,7 +660,9 @@ struct PresetGlyph: View {
                        lineWidth: 1.2, filled: preset.fillsShape)
                 .frame(width: 34, height: 22)
         case .stamp:
-            StampGlyph(stamp: StampLibrary.stamp(id: preset.stamp), colour: settingsTint ?? preset.colour.color)
+            StampGlyph(stamp: StampLibrary.stamp(id: preset.stamp),
+                       tint: settingsTint == nil ? preset.stampTint?.color : nil,
+                       fallback: settingsTint ?? .primary)
                 .frame(width: 34, height: 34)
         }
     }

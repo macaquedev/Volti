@@ -2,8 +2,11 @@ import SwiftUI
 
 struct StampGlyph: View {
     let stamp: Stamp
-    let colour: Color
+    let tint: Color?
+    var fallback: Color = .primary
     var inPicker = false
+
+    private var colour: Color { tint ?? fallback }
 
     var body: some View {
         switch stamp.artwork {
@@ -21,7 +24,11 @@ struct StampGlyph: View {
         case .image(let url):
             if let image = UIImage(contentsOfFile: url.path) {
                 let side: CGFloat = inPicker ? 38 : 34
-                Image(uiImage: image).resizable().scaledToFit().frame(width: side, height: side)
+                Image(uiImage: image)
+                    .renderingMode(tint == nil ? .original : .template)
+                    .resizable().scaledToFit()
+                    .foregroundStyle(colour)
+                    .frame(width: side, height: side)
             }
         }
     }

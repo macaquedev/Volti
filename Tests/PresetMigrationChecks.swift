@@ -9,6 +9,7 @@ struct PresetMigrationChecks {
     static func main() throws {
         defer { defaults.removePersistentDomain(forName: suite) }
         try checkShapeSettings()
+        try checkStampTint()
         var legacy = AnnotationPreset.defaults()
         let brushes: [(RGBA, Double)] = [
             (RGBA(red: 0.86, green: 0.1, blue: 0.1), 1.5),
@@ -62,6 +63,24 @@ struct PresetMigrationChecks {
         let persisted = try JSONDecoder().decode([AnnotationPreset].self, from: defaults.data(forKey: key)!)
         precondition(persisted == legacy && PresetLibrary.load() == legacy)
         print("PASS: swapping the stamp and arc preserves every legacy brush and preset ID")
+    }
+
+    private static func checkStampTint() throws {
+        var preset = AnnotationPreset.defaults()[0]
+        preset.stamp = "img.test"
+        precondition(preset.tintsStamps && preset.stampTint == nil, "Black should preserve imported colours")
+        preset.colour = .red
+        let placed = preset.stampTint
+        preset.tintsStamps = false
+        precondition(placed == .red && preset.colour == .red && preset.stampTint == nil)
+        var saved = try JSONDecoder().decode(AnnotationPreset.self, from: JSONEncoder().encode(preset))
+        saved.tintsStamps = true
+        precondition(saved.stampTint == .red)
+        saved.colour = RGBA(red: 0.2, green: 0.2, blue: 0.2)
+        precondition(saved.stampTint == saved.colour)
+        saved.colour = .black
+        precondition(saved.stampTint == nil)
+        print("PASS: stamp tint preserves artwork in black, remembers colour and applies gray")
     }
 
     private static func checkShapeSettings() throws {

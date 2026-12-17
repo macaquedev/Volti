@@ -982,7 +982,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
             guard let preset = model.selectedPreset, preset.kind == .stamp else { return }
             let p = ruler?.aligned(location, in: self, stampDiameter: preset.stampWidth * toView.a) ?? location
             model.addMark(kind: .stamp, content: preset.stamp, at: p.applying(toPage), size: preset.stampWidth,
-                          colour: preset.colour, tinted: preset.tintsStamps)
+                          colour: preset.colour, tinted: preset.stampTint != nil)
         default:
             break
         }

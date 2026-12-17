@@ -113,6 +113,9 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
 
     var stampWidth: Double { BrushSize.stampWidth(stampSize) }
 
+    // Black is the original-artwork setting, even while the tint switch is on.
+    var stampTint: RGBA? { tintsStamps && colour != .black ? colour : nil }
+
     mutating func scaleAllStamps(to value: Double) {
         stampPercentages.removeAll()
         width = 2 * BrushSize.clamped(value)
