@@ -378,8 +378,13 @@ struct ScorePickerList<TopBar: View>: View {
     }
 
     private func recompute() {
+        // Group roots display counts and offer no Add All target. Derive rows only after drilling in.
+        guard !showsGroupList else {
+            if !derived.visible.isEmpty { derived = ScoreListDerived() }
+            return
+        }
         derived = .make(
-            scores: sourceScores, sort: sort, recentOnly: segment == .recent, query: showsGroupList ? "" : query,
+            scores: sourceScores, sort: sort, recentOnly: segment == .recent, query: query,
             filter: filter, groupsByLetter: settings.showSectionHeaders, ignoreArticles: library.ignoreArticles)
     }
 }
