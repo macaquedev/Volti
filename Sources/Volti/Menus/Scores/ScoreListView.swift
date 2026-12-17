@@ -55,7 +55,7 @@ struct ScoreListView: View {
             .offset(y: floatingHeader ? -4 : 0)
             if showsGrid {
                 ScrollViewReader { proxy in
-                    grid.overlay(alignment: .trailing) { dotIndex(proxy) }
+                    grid.overlay(alignment: .trailing) { menuIndex(proxy) }
                         .menuFind(.scores(root: isRoot), reveal: $findRevealed, proxy: proxy)
                 }
             } else { list }
@@ -190,34 +190,37 @@ struct ScoreListView: View {
                     segments().padding(.top, ScoreListLayout.pinnedTop)
                 }
             }
-            .overlay(alignment: .trailing) {
-                if showsAlphabetIndex {
-                    let letters = derived.sections.map(\.letter)
-                    let select = { (letter: String) in
-                        if letterHeaders == .hidden {
-                            // The flat list has score IDs but no section anchors.
-                            if let first = derived.sections.first(where: { $0.letter == letter })?.rows.first {
-                                proxy.scrollTo(first.id, anchor: .top)
-                            }
-                        } else {
-                            proxy.scrollTo(letter, anchor: .top)
-                        }
+            .overlay(alignment: .trailing) { menuIndex(proxy) }
+        }
+    }
+
+    @ViewBuilder
+    private func menuIndex(_ proxy: ScrollViewProxy) -> some View {
+        if showsAlphabetIndex {
+            let letters = derived.sections.map(\.letter)
+            let select = { (letter: String) in
+                if letterHeaders == .hidden {
+                    // The flat list has score IDs but no section anchors.
+                    if let first = derived.sections.first(where: { $0.letter == letter })?.rows.first {
+                        proxy.scrollTo(first.id, anchor: .top)
                     }
-                    Group {
-                        if isRoot {
-                            AlphabetIndexStrip(letters: letters, letterHeight: 24, fontSize: 11, onSelect: select)
-                                .padding(.top, app.isSecondaryWindow ? 116 : 176)
-                                .padding(.bottom, 64)
-                        } else {
-                            AlphabetIndexStrip(letters: letters, onSelect: select)
-                                .padding(.vertical, 120)
-                        }
-                    }
-                    .padding(.trailing, 4)
                 } else {
-                    dotIndex(proxy)
+                    proxy.scrollTo(letter, anchor: .top)
                 }
             }
+            Group {
+                if isRoot {
+                    AlphabetIndexStrip(letters: letters, letterHeight: 24, fontSize: 11, onSelect: select)
+                        .padding(.top, app.isSecondaryWindow ? 116 : 176)
+                        .padding(.bottom, 64)
+                } else {
+                    AlphabetIndexStrip(letters: letters, onSelect: select)
+                        .padding(.vertical, 120)
+                }
+            }
+            .padding(.trailing, 4)
+        } else {
+            dotIndex(proxy)
         }
     }
 
@@ -313,31 +316,43 @@ struct ScoreListView: View {
     // MARK: Grid
 
     private var grid: some View {
-        // Keep the existing clearance for fixed-width thumbnails in narrower panels.
-        let compact = shell.panels.sidebarWidth < SidebarLayout.standard
-        let column = GridItem(.flexible(), spacing: compact ? 16 : 12)
-        return ScrollView {
-            header.padding(.horizontal, 20)
-            LazyVGrid(columns: Array(repeating: column, count: 2), spacing: 20) {
-                ForEach(derived.visible) { score in
-                    ScoreGridCell(
-                        score: score, isEditing: isEditing,
-                        isSelected: selection.contains(score.id),
-                        showsTempo: state.sort == .tempo, isCurrent: app.tabs.isCurrent(score)
-                    ) { shell.showMetadata(for: [score]) }
-                    // S2 Grid has a 196pt pitch including the 20pt row gap.
-                    .frame(minHeight: 176, alignment: .top)
-                    .background(shell.revealTint(for: score.id, in: .scores(root: isRoot)) ?? Color.clear)
-                    .rowAction { activate(score) }
-                    .accessibilityIdentifier("menu.scores.cell.\(score.title)")
-                    .scoreContextMenu(for: score, in: app) { contextMenu(for: score) }
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                header.padding(.horizontal, 20).padding(.top, 3)
+                if recentOnly || derived.sections.isEmpty || letterHeaders == .hidden {
+                    gridRows(derived.visible).padding(.top, 16)
+                } else {
+                    ForEach(derived.sections) { section in
+                        sectionHeader(section.letter)
+                            .padding(.leading, 20)
+                            .padding(.bottom, 6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(height: 66.5)
+                            .id(section.letter)
+                        gridRows(section.rows)
+                    }
                 }
             }
-            .padding(.horizontal, compact ? 20 : 30)
             .padding(.bottom, 90)
         }
         .revealsFindOnPull($findRevealed)
         .refreshable { await app.rescan() }
+    }
+
+    private func gridRows(_ rows: [Score]) -> some View {
+        ScoreGrid(compact: shell.panels.sidebarWidth < SidebarLayout.standard) {
+            ForEach(rows) { score in
+                ScoreGridCell(
+                    score: score, isEditing: isEditing,
+                    isSelected: selection.contains(score.id),
+                    isCurrent: app.tabs.isCurrent(score), separatesReference: true
+                ) { shell.showMetadata(for: [score]) }
+                .background(shell.revealTint(for: score.id, in: .scores(root: isRoot)) ?? Color.clear)
+                .rowAction { activate(score) }
+                .accessibilityIdentifier("menu.scores.cell.\(score.title)")
+                .scoreContextMenu(for: score, in: app) { contextMenu(for: score) }
+            }
+        }
     }
 
     // MARK: Menus

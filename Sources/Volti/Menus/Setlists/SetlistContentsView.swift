@@ -117,16 +117,15 @@ struct SetlistContentsView: View {
     private var grid: some View {
         ScrollView {
             header
-                .padding(.top, 4)
-                .padding(.bottom, 6)
+                .padding(.top, 5.5)
+                .padding(.bottom, 15.5)
                 .padding(.horizontal, 20)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 2), spacing: 20) {
+            ScoreGrid(compact: shell.panels.sidebarWidth < SidebarLayout.standard) {
                 ForEach(items) { item in
                     gridCell(item)
                         .background(shell.revealTint(for: item.id, in: .setlists(setlist.id)) ?? Color.clear)
                 }
             }
-            .padding(.horizontal, 20)
             .padding(.bottom, 90)
         }
     }
@@ -137,7 +136,7 @@ struct SetlistContentsView: View {
         let isSelected = item.id.map(selection.contains) ?? false
         if let score {
             ScoreGridCell(
-                score: score, isEditing: isEditing, isSelected: isSelected, showsTempo: sort == .tempo,
+                score: score, isEditing: isEditing, isSelected: isSelected,
                 isCurrent: tabs.isCurrent(score, in: item)
             ) { inspect(score, in: item) }
             .rowAction { activate(item, score: score) }

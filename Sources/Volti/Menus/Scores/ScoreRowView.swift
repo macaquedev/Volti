@@ -150,6 +150,7 @@ struct PageThumbnail: View {
     let score: Score
     var page: Int
     let size: CGSize
+    var topAligned = false
     var revealOnPaper = false
     var draftZoom: Double?
     var originalPage = false
@@ -187,7 +188,7 @@ struct PageThumbnail: View {
         ZStack {
             if let image, let current { preview(image, physicalPage: current.physicalPage) }
         }
-        .frame(width: size.width, height: size.height)
+        .frame(width: size.width, height: size.height, alignment: topAligned ? .top : .center)
         .opacity(image == nil ? 0 : 1)
         .animation(revealOnPaper ? Motion.coverReveal : nil, value: image != nil)
         .background(image == nil && !revealOnPaper ? Theme.panel.thumbnailPlaceholder : Theme.page.paper)
@@ -255,17 +256,14 @@ struct SavedPageAnnotations: View {
     }
 }
 
-struct TempoCaption: View {
-    let tempo: Int
+struct ScoreGrid<Content: View>: View {
+    var compact = false
+    @ViewBuilder let content: () -> Content
 
     var body: some View {
-        HStack(spacing: 4) {
-            Image.metadataSymbol(MetadataField.tempo.symbol)
-            Text("\(tempo)")
-        }
-        .font(.system(size: 10))
-        .foregroundStyle(Theme.panel.secondaryText)
-        .padding(.top, 2)
+        let column = GridItem(.flexible(), spacing: compact ? 16 : 12)
+        LazyVGrid(columns: [column, column], spacing: 20, content: content)
+            .padding(.horizontal, compact ? 20 : 30)
     }
 }
 
@@ -275,29 +273,39 @@ struct ScoreGridCell: View {
     let isEditing: Bool
     let isSelected: Bool
     @AppStorage("setting.itemMetadata") private var visible = RowMetadata.items
-    var showsTempo = false
     var isCurrent = false
+    var separatesReference = false
     let action: () -> Void
 
     var body: some View {
-        let cover = CGSize(width: 175, height: 82)
+        let cover = CGSize(width: 174, height: 80)
         let shape = UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12)
-        VStack(spacing: 8) {
-            if let score {
-                PageThumbnail(score: score, page: score.coverPage, size: CGSize(width: cover.width, height: 247))
-                    .frame(width: cover.width, height: cover.height, alignment: .top)
-                    .clipped()
-                    .clipShape(shape)
-                    .overlay(alignment: .bottomTrailing) { accessory }
-            } else {
-                Rectangle().fill(Theme.page.paper)
-                    .frame(width: cover.width, height: cover.height)
-                    .overlay(alignment: .bottomTrailing) { accessory }
-                    .clipShape(shape)
+        VStack(spacing: 12.5) {
+            Group {
+                if let score {
+                    PageThumbnail(score: score, page: score.coverPage, size: CGSize(width: cover.width, height: 247),
+                                  topAligned: true)
+                } else {
+                    Rectangle().fill(Theme.page.paper)
+                        .overlay(alignment: .bottom) {
+                            if let placeholder, !placeholder.isEmpty {
+                                Text(placeholder)
+                                    .font(.system(size: 7.5, weight: .bold))
+                                    .foregroundStyle(.black)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 48)
+                                    .padding(.bottom, 3.5)
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                }
             }
+            .frame(width: cover.width, height: cover.height, alignment: .top)
+            .clipShape(shape)
+            .overlay(alignment: .bottomTrailing) { accessory }
             caption.frame(minHeight: 56, alignment: .top)
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, minHeight: 176, alignment: .top)
         .contentShape(Rectangle())
     }
 
@@ -307,28 +315,40 @@ struct ScoreGridCell: View {
         } else {
             let label: LocalizedStringKey = score == nil ? "Replace" : "Info"
             Button(action: action) {
-                Image(systemName: score == nil ? "location.circle.fill" : "info.circle.fill")
-                    .font(.system(size: 24))
-                    .foregroundStyle(.white, Theme.panel.accent)
-                    .padding(6)
+                Image(systemName: (score?.rowInfoSymbol ?? "location.circle") + ".fill")
+                    .font(.system(size: 23))
+                    .foregroundStyle(.white, Theme.accent.onPaper)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+                    .padding(.trailing, 4)
+                    .padding(.bottom, 0.5)
             }
             .buttonStyle(.borderless)
             .accessibilityLabel(label)
         }
     }
 
-    @ViewBuilder private var caption: some View {
-        let title = Text(score?.title ?? placeholder ?? "Missing score")
-            .font(.system(size: 17))
-            .foregroundStyle(isCurrent ? Theme.panel.accent : Theme.panel.primaryText)
-            .lineLimit(2)
-        if let score {
-            VStack(spacing: 0) {
-                title.multilineTextAlignment(.center)
-                if showsTempo, visible.shows(.tempo), let tempo = score.tempo { TempoCaption(tempo: tempo) }
+    private var caption: some View {
+        VStack(spacing: 0) {
+            Text(score?.title ?? placeholder ?? "Missing score")
+                .font(.system(size: 17))
+                .lineLimit(2)
+            if let score, !score.isBookmark || score.isItemBookmark {
+                let details = ScoreRowDetails(score, visible: visible)
+                if separatesReference {
+                    if let composer = score.composer, !composer.isEmpty {
+                        Text(composer).font(.system(size: 13)).lineLimit(1)
+                    }
+                    if let reference = score.reference, !reference.isEmpty {
+                        Text(reference).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    }
+                } else if !details.subtitle.isEmpty {
+                    Text(details.subtitle).font(.system(size: 13)).lineLimit(1)
+                }
+                ScoreBadgeLine(badges: details.badges)
             }
-        } else {
-            title
         }
+        .multilineTextAlignment(.center)
+        .foregroundStyle(isCurrent ? Theme.panel.accent : Theme.panel.primaryText)
     }
 }
