@@ -106,7 +106,7 @@ private struct SetlistsListView: View {
                     .dropDestination(for: ScoreTransfer.self) { items, _ in receive(items) }
             }
         }
-        .toolbar(.hidden, for: .navigationBar)
+        .sidebarDestination()
         .onChange(of: isEditing) { if !isEditing { selection = [] } }
         .onChange(of: library.membership.activeID) { selection = [] }
         .background {

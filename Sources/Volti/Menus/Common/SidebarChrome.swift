@@ -11,6 +11,26 @@ extension EnvironmentValues {
     }
 }
 
+extension MenuPresentation {
+    var background: Color { self == .floating ? Theme.panel.metadataBackground : Theme.panel.sidebar }
+}
+
+/// NavigationStack supplies an opaque background to each destination. Paint
+/// each one with the surrounding menu colour as it slides into place.
+private struct SidebarDestination: ViewModifier {
+    @Environment(\.menuPresentation) private var presentation
+
+    func body(content: Content) -> some View {
+        content
+            .background(presentation.background)
+            .toolbar(.hidden, for: .navigationBar)
+    }
+}
+
+extension View {
+    func sidebarDestination() -> some View { modifier(SidebarDestination()) }
+}
+
 /// In full screen, the current navigation destination supplies the bottom-right
 /// action capsule. Its bindings and menus still belong to that destination.
 struct FullscreenMenuActions: PreferenceKey {

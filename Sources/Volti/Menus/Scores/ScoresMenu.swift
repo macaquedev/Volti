@@ -118,7 +118,7 @@ private struct CategoryListView: View {
             .refreshable { await app.rescan() }
         }
         .overlay(alignment: .bottom) { if !app.isSecondaryWindow { ScoresBottomBar() } }
-        .toolbar(.hidden, for: .navigationBar)
+        .sidebarDestination()
         .onChange(of: isEditing) { if !isEditing { selection = [] } }
         .onChange(of: segment) { isEditing = false; query = ""; findRevealed = false }
     }

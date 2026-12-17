@@ -83,7 +83,7 @@ struct SetlistContentsView: View {
                 }
             }
         }
-        .toolbar(.hidden, for: .navigationBar)
+        .sidebarDestination()
         .onDisappear { shell.setlistsMenu.contentFilter = SetlistContentFilter() }
         .onChange(of: isEditing) { if !isEditing { selection = [] } }
         .onChange(of: sort) { if sort == .shuffle { shuffleSeed = .random(in: .min ... .max) } }

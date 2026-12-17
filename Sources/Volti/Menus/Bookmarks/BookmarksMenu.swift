@@ -4,6 +4,7 @@ struct BookmarksMenu: View {
     @Environment(AppModel.self) private var app
     @Environment(ShellModel.self) private var shell
     @Environment(TabsModel.self) private var tabs
+    @Environment(\.menuPresentation) private var presentation
     @Environment(LibraryModel.self) private var library
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     @State private var query = ""
@@ -201,7 +202,7 @@ struct BookmarksMenu: View {
                     PanelSectionHeader(title: section.letter, size: 17)
                         .padding(.top, -7)
                         .padding(.bottom, 7)
-                        .panelSectionHeader(leading: 20, background: Theme.panel.sidebar)
+                        .panelSectionHeader(leading: 20, background: presentation.background)
                 }
             }
         } else {
@@ -354,7 +355,7 @@ struct BookmarksMenu: View {
                     .font(.system(size: 11))
                     .foregroundStyle(Theme.panel.secondaryText)
                     .offset(y: -5)
-                    .panelSectionHeader(leading: 20, background: Theme.panel.sidebar)
+                    .panelSectionHeader(leading: 20, background: presentation.background)
             }
         }
     }

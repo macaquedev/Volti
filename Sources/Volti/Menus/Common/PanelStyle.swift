@@ -212,6 +212,20 @@ struct PanelSectionHeader: View {
     }
 }
 
+private struct PanelListRow: ViewModifier {
+    @Environment(\.menuPresentation) private var presentation
+    let inset: CGFloat
+    let fill: Color?
+
+    func body(content: Content) -> some View {
+        // Floating lists use a raised card colour, including on unselected rows.
+        content
+            .listRowBackground(fill ?? (presentation == .floating ? presentation.background : nil))
+            .listRowSeparatorTint(Theme.panel.separator)
+            .listRowInsets(EdgeInsets(top: 0, leading: inset, bottom: 0, trailing: 0))
+    }
+}
+
 extension View {
     @ViewBuilder
     func glassCapsule() -> some View {
@@ -234,9 +248,7 @@ extension View {
     }
 
     func panelListRow(insetLeading: CGFloat = 0, selected: Bool = false, highlight: Color? = nil) -> some View {
-        listRowBackground(highlight ?? (selected ? Theme.panel.selectedRow : nil))
-            .listRowSeparatorTint(Theme.panel.separator)
-            .listRowInsets(EdgeInsets(top: 0, leading: insetLeading, bottom: 0, trailing: 0))
+        modifier(PanelListRow(inset: insetLeading, fill: highlight ?? (selected ? Theme.panel.selectedRow : nil)))
     }
 
     /// Plain-list section headers ignore `contentMargins`, so they need the row content column as explicit padding.

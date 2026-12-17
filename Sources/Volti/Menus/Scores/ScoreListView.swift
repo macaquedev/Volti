@@ -10,6 +10,7 @@ struct ScoreListView: View {
     @Environment(AppModel.self) private var app
     @Environment(ShellModel.self) private var shell
     @Environment(ViewingSettings.self) private var settings
+    @Environment(\.menuPresentation) private var presentation
     @State private var isEditing = false
     @State private var selection = ScoreSelection()
     @State private var pendingMerge: [Score] = []
@@ -84,7 +85,7 @@ struct ScoreListView: View {
             }
         }
         .overlay(alignment: .bottom) { if !app.isSecondaryWindow { ScoresBottomBar() } }
-        .toolbar(.hidden, for: .navigationBar)
+        .sidebarDestination()
         .onAppear(perform: recompute)
         .onChange(of: scores) { recompute() }
         .onChange(of: query) { recompute() }
@@ -181,7 +182,7 @@ struct ScoreListView: View {
                             .padding(.leading, 20)
                             .padding(.bottom, 9)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(Theme.panel.sidebar)
+                            .background(presentation.background)
                             .listRowInsets(EdgeInsets())
                     }
                     .id(section.letter)
