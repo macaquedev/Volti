@@ -15,6 +15,7 @@ struct StampPanel: View {
     @State private var showsPhotos = false
     @State private var showsFiles = false
     @State private var showsBrowser = false
+    @State private var browserSelection: String?
     @State private var drawing: Drawing?
     @State private var showsSymbolPrompt = false
     @State private var symbolName = ""
@@ -107,8 +108,8 @@ struct StampPanel: View {
             }
         }
         .photosPicker(isPresented: $showsPhotos, selection: $photo, matching: .images)
-        .sheet(isPresented: $showsBrowser) {
-            StampImageBrowser { data in use(custom.addImage(data)) }
+        .nestedCard(isPresented: $showsBrowser, height: 660, backdrop: Theme.panel.scrim) {
+            StampImageBrowser(onAdd: importImages)
         }
         .fullScreenCover(item: $drawing) { draft in
             StampDrawingSheet(original: draft.artwork) { data in
@@ -165,7 +166,10 @@ struct StampPanel: View {
                     Button("Draw", systemImage: "scribble") { drawing = Drawing(selection: panel.value.stamp) }
                     Button("Photo Library", systemImage: "photo") { showsPhotos = true }
                     Button("Files", systemImage: "folder") { showsFiles = true }
-                    Button("Browse Images", systemImage: "doc") { showsBrowser = true }
+                    Button("Browse Images", systemImage: "doc") {
+                        browserSelection = panel.current?.stamp
+                        showsBrowser = browserSelection != nil
+                    }
                     Button("Symbol", systemImage: "sparkles") { symbolName = ""; showsSymbolPrompt = true }
                 }
                 Section("Edit") {
@@ -372,6 +376,23 @@ struct StampPanel: View {
             if scroll { newStampID = id }
             if let size { updated.stampSize = size }
         }
+        return true
+    }
+
+    private func importImages(_ pngs: [Data]) -> Bool {
+        guard let current = panel.current, current.stamp == browserSelection else { return false }
+        let anchor = StampLibrary.set(containing: current.stamp).id == "music"
+            ? StampLibrary.stamp(id: current.stamp).id : nil
+        guard let ids = custom.insertPNGs(pngs, after: anchor, including: Self.musicIDs),
+              let last = ids.last else { return false }
+        panel.update(activate: true) { preset in
+            for id in ids {
+                preset.stamp = id
+                preset.stampSize = 40
+            }
+        }
+        show(StampLibrary.sets[0])
+        newStampID = last
         return true
     }
 

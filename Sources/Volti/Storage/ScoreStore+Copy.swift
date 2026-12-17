@@ -8,8 +8,7 @@ extension ScannedFile {
         try verifyStagedFile()
         try move(file.url, destination)
         let published = try DiskFile(url: destination)
-        guard published.identity == file.identity, published.size == file.size, published.modified == file.modified
-        else { throw CocoaError(.fileReadUnknown) }
+        guard published.matchesAfterMove(file) else { throw CocoaError(.fileReadUnknown) }
         var score = Score(self)
         score.filename = published.name
         score.fileIdentity = published.identity
@@ -22,7 +21,7 @@ extension ScannedFile {
     func verifyStagedFile() throws {
         let current = try DiskFile(url: file.url)
         guard current != file else { return }
-        guard current.identity == file.identity, current.modified == file.modified, current.size == file.size,
+        guard current.matchesAfterMove(file),
               try FileHash.sha256(of: file.url) == sha256, try DiskFile(url: file.url) == current
         else { throw CocoaError(.fileReadUnknown) }
     }

@@ -1,13 +1,18 @@
 import Foundation
 import GRDB
 
-struct DiskFile: Equatable, Sendable {
+struct DiskFile: Hashable, Sendable {
     let url: URL
     let size: Int64
     let modified: Date
     let identity: String
     let change: String
     var name: String { url.lastPathComponent }
+
+    /// Renaming a file can advance its change time, but not its modification time.
+    func matchesAfterMove(_ original: DiskFile) -> Bool {
+        identity == original.identity && size == original.size && modified == original.modified
+    }
 
     init(url: URL) throws {
         // One metadata read. A replacement can preserve both size and mtime.

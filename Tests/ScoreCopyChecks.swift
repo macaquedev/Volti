@@ -27,6 +27,7 @@ func checkScoreCopies() async throws {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
     defer { try? FileManager.default.removeItem(at: folder) }
+    try checkStagedIdentity(in: folder)
     func url(_ name: String) -> URL { folder.appendingPathComponent(name + ".pdf") }
     let queue = try AppDatabase.makeInMemory()
     let store = ScoreStore(dbQueue: queue, documentsURL: folder)
@@ -249,6 +250,26 @@ func checkScoreCopies() async throws {
     let active = try await queue.read { try Score.available.fetchAll($0) }
     precondition(active.contains(where: { $0.id == merged.id }) && !active.contains(where: { $0.id == a.id || $0.id == b.id }))
     print("PASS: merge Keep/Delete policy, stale input, stale output, protected destination and originals-only trash")
+}
+
+private func checkStagedIdentity(in folder: URL) throws {
+    let original = folder.appendingPathComponent("original.png")
+    let staged = folder.appendingPathComponent("staged.png")
+    let bytes = Data([0xA1, 0xB2])
+    let date = Date(timeIntervalSince1970: 1_700_000_000)
+    try bytes.write(to: original)
+    let manager = FileManager.default
+    try manager.setAttributes([.modificationDate: date], ofItemAtPath: original.path)
+    let reviewed = try DiskFile(url: original)
+    try manager.moveItem(at: original, to: staged)
+    let moved = try DiskFile(url: staged)
+    precondition(moved.matchesAfterMove(reviewed) && moved != reviewed)
+    try bytes.write(to: staged, options: .atomic)
+    try manager.setAttributes([.modificationDate: date], ofItemAtPath: staged.path)
+    let replacement = try DiskFile(url: staged)
+    precondition(!replacement.matchesAfterMove(reviewed), "A same-size replacement must not be trashed")
+    try manager.removeItem(at: staged)
+    print("PASS: moved file identity and same-size replacement with matching modification time")
 }
 
 private func checkOriginalPDFs(_ a: Score, _ b: Score, store: ScoreStore, original: Data, second: Data) async throws {

@@ -134,9 +134,43 @@ struct StampDrawingChecks {
         precondition(before == after && reopened.ids == [second])
         print("PASS: placed stamp artwork survives palette deletion, failed index replacement rolls back")
 
+        try checkBatch(in: folder.appendingPathComponent("batch"), stock: builtIns)
         try checkPublication(in: folder.appendingPathComponent("edits"), stock: builtIns)
         try checkConflicts(in: folder.appendingPathComponent("stale"), stock: builtIns)
         try checkFutureOrder(in: folder.appendingPathComponent("future"), stock: builtIns)
+    }
+
+    private static func snapshot(_ folder: URL) throws -> [String: Data] {
+        let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        return try Dictionary(uniqueKeysWithValues: files.map { ($0.lastPathComponent, try Data(contentsOf: $0)) })
+    }
+
+    @MainActor private static func checkBatch(in folder: URL, stock: [String]) throws {
+        let palette = CustomStamps(directory: folder)
+        let green = Data([0, 255, 0])
+        let pink = Data([255, 128, 192])
+        let prior = palette.storePNG(Data([1]))!
+        let stale = CustomStamps(directory: folder)
+        precondition(palette.remove([stock[0]], including: stock))
+        let added = palette.insertPNGs([green, pink], after: stock[1], including: stock)!
+        precondition(added.count == 2 && added[0] != added[1])
+        let tail = palette.insertPNGs([pink], after: nil, including: stock)!
+        let reopened = CustomStamps(directory: folder)
+        precondition(reopened.ids == [prior] + added + tail)
+        let order = [stock[1]] + added + [stock[2], prior] + tail
+        precondition(reopened.orderedIDs(including: stock) == order)
+        let images = try added.map { try Data(contentsOf: reopened.imageURL(for: $0)) }
+        precondition(images == [green, pink])
+
+        let before = try snapshot(folder)
+        precondition(stale.insertPNGs([green, pink], after: nil, including: stock) == nil)
+        precondition(reopened.insertPNGs([green, pink], after: stock[0], including: stock) == nil)
+        precondition(reopened.insertPNGs([], after: nil, including: stock) == nil)
+        // Second image fails after the first was staged. No orphan PNG or partial order.
+        precondition(reopened.insertPNGs([green, Data()], after: prior, including: stock) == nil)
+        let after = try snapshot(folder)
+        precondition(before == after && reopened.orderedIDs(including: stock) == order)
+        print("PASS: ordered batch stamp insertion, append, stale anchor and failed second image rollback")
     }
 
     @MainActor private static func checkPublication(in folder: URL, stock: [String]) throws {
@@ -194,15 +228,11 @@ struct StampDrawingChecks {
     @MainActor private static func checkFutureOrder(in folder: URL, stock: [String]) throws {
         let first = CustomStamps(directory: folder).storePNG(Data([17]))!
         let order = folder.appendingPathComponent("order.json")
-        func snapshot() throws -> [String: Data] {
-            let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
-            return try Dictionary(uniqueKeysWithValues: files.map { ($0.lastPathComponent, try Data(contentsOf: $0)) })
-        }
         for future in [#"{"version":9,"ids":[],"hidden":["music.flat"]}"#,
                        #"{"version":9,"layout":{"slots":[]}}"#] {
             try Data(future.utf8).write(to: order)
             let palette = CustomStamps(directory: folder)
-            let before = try snapshot()
+            let before = try snapshot(folder)
             precondition(palette.orderedIDs(including: stock) == stock + [first])
             precondition(!palette.place(first, relativeTo: stock[0], including: stock),
                          "A move replaced an unsupported stamp order")
@@ -211,7 +241,7 @@ struct StampDrawingChecks {
             precondition(palette.publish(Data([19]), source: stock[0], replacing: false, including: stock) == nil)
             precondition(palette.storePNG(Data([20])) == nil)
             precondition(!palette.resetOrder())
-            let after = try snapshot()
+            let after = try snapshot(folder)
             precondition(before == after && palette.ids == [first])
         }
         print("PASS: future stamp order versions preserve membership, layout and artwork")

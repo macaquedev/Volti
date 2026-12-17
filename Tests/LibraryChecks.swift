@@ -7,6 +7,14 @@ let scores = [1, 2, 3, 1, nil].map { ExampleScore(id: $0) }
 struct UnreadScore: Identifiable {
     var id: Int64? { preconditionFailure("Empty selections should not scan visible scores") }
 }
+var images = OrderedSelection(["green", "pink", "green"])
+precondition(images.order == ["green", "pink"])
+images.toggle("green")
+images.toggle("green")
+precondition(images.order == ["pink", "green"])
+images.subtract(["pink"])
+precondition(images.order == ["green"] && !images.contains("pink"))
+
 var selection = ScoreSelection()
 selection.toggle(nil)
 precondition(!selection.contains(nil) && selection.isEmpty)

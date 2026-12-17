@@ -66,6 +66,21 @@ final class CustomStamps {
         storePNG(png) { save(ids + [$0]) }
     }
 
+    /// Publish a picker selection in its original order with one catalog update.
+    func insertPNGs(_ pngs: [Data], after anchor: String?, including builtIns: [String]) -> [String]? {
+        var next = order
+        next.ids = orderedIDs(including: builtIns)
+        var insertion = next.ids.endIndex
+        if let anchor {
+            guard let index = next.ids.firstIndex(of: anchor) else { return nil }
+            insertion = index + 1
+        }
+        return storePNGs(pngs) { added in
+            next.ids.insert(contentsOf: added, at: insertion)
+            return save(ids + added, order: next)
+        }
+    }
+
     /// Editing replaces the palette slot. Saved marks and undo stacks retain
     /// the original ID and must always resolve to the same artwork.
     func publish(_ png: Data, source: String, replacing: Bool, including builtIns: [String]) -> String? {
@@ -94,16 +109,26 @@ final class CustomStamps {
     }
 
     private func storePNG(_ png: Data, commit: (String) -> Bool) -> String? {
-        guard !png.isEmpty, isCurrent else { return nil }
-        let id = "img.\(UUID().uuidString)"
-        let url = imageURL(for: id)
-        guard (try? png.write(to: url, options: .withoutOverwriting)) != nil else { return nil }
-        guard commit(id) else {
-            // If a concurrent writer kept the new ID, leave its artwork intact.
-            if matches(indexURL, indexData), matches(url, png) { try? FileManager.default.removeItem(at: url) }
-            return nil
+        storePNGs([png]) { commit($0[0]) }?.first
+    }
+
+    private func storePNGs(_ pngs: [Data], commit: ([String]) -> Bool) -> [String]? {
+        guard !pngs.isEmpty, isCurrent else { return nil }
+        var written: [String] = []
+        for png in pngs {
+            let id = "img.\(UUID().uuidString)"
+            guard !png.isEmpty, (try? png.write(to: imageURL(for: id), options: .withoutOverwriting)) != nil else { break }
+            written.append(id)
         }
-        return id
+        if written.count == pngs.count, commit(written) { return written }
+        // If a concurrent writer kept a new ID, leave its artwork intact.
+        if matches(indexURL, indexData) {
+            for (id, png) in zip(written, pngs) {
+                let url = imageURL(for: id)
+                if matches(url, png) { try? FileManager.default.removeItem(at: url) }
+            }
+        }
+        return nil
     }
 
     @discardableResult
@@ -195,12 +220,18 @@ extension CustomStamps {
     @discardableResult
     func addImage(_ data: Data) -> String? {
         guard let source = UIImage(data: data) else { return nil }
+        return Self.normalizedPNG(source).flatMap { storePNG($0) }
+    }
+
+    static func normalizedPNG(_ source: UIImage) -> Data? {
+        guard source.size.width > 0, source.size.height > 0 else { return nil }
         let scale = min(1, Self.maxPixels / max(source.size.width, source.size.height))
         let size = CGSize(width: source.size.width * scale, height: source.size.height * scale)
         let format = UIGraphicsImageRendererFormat.default()
         format.scale = 1
-        let png = UIGraphicsImageRenderer(size: size, format: format).pngData { _ in source.draw(in: CGRect(origin: .zero, size: size)) }
-        return storePNG(png)
+        return UIGraphicsImageRenderer(size: size, format: format).pngData { _ in
+            source.draw(in: CGRect(origin: .zero, size: size))
+        }
     }
 
     @discardableResult
