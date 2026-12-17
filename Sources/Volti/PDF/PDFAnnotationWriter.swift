@@ -30,12 +30,34 @@ struct PDFAnnotationDraft: Sendable {
         let radius = width / 2
         var start = 0, end = points.count - 1
         func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
-        if trimStart {
-            while start < end && distance(points[start], points[0]) < radius { start += 1 }
+        // A mask intersection can leave one long segment with a few short
+        // segments at the other end. Find where each round cap fits inside
+        // the cut, interpolating on the segment that crosses its radius.
+        var points = points
+        func trim(from index: Int, towards limit: Int, step: Int) -> Int {
+            let origin = points[index]
+            var i = index
+            while i != limit {
+                let next = points[i + step]
+                let length = distance(origin, next)
+                if length > radius {
+                    let here = points[i]
+                    let dx = next.x - here.x, dy = next.y - here.y
+                    let x = here.x - origin.x, y = here.y - origin.y
+                    let a = dx * dx + dy * dy
+                    let b = dx * x + dy * y
+                    let c = x * x + y * y - radius * radius
+                    let t = (sqrt(max(0, b * b - a * c)) - b) / a
+                    points[i] = CGPoint(x: here.x + t * dx, y: here.y + t * dy)
+                    return i
+                }
+                i += step
+                if length == radius { break }
+            }
+            return i
         }
-        if trimEnd {
-            while end > start && distance(points[end], points[points.count - 1]) < radius { end -= 1 }
-        }
+        if trimStart { start = trim(from: start, towards: end, step: 1) }
+        if trimEnd { end = trim(from: end, towards: start, step: -1) }
         if start == end {
             // Some editors drop one-vertex curves. A tiny distinct second
             // vertex also survives the writer's rounding to PDF units.

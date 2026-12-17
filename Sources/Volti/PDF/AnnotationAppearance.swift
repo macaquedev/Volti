@@ -11,7 +11,7 @@ enum AnnotationAppearance {
 
     // MARK: Ink
 
-    private typealias InkSample = (location: CGPoint, width: CGFloat)
+    private typealias InkSample = PDFInkEdge.Sample
 
     static func ink(_ stroke: PKStroke, layerID: Int64, page: Int, index: Int) -> PDFAnnotationDraft? {
         let path = stroke.path
@@ -20,15 +20,19 @@ enum AnnotationAppearance {
         let scale = max(hypot(transform.a, transform.b), hypot(transform.c, transform.d))
         guard scale.isFinite, scale > 0 else { return nil }
         let full = CGFloat.zero...CGFloat(path.count - 1)
-        // PencilKit clips in path coordinates. An empty masked range list means
-        // nothing survives, so never fall back to the original path in that case.
+        // PencilKit reports centreline ranges. When only a nib edge remains,
+        // its exact AP still needs the original path clipped by the mask.
         let mask = stroke.mask
         let ranges = mask == nil ? [full] : stroke.maskedPathRanges
         let colour = RGBA(stroke.ink.color)
         var content = "\(rgb(colour)) RG 1 J 1 j\n"
+        var edgeMask: CGPath?
         if let mask {
             var matrix = transform
             guard let clip = mask.cgPath.copy(using: &matrix), !clip.isEmpty else { return nil }
+            if ranges.isEmpty {
+                edgeMask = clip.normalized(using: mask.usesEvenOddFillRule ? .evenOdd : .winding)
+            }
             content += operators(clip) + (mask.usesEvenOddFillRule ? "\nW* n\n" : "\nW n\n")
         }
 
@@ -36,9 +40,10 @@ enum AnnotationAppearance {
         var widthSum: CGFloat = 0
         var count = 0
         var bounds = CGRect.null
-        for range in ranges where range.overlaps(full) {
+        let drawingRanges = edgeMask == nil ? ranges : [full]
+        for range in drawingRanges where range.overlaps(full) {
             let visible = range.clamped(to: full)
-            let samples = inkSamples(stroke, in: visible, transform: transform, scale: scale)
+            let samples = inkSamples(stroke, in: visible, transform: transform, scale: scale, edgeOnly: edgeMask != nil)
             guard let first = samples.first else { continue }
             spans.append((visible, samples))
             var runWidth = first.width
@@ -65,11 +70,23 @@ enum AnnotationAppearance {
 
         // PDF editors regenerate the appearance using one width and round caps.
         // Each erased gap must also exist in InkList, independently of the AP clip.
-        let width = widthSum / CGFloat(count)
-        let paths = spans.map { span in
-            PDFAnnotationDraft.editablePath(span.samples.map(\.location),
-                                            trimStart: span.range.lowerBound > 0,
-                                            trimEnd: span.range.upperBound < full.upperBound, width: width)
+        let width: CGFloat
+        let paths: [(points: [CGPoint], width: CGFloat)]
+        if let edgeMask {
+            guard let edge = inkEdge(spans[0].samples, in: edgeMask) else { return nil }
+            bounds = bounds.intersection(edgeMask.boundingBoxOfPath)
+            guard !bounds.isEmpty else { return nil }
+            width = edge.width
+            paths = edge.paths.map {
+                PDFAnnotationDraft.editablePath($0, trimStart: true, trimEnd: true, width: width)
+            }
+        } else {
+            width = widthSum / CGFloat(count)
+            paths = spans.map { span in
+                PDFAnnotationDraft.editablePath(span.samples.map(\.location),
+                                                trimStart: span.range.lowerBound > 0,
+                                                trimEnd: span.range.upperBound < full.upperBound, width: width)
+            }
         }
         // All subpaths in an InkList share one border. A short tail must
         // not thin a longer surviving stroke during a colour edit.
@@ -82,8 +99,36 @@ enum AnnotationAppearance {
             colour: [colour.red, colour.green, colour.blue], inkList: paths.map { $0.points }, lineWidth: Double(editableWidth))
     }
 
+    private static func inkEdge(_ samples: [InkSample], in mask: CGPath) -> PDFInkEdge? {
+        func clipped(_ points: [CGPoint]) -> [[CGPoint]] {
+            let line = CGMutablePath()
+            line.addLines(between: points)
+            var parts: [[CGPoint]] = []
+            var part: [CGPoint] = []
+            line.lineIntersection(mask).applyWithBlock { element in
+                switch element.pointee.type {
+                case .moveToPoint:
+                    if part.count > 1 { parts.append(part) }
+                    part = [element.pointee.points[0]]
+                case .addLineToPoint:
+                    part.append(element.pointee.points[0])
+                default: break
+                }
+            }
+            if part.count > 1 { parts.append(part) }
+            return parts
+        }
+        guard let edge = PDFInkEdge.project(samples, bounds: mask.boundingBoxOfPath, intersect: { a, b in
+            clipped([a, b]).map { ($0[0], $0[$0.count - 1]) }
+        }) else { return nil }
+        // Re-clip the projected centres so gaps narrower than the sample
+        // interval still split InkList instead of being bridged on an edit.
+        let paths = edge.paths.flatMap { $0.count == 1 ? [$0] : clipped($0) }
+        return paths.isEmpty ? nil : PDFInkEdge(paths: paths, width: edge.width)
+    }
+
     private static func inkSamples(_ stroke: PKStroke, in range: ClosedRange<CGFloat>,
-                                   transform: CGAffineTransform, scale: CGFloat) -> [InkSample] {
+                                   transform: CGAffineTransform, scale: CGFloat, edgeOnly: Bool) -> [InkSample] {
         let path = stroke.path
         let usesRadius = stroke.ink.inkType == .pen || stroke.ink.inkType == .monoline
         var samples: [InkSample] = []
@@ -101,7 +146,19 @@ enum AnnotationAppearance {
         if range.lowerBound < range.upperBound {
             // Stride in page units and include fractional mask boundaries even
             // for spans shorter than one step. The iterator can include both ends.
-            for sample in path.interpolatedPoints(in: range, by: .distance(1 / scale)) { append(sample) }
+            for (index, sample) in path.interpolatedPoints(in: range, by: .distance(1 / scale)).enumerated() {
+                if edgeOnly && index == PDFInkEdge.sampleLimit {
+                    // Bound the number of mask intersections on unusually long
+                    // paths without dropping the end of the stroke.
+                    samples.removeAll(keepingCapacity: true)
+                    let step = (range.upperBound - range.lowerBound) / CGFloat(PDFInkEdge.sampleLimit)
+                    for i in 0..<PDFInkEdge.sampleLimit {
+                        append(path.interpolatedPoint(at: range.lowerBound + CGFloat(i) * step))
+                    }
+                    break
+                }
+                append(sample)
+            }
             append(path.interpolatedPoint(at: range.upperBound))
         }
         return samples

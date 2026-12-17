@@ -28,6 +28,24 @@ struct PDFExportChecks {
         let dot = path([line[0]])
         precondition(dot.count == 2 && dot[0] != dot[1])
 
+        // Intersecting a long straight line with a mask may leave just its endpoints.
+        let sparse = [line[0], line[10]]
+        precondition(path(sparse, trim: true) == [line[2], line[8]])
+        let oneCut = PDFAnnotationDraft.editablePath(sparse, trimStart: true, trimEnd: false, width: 4)
+        precondition(oneCut.points == [line[2], line[10]])
+        // On iPad Core Graphics reduced the straight part to a single
+        // segment but retained the small taper on the edge of a marker.
+        let taper = [line[0], line[8], line[9], line[10]]
+        precondition(path(taper, trim: true) == [line[2], line[8]])
+        precondition(path(taper.reversed(), trim: true) == [line[8], line[2]])
+        let corners = [line[0], line[10], CGPoint(x: 10, y: 7)]
+        precondition(path(corners, trim: true) == [line[2], line[10], CGPoint(x: 10, y: 5)])
+        let sameSegment = [line[0], line[1], line[9], line[10]]
+        precondition(path(sameSegment, trim: true) == [line[2], line[8]])
+        let diagonal = PDFAnnotationDraft.editablePath([.zero, CGPoint(x: 6, y: 8)],
+                                                        trimStart: true, trimEnd: true, width: 10)
+        precondition(diagonal.points.first == CGPoint(x: 3, y: 4))
+
         let short = [line[0], line[1]]
         let both = PDFAnnotationDraft.editablePath(short, trimStart: true, trimEnd: true, width: 4)
         precondition(both.points.first?.x == 0.5 && both.width == 1)
@@ -56,6 +74,41 @@ struct PDFExportChecks {
             let error = abs(dx * (point.y - a.y) - dy * (point.x - a.x)) / hypot(dx, dy)
             precondition(error <= 0.05, "Editable ink drifted from its appearance")
         }
+    }
+
+    /// The Core Graphics adapter supplies the clipped cross sections on
+    /// device. Here the analytic mask is two rectangles above the centreline.
+    static func edgeDraft() -> PDFAnnotationDraft {
+        let samples: [PDFInkEdge.Sample] = (200...750).map { (CGPoint(x: $0, y: 400), 16) }
+        let bounds = CGRect(x: 350, y: 390, width: 250, height: 6)
+        var probes = 0
+        let edge = PDFInkEdge.project(samples, bounds: bounds) { a, b in
+            probes += 1
+            precondition(a.y == 392 && b.y == 408)
+            guard (350...460).contains(a.x) || (500...600).contains(a.x) else { return [] }
+            return [(a, CGPoint(x: a.x, y: 396))]
+        }!
+        precondition(edge.width == 4 && edge.paths.count == 2 && probes < 270)
+        precondition(PDFInkEdge.project(samples, bounds: bounds) { _, _ in [] } == nil)
+
+        // A rotated stroke can have disjoint edges on both sides of the same nib.
+        let vertical: [PDFInkEdge.Sample] = (0...20).map { (CGPoint(x: 100, y: $0), 12) }
+        let two = PDFInkEdge.project(vertical, bounds: CGRect(x: 94, y: 0, width: 12, height: 20)) { a, b in
+            [(a, CGPoint(x: 104, y: a.y)), (b, CGPoint(x: 96, y: b.y))]
+        }!
+        precondition(two.paths.count == 2 && two.width == 2)
+        precondition(two.paths[0].allSatisfy { $0.x == 105 } && two.paths[1].allSatisfy { $0.x == 95 })
+
+        let lines = edge.paths.map { run in
+            // Model Core Graphics retaining a few short segments by a cut.
+            let sparse = [run[0]] + run.suffix(4)
+            return PDFAnnotationDraft.editablePath(sparse, trimStart: true, trimEnd: true, width: edge.width).points
+        }
+        return PDFAnnotationDraft(
+            subtype: .ink, name: "volti:7:1:edge", layerID: 7, page: 1, bounds: bounds,
+            appearance: PDFAppearanceDraft(content: Data(
+                "350 390 110 6 re 500 390 100 6 re W n 1 1 0 RG 16 w 1 J 200 400 m 750 400 l S".utf8)),
+            colour: [1, 1, 0], inkList: lines, lineWidth: Double(edge.width))
     }
 
     static func checkFlate() throws {
@@ -128,6 +181,7 @@ struct PDFExportChecks {
             export.annotations.append(ink(page: page, y: 100, rgb: [1, 0, 0]))
             export.annotations.append(ink(page: page, y: 200, rgb: [0, 0, 1]))
         }
+        export.annotations.append(edgeDraft())
         // A narrow lasso lifted twelve units from the middle of a thick
         // horizontal stroke. The AP clips it exactly until an editor rebuilds it.
         let span = (500...512).map { CGPoint(x: $0, y: 300) }
