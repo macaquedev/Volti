@@ -1,218 +1,346 @@
-import PDFKit
+@preconcurrency import PDFKit
 import SwiftUI
 
-/// Full-screen page grid: reorder by dragging, rotate, remove, duplicate or split into sections.
-/// Saving always writes new scores, so the original file is never rewritten.
+private typealias LayoutDraft = RearrangementDraft<RearrangementPage.Source>
+
+/// Keep the source snapshot for the lifetime of this editor, including trips to
+/// the insertion picker. Saving publishes new scores without rewriting the PDF.
 struct RearrangeScreen: View {
     @Environment(AppModel.self) private var app
     @Environment(TabsModel.self) private var tabs
     @Environment(ShellModel.self) private var shell
-    @State private var pages: [RearrangedPage] = []
-    @State private var history: [[RearrangedPage]] = []
-    @State private var dragging: RearrangedPage?
-    @State private var saving = false
-    @State private var confirmingDiscard = false
+    @State private var original: Score?
+    @State private var draft = LayoutDraft([])
+    @State private var preview: LayoutDraft.Card?
+    @State private var inserting = false
+    @State private var pendingInsert: RearrangeInsertion?
+    @State private var busy = false
+    @State private var failure: String?
+    @State private var confirmingSave = false
     @State private var namingCopy = false
     @State private var copyName = ""
 
     var body: some View {
-        if let score = tabs.active?.score {
-            VStack(spacing: 0) {
-                header(score)
-                ScrollView {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 190), spacing: 63)], spacing: 24) {
-                        ForEach(pages) { page in cell(page, score: score) }
-                    }
-                    .padding(.horizontal, 33).padding(.vertical, 24)
-                }
-                footer
-            }
-            .background(Theme.panel.card.ignoresSafeArea())
-            .onAppear { load(score) }
-            .confirmationDialog("", isPresented: $confirmingDiscard, titleVisibility: .hidden) {
-                Button("Discard Changes", role: .destructive) { shell.dismissPanel() }
-            }
-            .alert("Save As\u{2026}", isPresented: $namingCopy) {
-                TextField("Name", text: $copyName).alertTextField()
-                Button("Cancel", role: .cancel) {}
-                Button("Save") { save(score, as: copyName) }
+        VStack(spacing: 0) {
+            header
+            grid
+            footer
+        }
+        .background(Theme.panel.editorBackground.ignoresSafeArea())
+        .disabled(busy || original == nil)
+        // The preview scrim dims the controls once. Keep the grid inert behind it.
+        .allowsHitTesting(preview == nil)
+        .accessibilityHidden(preview != nil)
+        .overlay {
+            if let preview { enlarged(preview) }
+            if busy || original == nil { ProgressView().controlSize(.large) }
+        }
+        .task {
+            guard original == nil else { return }
+            guard let score = tabs.active?.score else { shell.dismissPanel(); return }
+            do {
+                let pages = try await pages(in: [score])
+                guard !Task.isCancelled else { return }
+                draft = LayoutDraft(pages)
+                original = score
+            } catch {
+                guard !Task.isCancelled else { return }
+                shell.dismissPanel()
+                app.errorMessage = error.localizedDescription
             }
         }
+        .fullScreenCover(isPresented: $inserting, onDismiss: insertSelection) {
+            RearrangeInsertCard { pendingInsert = $0 }
+                .panelOverlay()
+        }
+        .alert("Rearrange", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(failure ?? "") }
     }
 
-    private func header(_ score: Score) -> some View {
-        HStack(spacing: 14) {
-            CircleIconButton(symbol: "xmark", label: "Close") { confirmingDiscard = true }
+    private var header: some View {
+        HStack(spacing: 12) {
+            Menu {
+                Button("Discard Changes", systemImage: "xmark", role: .destructive) { shell.dismissPanel() }
+            } label: {
+                menuIcon("xmark")
+            }
+            .accessibilityLabel("Close")
             .accessibilityIdentifier("menu.tool.close")
             Text("Rearrange").font(.system(size: 17, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
-            Spacer()
-            PillTextButton(title: "Save", isEnabled: !saving && !pages.isEmpty) { save(score, as: "\(score.title) (rearranged)") }
-                .accessibilityIdentifier("menu.tool.rearrange.save")
-            PillTextButton(title: "Save As\u{2026}", isEnabled: !saving && !pages.isEmpty) {
-                copyName = "\(score.title) (rearranged)"
+            Spacer(minLength: 0)
+            PillTextButton(title: "Save", isEnabled: draft.sections.count == 1) {
+                copyName = suggestedName
+                confirmingSave = true
+            }
+            .accessibilityIdentifier("menu.tool.rearrange.save")
+            .background {
+                PanelPrompt(isPresented: $confirmingSave, title: "Warning!",
+                            message: "Rearranging will create a new copy named “\(copyName)”. The original PDF will stay unchanged.",
+                            action: "Save Copy") { _ in save(copyName) }
+            }
+            PillTextButton(title: "Save As...", isEnabled: !draft.sections.isEmpty) {
+                copyName = suggestedName
                 namingCopy = true
             }
+            .accessibilityIdentifier("menu.tool.rearrange.saveAs")
+            .background {
+                PanelPrompt(isPresented: $namingCopy, title: "Save as:", initialValue: copyName, action: "Save",
+                            configureField: { $0.clearButtonMode = .always },
+                            isValid: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty },
+                            submit: save)
+            }
         }
-        .padding(.horizontal, 16)
-        .padding(.top, 14)
-        .padding(.bottom, 8)
+        .padding(.horizontal, 10)
+        .padding(.bottom, 10)
+    }
+
+    private var suggestedName: String {
+        guard let original else { return "" }
+        return app.store.uniqueDestination(for: original.filename).deletingPathExtension().lastPathComponent
     }
 
     private var footer: some View {
-        HStack(spacing: 14) {
-            CircleIconButton(symbol: "rotate.left", label: "Rotate all left") { rotateAll(by: 270) }
-            CircleIconButton(symbol: "rotate.right", label: "Rotate all right") { rotateAll(by: 90) }
-            Spacer()
+        HStack(spacing: 22) {
+            CircleIconButton(symbol: "rotate.right", label: "Rotate all right") { draft.rotate(by: 90) }
+            CircleIconButton(symbol: "rotate.left", label: "Rotate all left") { draft.rotate(by: -90) }
+            Spacer(minLength: 0)
+            CircleIconButton(symbol: "plus", label: "Add pages") { inserting = true }
+                .accessibilityIdentifier("menu.tool.rearrange.insert")
+            Spacer(minLength: 0)
+            CircleIconButton(symbol: "arrowshape.turn.up.backward", label: "Undo") {
+                withAnimation(Motion.reorder) { draft.undoDeletion() }
+            }
+            .opacity(draft.canUndo ? 1 : 0.4).disabled(!draft.canUndo)
             Menu {
-                Button("Blank Page") { change { $0.append(RearrangedPage(source: RearrangedPage.blankSource, rotation: 0)) } }
-                Button("Copy of Last Page") {
-                    change { list in if let last = list.last { list.append(RearrangedPage(source: last.source, rotation: last.rotation)) } }
+                Section("Reset layout?") {
+                    Button("Reset", systemImage: "xmark", role: .destructive) {
+                        withAnimation(Motion.reorder) { draft.reset() }
+                    }
                 }
             } label: {
-                Image(systemName: "plus").font(.system(size: 20, weight: .regular))
-                    .frame(width: 44, height: 44)
-                    .background(Theme.panel.accent.opacity(0.12), in: Circle())
-                    .foregroundStyle(Theme.panel.accent)
+                menuIcon("arrowshape.turn.up.backward.2")
             }
-            .accessibilityLabel("Add pages")
-            Spacer()
-            CircleIconButton(symbol: "arrow.uturn.backward", label: "Undo") { if let last = history.popLast() { pages = last } }
-                .opacity(history.isEmpty ? 0.4 : 1).disabled(history.isEmpty)
-            CircleIconButton(symbol: "arrow.uturn.backward.circle", label: "Undo all") {
-                if let first = history.first { pages = first; history = [] }
-            }
-            .opacity(history.isEmpty ? 0.4 : 1).disabled(history.isEmpty)
+            .accessibilityLabel("Undo all")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 10)
+        .frame(height: 54)
     }
 
-    private func cell(_ page: RearrangedPage, score: Score) -> some View {
-        VStack(spacing: 0) {
-            ZStack(alignment: .bottomTrailing) {
-                PageThumbnail(score: score, page: max(page.source, 0), size: CGSize(width: 190, height: 208), originalPage: true)
-                    .rotationEffect(.degrees(Double(page.rotation)))
-                    .frame(width: 190, height: 208)
-                    .clipped()
-                    .overlay { if page.isBlank { Rectangle().fill(Theme.page.paper) } }
-                Text("\((pages.firstIndex(of: page) ?? 0) + 1)")
-                    .font(.system(size: 44, weight: .light))
-                    .foregroundStyle(Theme.panel.accent)
-                    .padding(8)
-            }
-            HStack(spacing: 14) {
-                tool("xmark.circle", "Remove") { change { $0.removeAll { $0 == page } } }
-                tool("arrow.clockwise.circle", "Rotate") { change { $0.modify(page) { $0.rotation = ($0.rotation + 90) % 360 } } }
-                tool("slash.circle", "Start new section", isOn: page.startsSection, isEnabled: pages.first != page) {
-                    change { $0.modify(page) { $0.startsSection.toggle() } }
-                }
-                tool("plus.circle", "Duplicate") {
-                    change { list in
-                        if let index = list.firstIndex(of: page) {
-                            list.insert(RearrangedPage(source: page.source, rotation: page.rotation), at: index + 1)
+    private func menuIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 21))
+            .foregroundStyle(Theme.panel.primaryText)
+            .frame(width: 44, height: 44)
+            .glassCircle()
+    }
+
+    private var grid: some View {
+        GeometryReader { proxy in
+            let layout = RearrangementGrid(width: proxy.size.width)
+            let column = GridItem(.fixed(RearrangementGrid.card.width), spacing: layout.gap)
+            let columns = Array(repeating: column, count: layout.count)
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(draft.sections) { section in
+                        if section.id != draft.sections.first?.id { divider(section.id) }
+                        LazyVGrid(columns: columns, spacing: 30) {
+                            ForEach(section.cards) { card in
+                                cell(card, first: card.id == section.cards.first?.id)
+                            }
                         }
                     }
                 }
+                .padding(.vertical, 30)
+                .frame(maxWidth: .infinity)
             }
-            .frame(height: 38)
-            .frame(width: 190)
-            .background(Theme.page.paper)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .opacity(dragging == page ? 0.4 : 1)
-        .onDrag {
-            dragging = page
-            return NSItemProvider(object: page.id.uuidString as NSString)
-        }
-        .onDrop(of: [.text], delegate: PageDropDelegate(target: page, pages: $pages, dragging: $dragging, onMove: { history.append($0) }))
-        .accessibilityLabel(page.isBlank ? "Blank page" : "Page \(page.source + 1)")
     }
 
-    private func tool(_ symbol: String, _ label: String, isOn: Bool = false, isEnabled: Bool = true, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 22, weight: .light))
-                .foregroundStyle(Theme.panel.accent.opacity(isEnabled ? 1 : 0.3))
-                .symbolVariant(isOn ? .fill : .none)
+    private func divider(_ sectionID: UUID) -> some View {
+        HStack(spacing: 0) {
+            Rectangle().fill(Theme.panel.separator).frame(height: 1)
+            Button {
+                withAnimation(Motion.reorder) { draft.join(sectionID) }
+            } label: {
+                Image(systemName: "xmark.circle")
+                    .font(.system(size: 23))
+                    .frame(width: 44, height: 44)
+                    .foregroundStyle(Theme.panel.primaryText)
+            }
+            .accessibilityLabel("Join sections")
+        }
+        .padding(.leading, 14).padding(.trailing, 4)
+        .frame(height: 60)
+    }
+
+    private func cell(_ card: LayoutDraft.Card, first: Bool) -> some View {
+        let size = RearrangementGrid.card
+        return VStack(spacing: 0) {
+            RearrangementThumbnail(card: card, size: size, enlarged: false)
+                .frame(width: size.width, height: size.height - RearrangementGrid.toolbarHeight, alignment: .top)
+                .clipped()
+                .overlay {
+                    if case .score(let score, let page) = card.source {
+                        VStack(spacing: 0) {
+                            if card.inserted {
+                                Text(score.title).font(.system(size: 11, weight: .semibold))
+                                    .lineLimit(1).foregroundStyle(.black)
+                                    .frame(maxWidth: .infinity)
+                            }
+                            Spacer()
+                            Text("\(page + 1)").font(.system(size: 48, weight: .regular))
+                                .foregroundStyle(Theme.panel.annotationAccent.opacity(0.8))
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                        }
+                        .padding(.horizontal, 10).padding(.bottom, 4)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { preview = card }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(pageLabel(card))
+                .accessibilityAddTraits(.isButton)
+                .draggable(card.id.uuidString)
+            HStack(spacing: 0) {
+                tool("xmark.circle", "Remove") { draft.remove(card.id) }
+                tool("arrow.clockwise.circle", "Rotate") { draft.rotate(card.id) }
+                tool("slash.circle", "Start new section", enabled: !first) { draft.split(before: card.id) }
+                tool("plus.circle", "Duplicate") { draft.duplicate(card.id) }
+            }
+            .frame(width: size.width, height: RearrangementGrid.toolbarHeight)
+            .background(Theme.page.paper.overlay(Theme.shadow.opacity(0.025)))
+            .overlay(alignment: .top) { Theme.shadow.opacity(0.15).frame(height: 0.5) }
+        }
+        .background(Theme.page.paper)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .dropDestination(for: String.self) { values, _ in
+            let ids = values.compactMap(UUID.init(uuidString:))
+            guard ids.count == values.count else { return false }
+            return withAnimation(Motion.reorder) { draft.move(ids, onto: card.id) }
+        }
+    }
+
+    private func pageLabel(_ card: LayoutDraft.Card) -> String {
+        switch card.source {
+        case .score(let score, let page): "\(score.title), page \(page + 1)"
+        case .template: "Template page"
+        }
+    }
+
+    private func tool(_ symbol: String, _ label: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
+        Button { withAnimation(Motion.reorder) { action() } } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 24, weight: .medium))
+                .symbolRenderingMode(.hierarchical)
+                .foregroundStyle(Theme.panel.annotationAccent)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(!isEnabled)
+        .disabled(!enabled)
         .accessibilityLabel(label)
     }
 
-    private func change(_ edit: (inout [RearrangedPage]) -> Void) {
-        history.append(pages)
-        dragging = nil
-        withAnimation(Motion.reorder) { edit(&pages) }
-    }
-
-    private func rotateAll(by degrees: Int) {
-        change { list in for index in list.indices { list[index].rotation = (list[index].rotation + degrees) % 360 } }
-    }
-
-    private func load(_ score: Score) {
-        guard let document = PDFDocument(url: app.store.fileURL(for: score)),
-              !document.isEncrypted, !document.isLocked else {
-            shell.dismissPanel()
-            app.errorMessage = "This document cannot be opened for rearranging. Protected PDFs are unsupported."
-            return
-        }
-        pages = (0..<document.pageCount).map { RearrangedPage(source: $0, rotation: 0) }
-        history = []
-    }
-
-    private func save(_ score: Score, as name: String) {
-        saving = true
-        let source = app.store.fileURL(for: score)
-        let sections = pages.sectioned()
-        Task {
-            for (index, layout) in sections.enumerated() {
-                let title = sections.count > 1 ? "\(name) \(index + 1)" : name
-                let url = GeneratedPDF.temporaryURL(named: title)
-                let written = await Task.detached(priority: .userInitiated) { RearrangedPage.write(layout, from: source, to: url) }.value
-                guard written, let created = await app.importGenerated(url) else { continue }
-                var copy = created
-                copy.copyMetadata(from: score)
-                copy.title = title
-                await app.save([copy], originals: [created])
+    private func enlarged(_ card: LayoutDraft.Card) -> some View {
+        GeometryReader { proxy in
+            let limit = RearrangementGrid.preview
+            let area = CGSize(width: min(proxy.size.width - 32, limit.width), height: min(proxy.size.height - 32, limit.height))
+            ZStack {
+                Theme.shadow.opacity(0.15).ignoresSafeArea()
+                RearrangementThumbnail(card: card, size: area.fittingPage(aspect: limit.width / limit.height), enlarged: true)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
-            saving = false
-            shell.dismissPanel()
+            .contentShape(Rectangle())
+            .onTapGesture { preview = nil }
+            .accessibilityAddTraits([.isButton, .isModal])
+            .accessibilityLabel("Close preview")
+        }
+        .ignoresSafeArea()
+    }
+
+    private func pages(in scores: [Score]) async throws -> [RearrangementPage.Source] {
+        let store = app.store
+        return try await Task.detached(priority: .userInitiated) {
+            var result: [RearrangementPage.Source] = []
+            for score in scores {
+                guard let document = try store.pdfSource(for: score).document(), document.pageCount > 0,
+                      !document.isEncrypted, !document.isLocked else {
+                    throw CocoaError(.fileReadCorruptFile, userInfo: [
+                        NSLocalizedDescriptionKey: "This document cannot be opened for rearranging. Protected PDFs are unsupported."
+                    ])
+                }
+                for page in 0..<document.pageCount { result.append(.score(score, page: page)) }
+            }
+            return result
+        }.value
+    }
+
+    // Delay work until dismissal so a failed insert can present its error here.
+    private func insertSelection() {
+        guard let selection = pendingInsert else { return }
+        pendingInsert = nil
+        switch selection {
+        case .scores(let scores):
+            busy = true
+            Task {
+                defer { busy = false }
+                do {
+                    let inserted = try await pages(in: scores)
+                    draft.append(inserted)
+                } catch { failure = error.localizedDescription }
+            }
+        case .template(let data, let count):
+            guard count > 0 else { return }
+            draft.append(Array(repeating: .template(data), count: count))
+        }
+    }
+
+    private func save(_ name: String) {
+        guard let original, !busy, !draft.sections.isEmpty else { return }
+        let sections = draft.output { RearrangementPage(source: $0, rotation: $1) }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                let results = try await app.store.rearrange(original, sections: sections, named: name)
+                guard let last = results.last else { throw CocoaError(.fileWriteUnknown) }
+                shell.dismissPanel()
+                app.open(last, startPage: 0)
+            } catch { failure = error.localizedDescription }
         }
     }
 }
 
-private extension Array where Element == RearrangedPage {
-    mutating func modify(_ page: RearrangedPage, _ change: (inout RearrangedPage) -> Void) {
-        guard let index = firstIndex(of: page) else { return }
-        change(&self[index])
-    }
+private struct RearrangementThumbnail: View {
+    let card: LayoutDraft.Card
+    let size: CGSize
+    let enlarged: Bool
+    @Environment(\.displayScale) private var displayScale
+    @State private var template: UIImage?
 
-    func sectioned() -> [[RearrangedPage]] {
-        var result: [[RearrangedPage]] = []
-        for page in self {
-            if page.startsSection || result.isEmpty { result.append([page]) } else { result[result.count - 1].append(page) }
+    var body: some View {
+        // The full preview shows the unturned page. Quarter-turn thumbnails
+        // fit across the card, aligned to its top instead of filling its height.
+        let angle = enlarged ? 0 : card.rotation
+        let sideways = !angle.isMultiple(of: 180)
+        let imageSize = sideways ? CGSize(width: size.width * size.width / size.height, height: size.width) : size
+        Group {
+            switch card.source {
+            case .score(let score, let page):
+                PageThumbnail(score: score, page: page, size: imageSize, originalPage: true)
+            case .template(let data):
+                Theme.page.paper.overlay {
+                    if let template { Image(uiImage: template).resizable().scaledToFit() }
+                }
+                .task {
+                    let pixels = CGSize(width: size.width * displayScale, height: size.height * displayScale)
+                    template = PDFDocument(data: data)?.page(at: 0)?.thumbnail(of: pixels, for: .cropBox)
+                }
+            }
         }
-        return result
-    }
-}
-
-private struct PageDropDelegate: DropDelegate {
-    let target: RearrangedPage
-    @Binding var pages: [RearrangedPage]
-    @Binding var dragging: RearrangedPage?
-    let onMove: ([RearrangedPage]) -> Void
-
-    func dropEntered(info: DropInfo) {
-        guard let dragging, dragging != target,
-              let from = pages.firstIndex(of: dragging), let to = pages.firstIndex(of: target) else { return }
-        onMove(pages)
-        withAnimation(Motion.reorder) { pages.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to) }
-    }
-
-    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
-
-    func performDrop(info: DropInfo) -> Bool {
-        dragging = nil
-        return true
+        .frame(width: imageSize.width, height: imageSize.height)
+        .rotationEffect(.degrees(Double(angle)))
+        .frame(width: size.width, height: sideways ? imageSize.width : size.height)
     }
 }

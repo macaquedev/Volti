@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Exercise the menu's persisted tool IDs without SwiftUI or a live preference store.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+src=Sources/Volti
+tools=$src/Menus/Tools/ToolsMenu.swift
+{
+    sed -n '/^enum SettingsKeys {/,/^}/p' "$src/Settings/SettingsPages.swift"
+    sed -e '/^    var defaultBindings:/,$d' "$src/Input/ShortcutAction.swift"
+    echo '}'
+    sed -n '/^enum Tool: /,/^}/p; /^enum PinnedTools {/,/^}/p; /^private enum RecentTools {/,/^}/p' "$tools"
+    cat Tests/ToolShortcutChecks.swift
+} | swift -swift-version 6 -

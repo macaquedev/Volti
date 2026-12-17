@@ -12,11 +12,14 @@ final class UsageTracker {
     private(set) var hasConsent = UserDefaults.standard.bool(forKey: UsageTracker.consentKey)
     private(set) var revision = 0
 
+    // Only read or replace the row ID inside the serialized write queue.
+    // A page turn can arrive before begin has returned its ID.
     @ObservationIgnored private var sessionID: Int64?
     @ObservationIgnored private var scoreID: Int64?
-    @ObservationIgnored private var startedAt = Date()
+    @ObservationIgnored private var startedAt: Date?
     @ObservationIgnored private var pages = 0
     @ObservationIgnored private var flushTask: Task<Void, Never>?
+    @ObservationIgnored private var lastWrite: Task<Void, Never>?
 
     init(store: UsageStore) { self.store = store }
 
@@ -28,8 +31,26 @@ final class UsageTracker {
 
     func refresh() { revision += 1 }
 
+    func stopAndDrain() async {
+        stopSession()
+        await lastWrite?.value
+    }
+
+    private func enqueue(_ write: @escaping @MainActor () async -> Void) {
+        let previous = lastWrite
+        lastWrite = Task {
+            await previous?.value
+            await write()
+        }
+    }
+
     func deleteAll() {
-        Task {
+        // Keep the visible score, but leave history empty until the next
+        // reader sync or page turn. Never carry time or turns across deletion.
+        flushTask?.cancel()
+        startedAt = nil
+        pages = 0
+        enqueue { [self] in
             try? await store.deleteAll()
             sessionID = nil
             revision += 1
@@ -40,22 +61,22 @@ final class UsageTracker {
     func sync(scoreID newID: Int64?, reading: Bool) {
         let target = reading ? newID : nil
         guard hasConsent else { return stopSession() }
-        guard target != scoreID else { return }
+        guard target != scoreID || (target != nil && startedAt == nil) else { return }
         stopSession()
         guard let target else { return }
         scoreID = target
-        startedAt = Date()
+        let start = Date()
+        startedAt = start
         pages = 0
-        Task {
-            let id = try? await store.begin(scoreID: target, at: startedAt)
-            guard scoreID == target else { return }
-            sessionID = id ?? nil
-            startFlushing()
+        enqueue { [self] in
+            sessionID = try? await store.begin(scoreID: target, at: start)
         }
+        startFlushing()
     }
 
     func pageTurned() {
-        guard sessionID != nil else { return }
+        guard hasConsent, let scoreID else { return }
+        if startedAt == nil { sync(scoreID: scoreID, reading: true) }
         pages += 1
     }
 
@@ -63,23 +84,26 @@ final class UsageTracker {
         flushTask?.cancel()
         flushTask = Task { [weak self] in
             while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(10))
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
                 self?.flush()
             }
         }
     }
 
     private func flush() {
-        guard let sessionID else { return }
+        guard let startedAt else { return }
         let seconds = Date().timeIntervalSince(startedAt)
         let turned = pages
-        Task { try? await store.update(sessionID: sessionID, seconds: seconds, pagesTurned: turned) }
+        enqueue { [self] in
+            guard let sessionID else { return }
+            try? await store.update(sessionID: sessionID, seconds: seconds, pagesTurned: turned)
+        }
     }
 
     private func stopSession() {
         flushTask?.cancel()
         flush()
-        sessionID = nil
+        startedAt = nil
         scoreID = nil
         revision += 1
     }

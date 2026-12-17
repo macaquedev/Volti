@@ -1,41 +1,24 @@
 import SwiftUI
 
 extension ToolPanel {
-    var title: String {
+    /// Keep the sidebar, search results and panel header on one title and symbol.
+    var menuTool: Tool {
         switch self {
-        case .store: "Store"
-        case .scan: "Scan"
-        case .templates: "Templates"
-        case .piano: "Piano"
-        case .record: "Record"
-        case .dashboard: "Dashboard"
-        case .links: "Links"
-        case .buttons: "Buttons"
-        case .rearrange: "Rearrange"
-        case .crop: "Crop"
-        case .cue: "Cue"
-        case .devices: "Devices"
-        case .sync: "Sync"
-        case .support: "Support"
-        }
-    }
-
-    var symbol: String {
-        switch self {
-        case .store: "briefcase"
-        case .scan: "camera"
-        case .templates: "doc.badge.plus"
-        case .piano: "pianokeys"
-        case .record: "mic"
-        case .dashboard: "gauge.with.dots.needle.33percent"
-        case .links: "link"
-        case .buttons: "arrow.up.circle"
-        case .rearrange: "square.grid.3x3"
-        case .crop: "crop"
-        case .cue: "circle.dashed"
-        case .devices: "dot.radiowaves.forward"
-        case .sync: "arrow.triangle.2.circlepath"
-        case .support: "questionmark.diamond"
+        case .store: .store
+        case .scan: .scan
+        case .templates: .templates
+        case .piano: .piano
+        case .record: .record
+        case .dashboard: .dashboard
+        case .links: .links
+        case .buttons: .buttons
+        case .rearrange: .rearrange
+        case .notes: .notes
+        case .crop: .crop
+        case .cue: .cue
+        case .devices: .devices
+        case .sync: .sync
+        case .support: .support
         }
     }
 }
@@ -46,7 +29,7 @@ struct ToolPanelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            CardHeader(title: tool.title) {
+            CardHeader(title: tool.menuTool.title) {
                 EmptyView()
             } trailing: {
                 CircleIconButton(symbol: "xmark", label: "Close", action: shell.dismissPanel)
@@ -64,24 +47,24 @@ struct ToolPanelView: View {
     private var content: some View {
         switch tool {
         case .store:
-            ToolInfo(symbol: tool.symbol, message: "The Store sells scores and books to add to your library.",
+            ToolInfo(symbol: tool.menuTool.symbol, message: "The Store sells scores and books to add to your library.",
                      status: "Not available in Volti. Import PDFs from Services or Files.")
         case .scan: EmptyView()
         case .templates: TemplatesTool()
         case .piano: PianoTool()
         case .record: RecordTool()
         case .dashboard: EmptyView()
-        case .rearrange: EmptyView()
+        case .rearrange, .notes: EmptyView()
         case .links, .buttons: EmptyView()
         case .crop: EmptyView()
         case .cue:
-            ToolInfo(symbol: tool.symbol, message: "Cue lets one iPad turn pages or open scores on others nearby.",
+            ToolInfo(symbol: tool.menuTool.symbol, message: "Cue lets one iPad turn pages or open scores on others nearby.",
                      status: "Not available in Volti.")
         case .devices:
-            ToolInfo(symbol: tool.symbol, message: "Devices lists the Bluetooth page turners and MIDI hardware connected to this iPad.",
+            ToolInfo(symbol: tool.menuTool.symbol, message: "Devices lists the Bluetooth page turners and MIDI hardware connected to this iPad.",
                      status: "Keyboard-style page turners already work without setup; see Settings ▸ Page turners & shortcuts.")
         case .sync:
-            ToolInfo(symbol: tool.symbol, message: "Sync copies scores, metadata and annotations between your devices.",
+            ToolInfo(symbol: tool.menuTool.symbol, message: "Sync copies scores, metadata and annotations between your devices.",
                      status: "Volti keeps scores in step with Dropbox instead: Tools ▸ Services ▸ account settings ▸ Automatic Sync.")
         case .support:
             SupportSummary()
@@ -117,10 +100,17 @@ extension AppModel {
     /// Imports a generated PDF, opens it and returns the new score.
     @discardableResult
     func importGenerated(_ url: URL) async -> Score? {
-        let imported = await importFiles([url])
-        try? FileManager.default.removeItem(at: url)
-        if let score = imported.first { open(score) }
-        return imported.first
+        defer { try? FileManager.default.removeItem(at: url) }
+        guard services.libraryAccess.beginImport() else { return nil }
+        defer { services.libraryAccess.endImport() }
+        do {
+            guard let score = try await store.importFiles([url]).first else { throw CocoaError(.fileWriteUnknown) }
+            open(score)
+            return score
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
     }
 }
 

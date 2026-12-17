@@ -1,8 +1,8 @@
-@preconcurrency import PDFKit
 import SwiftUI
 import PhotosUI
 import UniformTypeIdentifiers
 import UIKit
+import CoreText
 import VisionKit
 
 // MARK: Scan
@@ -91,6 +91,7 @@ struct ScanTool: View {
                     else if all { pages[i].adjustments = updated.adjustments }
                 }
             }
+            .panelPresentation()
         }
         .sheet(isPresented: $showDocuments) {
             ScanDocuments(directory: app.store.documentsURL) { read([$0]) }
@@ -315,113 +316,181 @@ private struct DocumentScanner: UIViewControllerRepresentable {
 
 // MARK: Templates
 
-enum PaperTemplate: String, CaseIterable, Identifiable {
-    case blank, staves12, staves10, grandStaff, tablature
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .staves12: "Staff Paper (12 staves)"
-        case .staves10: "Staff Paper (10 staves)"
-        case .grandStaff: "Piano (6 systems)"
-        case .tablature: "Guitar Tablature"
-        case .blank: "Blank"
+extension PaperTemplate {
+    func pdf(pages: Int) async throws -> Data {
+        if case .custom(let id) = self {
+            return try TemplateFiles.shared.document(id, count: pages)
+        }
+        return UIGraphicsPDFRenderer(bounds: Self.bounds).pdfData { context in
+            for _ in 0..<pages {
+                context.beginPage()
+                draw(in: Self.bounds, context: context.cgContext)
+            }
         }
     }
-
-    /// Each group is a number of lines drawn together; groups are spaced evenly down the page.
-    var groups: [Int] {
-        switch self {
-        case .staves12: Array(repeating: 5, count: 12)
-        case .staves10: Array(repeating: 5, count: 10)
-        case .grandStaff: Array(repeating: 5, count: 12)
-        case .tablature: Array(repeating: 6, count: 8)
-        case .blank: []
-        }
-    }
-
-    var pairsSystems: Bool { self == .grandStaff }
 
     func draw(in rect: CGRect, context: CGContext) {
-        let margin = rect.width * 0.08
-        let top = rect.minY + rect.height * 0.08
-        let usable = rect.height * 0.86
-        let count = groups.count
-        guard count > 0 else { return }
-        let slot = usable / CGFloat(count)
-        let lineGap = min(slot / 9, rect.height * 0.0105)
+        guard let layout else { return }
+        context.saveGState()
+        defer { context.restoreGState() }
+        context.translateBy(x: rect.minX, y: rect.minY)
+        context.scaleBy(x: rect.width / Self.bounds.width, y: rect.height / Self.bounds.height)
         context.setStrokeColor(UIColor.black.cgColor)
-        context.setLineWidth(max(0.6, rect.height * 0.0009))
-        for (index, lines) in groups.enumerated() {
-            var y = top + CGFloat(index) * slot + (pairsSystems && index % 2 == 1 ? -slot * 0.25 : 0)
-            let firstY = y
-            for _ in 0..<lines {
-                context.move(to: CGPoint(x: rect.minX + margin, y: y))
-                context.addLine(to: CGPoint(x: rect.maxX - margin, y: y))
-                y += lineGap
+        context.setFillColor(UIColor.black.cgColor)
+        context.setLineWidth(layout.weight)
+        for (index, system) in layout.systems.enumerated() {
+            guard let first = system.first, let last = system.last else { continue }
+            let bottom = last + layout.staffHeight
+            let left = self == .piano && index == 0 ? layout.left + 35 : layout.left
+            for top in system {
+                for line in 0..<layout.lines {
+                    let y = top + CGFloat(line) * layout.gap
+                    context.move(to: CGPoint(x: left, y: y))
+                    context.addLine(to: CGPoint(x: layout.right, y: y))
+                }
+            }
+            if system.count > 1 {
+                context.move(to: CGPoint(x: left, y: first))
+                context.addLine(to: CGPoint(x: left, y: bottom))
             }
             context.strokePath()
-            if pairsSystems && index % 2 == 1 {
-                let previousTop = top + CGFloat(index - 1) * slot
-                context.move(to: CGPoint(x: rect.minX + margin, y: previousTop))
-                context.addLine(to: CGPoint(x: rect.minX + margin, y: y - lineGap))
-                context.strokePath()
-            } else if !pairsSystems {
-                context.move(to: CGPoint(x: rect.minX + margin, y: firstY))
-                context.addLine(to: CGPoint(x: rect.minX + margin, y: y - lineGap))
-                context.move(to: CGPoint(x: rect.maxX - margin, y: firstY))
-                context.addLine(to: CGPoint(x: rect.maxX - margin, y: y - lineGap))
-                context.strokePath()
+            if self == .piano {
+                drawBrace(at: left - 3, top: first, bottom: bottom, in: context)
+                if index == 0 {
+                    context.saveGState()
+                    context.translateBy(x: layout.left - 15, y: (first + bottom) / 2 + 4)
+                    context.scaleBy(x: 1, y: -1)
+                    context.textMatrix = .identity
+                    let text = NSAttributedString(string: "Piano", attributes: [
+                        .font: UIFont(name: "TimesNewRomanPSMT", size: 12) ?? UIFont.systemFont(ofSize: 12),
+                        .foregroundColor: UIColor.black
+                    ])
+                    context.textPosition = .zero
+                    CTLineDraw(CTLineCreateWithAttributedString(text), context)
+                    context.restoreGState()
+                }
+            } else if system.count > 1 {
+                context.fill(CGRect(x: left - 6, y: first, width: 4, height: bottom - first))
+                for (y, tip) in [(first, first - 6), (bottom, bottom + 6)] {
+                    context.move(to: CGPoint(x: left - 6, y: y))
+                    context.addLine(to: CGPoint(x: left + 2, y: tip))
+                    context.addLine(to: CGPoint(x: left - 2, y: y))
+                    context.fillPath()
+                }
             }
+        }
+    }
+
+    private func drawBrace(at x: CGFloat, top: CGFloat, bottom: CGFloat, in context: CGContext) {
+        let middle = (top + bottom) / 2
+        for y in [top, bottom] {
+            let dy = (middle - y) / 3
+            context.move(to: CGPoint(x: x, y: y))
+            context.addCurve(to: CGPoint(x: x - 7, y: middle),
+                             control1: CGPoint(x: x - 14, y: y + dy),
+                             control2: CGPoint(x: x + 6, y: middle - dy))
+            context.addCurve(to: CGPoint(x: x, y: y),
+                             control1: CGPoint(x: x + 14, y: middle - dy),
+                             control2: CGPoint(x: x - 11, y: y + dy))
+            context.fillPath()
         }
     }
 }
 
-enum PaperSize: String, CaseIterable, Identifiable {
-    case letter, a4
-
-    var id: String { rawValue }
-    var title: String { self == .letter ? "Letter" : "A4" }
-    var bounds: CGRect { self == .letter ? CGRect(x: 0, y: 0, width: 612, height: 792) : CGRect(x: 0, y: 0, width: 595, height: 842) }
-}
-
+/// Tools saves a new score. Rearrange takes one complete page and its repeat count.
 struct TemplatesTool: View {
+    var onInsert: ((Data, Int) -> Void)?
+    var onCancel: (() -> Void)?
     @Environment(AppModel.self) private var app
     @Environment(ShellModel.self) private var shell
-    @State private var selected: [PaperTemplate] = []
+    @State private var custom: [UUID] = []
+    @State private var selected: PaperTemplate?
     @State private var pages = 1
-    private let size = Locale.current.region?.identifier == "US" ? PaperSize.letter : .a4
+    @State private var picking = false
+    @State private var pending: Score?
+    @State private var naming = false
+    @State private var busy = false
+    @State private var failure: String?
+
+    private var inserting: Bool { onInsert != nil }
+    private var options: [PaperTemplate] { custom.map(PaperTemplate.custom) + PaperTemplate.builtIn }
 
     var body: some View {
-        VStack(spacing: 0) {
-            CardHeader(title: "Templates", topInset: 12, height: 64) {
-                CircleIconButton(symbol: "xmark", label: "Close", action: shell.dismissPanel)
-                    .accessibilityIdentifier("menu.tool.close")
-            } trailing: {
-                PillTextButton(title: "Save", isEnabled: !selected.isEmpty, action: create)
+        grid
+            .overlay(alignment: .top) {
+                VStack(spacing: 0) {
+                    header
+                    stepper.glassCapsule().padding(.horizontal, 8)
+                }
+            }
+            .disabled(busy)
+            .overlay { if busy { ProgressView() } }
+            .onAppear {
+                do { custom = try TemplateFiles.shared.list() }
+                catch { failure = error.localizedDescription }
+            }
+            .background {
+                PanelPrompt(isPresented: $naming, title: "Save as:", initialValue: "", action: "Save",
+                            isValid: { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) { name in
+                    finish(name: name)
+                }
+                .frame(width: 0, height: 0)
+            }
+            .nestedCard(isPresented: $picking, onDismiss: addTemplate) {
+                TemplateScorePicker(mode: .custom { score in
+                    pending = score
+                    picking = false
+                }, cancel: { picking = false })
+            }
+            .alert("Templates", isPresented: Binding(
+                get: { failure != nil }, set: { if !$0 { failure = nil } }
+            )) {
+                Button("OK", role: .cancel) {}
+            } message: { Text(failure ?? "") }
+    }
+
+    private var header: some View {
+        CardHeader(title: inserting ? "Insert" : "Templates", topInset: 10, height: 72) {
+            CircleIconButton(symbol: "xmark", label: "Close", fill: Theme.panel.control.opacity(0.5),
+                             action: onCancel ?? shell.dismissPanel)
+                .accessibilityIdentifier(inserting ? "rearrange.insert.close" : "menu.tool.close")
+        } trailing: {
+            if inserting {
+                FilledCheckButton(label: "Insert", isEnabled: selected != nil) { finish() }
+                    .accessibilityIdentifier("rearrange.insert.confirm")
+            } else {
+                CircleIconButton(symbol: "plus", label: "Add Template", fill: Theme.panel.control.opacity(0.5)) {
+                    picking = true
+                }
+                .accessibilityIdentifier("menu.tool.templates.add")
+                Button("Save") { naming = true }
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(selected == nil ? Theme.panel.disabledLabel : Color.white)
+                    .frame(width: 72, height: 44)
+                    .background(selected == nil ? Theme.panel.ink.opacity(0.1) : Theme.panel.accent, in: Capsule())
+                    .buttonStyle(.plain)
+                    .disabled(selected == nil)
                     .accessibilityIdentifier("menu.tool.templates.create")
             }
-            HStack(spacing: 10) {
-                Spacer()
-                Text("\(pages) \(pages == 1 ? "Page" : "Pages")").font(.system(size: 15)).foregroundStyle(Theme.panel.primaryText)
-                HStack(spacing: 0) {
-                    stepButton("minus", enabled: pages > 1) { pages -= 1 }
-                    Rectangle().fill(Theme.panel.secondaryText.opacity(0.4)).frame(width: 1, height: 20)
-                    stepButton("plus", enabled: pages < 40) { pages += 1 }
-                }
-                .background(Theme.panel.group, in: Capsule())
-            }
-            .padding(.horizontal, 14).frame(height: 44)
-            .background(Theme.panel.group.opacity(0.6), in: Capsule())
-            .padding(.horizontal, 6)
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 88), GridItem(.flexible())], spacing: 24) {
-                    ForEach(PaperTemplate.allCases) { option in cell(option) }
-                }
-                .padding(.horizontal, 60).padding(.top, 24).padding(.bottom, 24)
-            }
         }
+        .padding(.horizontal, -6)
+        .background(Theme.panel.card.opacity(0.92))
+    }
+
+    private var stepper: some View {
+        HStack(spacing: 12) {
+            Spacer()
+            Text("\(pages) \(pages == 1 ? "Page" : "Pages")")
+                .font(.system(size: 16)).foregroundStyle(Theme.panel.primaryText)
+            HStack(spacing: 0) {
+                stepButton("minus", enabled: pages > 1) { pages -= 1 }
+                Rectangle().fill(Theme.panel.secondaryText.opacity(0.4)).frame(width: 1, height: 20)
+                stepButton("plus", enabled: pages < TemplateFiles.maxPages) { pages += 1 }
+            }
+            .background(Theme.panel.ink.opacity(0.04), in: Capsule())
+        }
+        .padding(.horizontal, 7)
+        .frame(height: 44)
     }
 
     private func stepButton(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -434,73 +503,124 @@ struct TemplatesTool: View {
         .accessibilityLabel(symbol == "plus" ? "More pages" : "Fewer pages")
     }
 
-    private func cell(_ option: PaperTemplate) -> some View {
-        let isSelected = selected.contains(option)
-        return Button {
-            if let index = selected.firstIndex(of: option) { selected.remove(at: index) } else { selected.append(option) }
-        } label: {
-            Canvas { context, canvasSize in
-                let rect = CGRect(origin: .zero, size: canvasSize)
-                context.fill(Path(rect), with: .color(Theme.page.paper))
-                context.withCGContext { option.draw(in: rect, context: $0) }
+    private var grid: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 88), GridItem(.flexible())], spacing: 30) {
+                ForEach(options) { option in
+                    if case .custom(let id) = option {
+                        cell(option).contextMenu {
+                            PanelDeleteMenu { remove(id) }
+                        }
+                    } else {
+                        cell(option)
+                    }
+                }
             }
-            .aspectRatio(size.bounds.width / size.bounds.height, contentMode: .fit)
+            .padding(.horizontal, 60)
+            .padding(.top, 146)
+            .padding(.bottom, inserting ? 114 : 40)
+        }
+    }
+
+    private func cell(_ option: PaperTemplate) -> some View {
+        let active = selected == option
+        let outline = RoundedRectangle(cornerRadius: 4)
+        return Button { option.toggle(&selected) } label: {
+            ZStack {
+                Theme.page.paper
+                if case .custom(let id) = option {
+                    TemplateThumbnail(id: id)
+                } else {
+                    Canvas { context, size in
+                        context.withCGContext { option.draw(in: CGRect(origin: .zero, size: size), context: $0) }
+                    }
+                }
+            }
+            .aspectRatio(PaperTemplate.bounds.width / PaperTemplate.bounds.height, contentMode: .fit)
+            .clipShape(outline)
+            .overlay(outline.strokeBorder(active ? Theme.panel.accent : Color.gray.opacity(0.4), lineWidth: active ? 2 : 1))
             .overlay(alignment: .bottomTrailing) {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+                Image(systemName: active ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 22, weight: .light))
-                    .foregroundStyle(isSelected ? Theme.panel.accent : Color.gray)
+                    .foregroundStyle(active ? Theme.panel.accent : Color.gray.opacity(0.45))
                     .padding(8)
             }
+            .scaleEffect(active ? 1.03 : 1)
+            .shadow(color: Theme.shadow.opacity(active ? 0.1 : 0), radius: 7, y: 3)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(option.title)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityIdentifier("menu.tool.templates.\(option.rawValue)")
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier("menu.tool.templates.\(option)")
     }
 
-    private func create() {
-        let url = GeneratedPDF.temporaryURL(named: selected.count == 1 ? selected[0].title : "Templates")
-        let renderer = UIGraphicsPDFRenderer(bounds: size.bounds)
-        try? renderer.writePDF(to: url) { context in
-            for template in selected {
-                for _ in 0..<pages {
-                    context.beginPage()
-                    template.draw(in: size.bounds, context: context.cgContext)
+    private func remove(_ id: UUID) {
+        do {
+            try TemplateFiles.shared.remove(id)
+            custom.removeAll { $0 == id }
+            if selected == .custom(id) { selected = nil }
+        } catch { failure = error.localizedDescription }
+    }
+
+    private func addTemplate() {
+        guard let score = pending else { return }
+        pending = nil
+        let source = app.store.pdfSource(for: score)
+        perform {
+            let id = try await Task.detached(priority: .userInitiated) {
+                try TemplateFiles.shared.add(verifiedPDF: source.data())
+            }.value
+            custom.insert(id, at: 0)
+        }
+    }
+
+    private func finish(name: String? = nil) {
+        guard let selected else { return }
+        let count = pages
+        perform {
+            let data = try await selected.pdf(pages: inserting ? 1 : count)
+            if let onInsert {
+                onInsert(data, count)
+            } else if let name {
+                let url = GeneratedPDF.temporaryURL(named: name)
+                defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+                try data.write(to: url, options: .withoutOverwriting)
+                if await app.importGenerated(url) != nil {
+                    shell.dismissPanel()
+                } else {
+                    failure = "The new score could not be saved."
                 }
             }
         }
+    }
+
+    private func perform(_ action: @escaping @MainActor () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
         Task {
-            await app.importGenerated(url)
-            shell.dismissPanel()
+            defer { busy = false }
+            do { try await action() }
+            catch { failure = error.localizedDescription }
         }
     }
 }
 
-struct RearrangedPage: Identifiable, Hashable {
-    let id = UUID()
-    let source: Int
-    var rotation: Int
-    var startsSection = false
+private struct TemplateThumbnail: View {
+    let id: UUID
+    @State private var image: UIImage?
 
-    static let blankSource = -1
-    var isBlank: Bool { source == Self.blankSource }
-
-    nonisolated static func write(_ pages: [RearrangedPage], from source: URL, to destination: URL) -> Bool {
-        guard let original = PDFDocument(url: source), !original.isEncrypted, !original.isLocked else { return false }
-        let output = PDFDocument()
-        for (index, page) in pages.enumerated() {
-            let copy: PDFPage
-            if page.isBlank {
-                let bounds = original.page(at: 0)?.bounds(for: .mediaBox) ?? CGRect(x: 0, y: 0, width: 612, height: 792)
-                let blank = PDFPage()
-                blank.setBounds(bounds, for: .mediaBox)
-                copy = blank
-            } else if let existing = original.page(at: page.source)?.copy() as? PDFPage {
-                copy = existing
-            } else { continue }
-            copy.rotation = (copy.rotation + page.rotation) % 360
-            output.insert(copy, at: index)
+    var body: some View {
+        ZStack {
+            if let image { Image(uiImage: image).resizable().scaledToFit() }
         }
-        return output.write(to: destination)
+        .task(id: id) {
+            let url = TemplateFiles.shared.url(id)
+            guard let hash = try? await Task.detached(priority: .utility, operation: {
+                try FileHash.sha256(of: url)
+            }).value else { return }
+            image = await ThumbnailCache.shared.thumbnail(
+                for: PDFSource(url: url, legacyLength: nil, sha256: hash),
+                key: "template-\(id)", size: CGSize(width: 384, height: 496))
+        }
     }
 }
