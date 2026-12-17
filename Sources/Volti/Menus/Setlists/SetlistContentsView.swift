@@ -26,71 +26,84 @@ struct SetlistContentsView: View {
                      scoreID: \.scoreID, placeholder: \.placeholderTitle, identity: { $0.id.hashValue })
     }
     private var filteredItems: [SetlistItem] {
-        let all = library.items(in: setlist.id).filter { item in
-            query.isEmpty || (library.score(id: item.scoreID)?.title ?? item.placeholderTitle ?? "")
-                .localizedCaseInsensitiveContains(query)
-        }
-        guard filter.isActive else { return all }
-        let membership = library.setlistTitlesByScore()
+        let activeFilter = library.scoreFilter(filter)
+        let all = library.items(in: setlist.id)
+        guard activeFilter.isActive || !query.isEmpty else { return all }
         return all.filter { item in
-            library.score(id: item.scoreID).map { filter.matches($0, setlistTitles: membership[$0.id ?? 0] ?? []) } ?? false
+            let score = library.score(id: item.scoreID)
+            guard query.isEmpty || (score?.title ?? item.placeholderTitle ?? "").localizedCaseInsensitiveContains(query)
+            else { return false }
+            return activeFilter.matches(score)
         }
     }
-    private func open(_ item: SetlistItem, score: Score, inNewTab: Bool = false) {
-        let playable = items.compactMap { entry in
-            library.score(id: entry.scoreID).map { (entry.id, $0) }
-        }
-        app.open(score, queue: playable.map { $0.1 }, position: playable.firstIndex { $0.0 == item.id },
-                 inNewTab: inNewTab)
+    private func playback(for item: SetlistItem) -> SetlistPlayback? {
+        SetlistPlayback(setlist: items, playing: item, resolve: { library.score(id: $0) })
     }
     private var showsGrid: Bool { layout.wrappedValue == .grid }
     private var reorderable: Bool { sort == .manual && !showsGrid && !filter.isActive && query.isEmpty }
 
     var body: some View {
         VStack(spacing: 0) {
-            SidebarTopBar(identifier: "setlist", onBack: { shell.setlistsMenu.path.removeLast() }, isEditing: $isEditing,
+            SidebarTopBar(identifier: "setlist", onBack: app.isSecondaryWindow ? nil : { shell.setlistsMenu.path.removeLast() }, isEditing: $isEditing,
                            moreIsHighlighted: filter.isActive) {
                 if isEditing { editActions } else { moreActions }
             }
+            .overlay(alignment: .leading) {
+                if app.isSecondaryWindow {
+                    CircleIconButton(symbol: "plus", label: "Add Items", iconSize: 22, fill: Theme.panel.floatingControl) { edit(replacing: nil) }
+                        .accessibilityIdentifier("menu.setlist.add")
+                        .padding(.leading, 10)
+                }
+            }
+            .offset(y: app.isSecondaryWindow ? -4 : 0)
             Group {
                 if showsGrid { grid } else { list }
             }
             .setlistRefresh(sort, seed: $shuffleSeed)
             .revealsFindOnPull($findRevealed)
+            .menuFind(.setlists(setlist.id), reveal: $findRevealed)
         }
         .overlay(alignment: .bottom) {
-            SidebarBottomBar {
-                GlassCircleButton(symbol: "plus", label: "Add Items", identifier: "menu.setlist.add") { edit(replacing: nil) }
+            if !app.isSecondaryWindow {
+                SidebarBottomBar { height in
+                    GlassCircleButton(symbol: "plus", label: "Add Items", identifier: "menu.setlist.add", size: height) { edit(replacing: nil) }
+                }
             }
         }
         .toolbar(.hidden, for: .navigationBar)
         .onDisappear { shell.setlistsMenu.contentFilter = SetlistContentFilter() }
         .onChange(of: isEditing) { if !isEditing { selection = [] } }
         .onChange(of: sort) { if sort == .shuffle { shuffleSeed = .random(in: .min ... .max) } }
-        .fullScreenCover(item: $editorRequest) { SetlistEditor(setlist: setlist, replacingIndex: $0.replacingIndex) }
+        .fullScreenCover(item: $editorRequest, onDismiss: { shell.setlistsMenu.editingItems = false }) {
+            SetlistEditor(destination: $0.destination, replacingItemID: $0.replacingItemID)
+        }
     }
 
+    private var showsFind: Bool { app.isSecondaryWindow || findRevealed || !query.isEmpty }
+
     private var header: some View {
-        VStack(spacing: 12) {
-            SidebarTitle(title: setlist.title)
-            if findRevealed || !query.isEmpty {
-                FindField(text: $query, identifier: "menu.setlist.find")
+        VStack(spacing: app.isSecondaryWindow ? 9 : 12) {
+            SidebarTitle(title: setlist.title, lineLimit: 1, subtitle: library.activeLibrary?.title)
+            if showsFind {
+                FindField(text: $query, identifier: "menu.setlist.find", glass: app.isSecondaryWindow)
             }
         }
+        .id(FindAnchor.top)
     }
 
     private var list: some View {
             List {
                 header
-                    .padding(.top, 4)
-                    .padding(.bottom, 6)
+                    .padding(.top, showsFind ? 4 : 5)
+                    .padding(.bottom, showsFind ? 6 : 7)
                     .listRowSeparator(.hidden)
                     .panelListRow(insetLeading: 20)
                     .padding(.trailing, 20)
                 ForEach(items) { item in
                     row(item)
-                        .panelListRow(insetLeading: 20)
-                        .padding(.trailing, 20)
+                        .frame(minHeight: 56)
+                        .panelListRow(insetLeading: 20, highlight: shell.revealTint(for: item.id, in: .setlists(setlist.id)))
+                        .padding(.trailing, app.isSecondaryWindow ? 12 : 11)
                 }
                 .onMove(perform: reorderable ? { move(from: $0, to: $1) } : nil)
                 Color.clear.frame(height: 72).listRowSeparator(.hidden).panelListRow()
@@ -106,7 +119,10 @@ struct SetlistContentsView: View {
                 .padding(.bottom, 6)
                 .padding(.horizontal, 20)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 2), spacing: 20) {
-                ForEach(items) { item in gridCell(item) }
+                ForEach(items) { item in
+                    gridCell(item)
+                        .background(shell.revealTint(for: item.id, in: .setlists(setlist.id)) ?? Color.clear)
+                }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 90)
@@ -120,38 +136,19 @@ struct SetlistContentsView: View {
         if let score {
             ScoreGridCell(
                 score: score, isEditing: isEditing, isSelected: isSelected, showsTempo: sort == .tempo,
-                isCurrent: score.id == tabs.active?.score.id
-            ) {
-                shell.showMetadata(for: [score])
-            }
+                isCurrent: tabs.isCurrent(score, in: item)
+            ) { inspect(score, in: item) }
             .rowAction { activate(item, score: score) }
+            .accessibilityAddTraits(isEditing && isSelected ? .isSelected : [])
             .accessibilityIdentifier("menu.setlist.cell.\(score.title)")
-            .scoreContextMenu(for: score, url: app.store.fileURL(for: score)) { itemMenu(item, score: score) }
+            .scoreContextMenu(for: score, in: app) { itemMenu(item, score: score) }
         } else {
-            VStack(spacing: 8) {
-                Rectangle().fill(Theme.page.paper)
-                    .frame(width: 175, height: 82)
-                    .overlay(alignment: .bottomTrailing) {
-                        Button { edit(replacing: item) } label: {
-                            Image(systemName: "location.circle.fill")
-                                .font(.system(size: 24))
-                                .foregroundStyle(.white, Theme.panel.accent)
-                                .padding(6)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Replace")
-                    }
-                    .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
-                Text(item.placeholderTitle ?? "Missing score")
-                    .font(.system(size: 17))
-                    .foregroundStyle(Theme.panel.primaryText)
-                    .lineLimit(2)
-                    .frame(minHeight: 56, alignment: .top)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
+            ScoreGridCell(
+                score: nil, placeholder: item.placeholderTitle, isEditing: isEditing, isSelected: isSelected
+            ) { edit(replacing: item) }
             .rowAction { activate(item, score: nil) }
-            .contextMenu { itemMenu(item, score: nil) }
+            .accessibilityAddTraits(isEditing && isSelected ? .isSelected : [])
+            .setlistContextMenu(item, score: nil, in: app) { itemMenu(item, score: nil) }
         }
     }
 
@@ -162,23 +159,17 @@ struct SetlistContentsView: View {
                 MenuChoice(title: choice.title, symbol: choice.symbol, value: choice, selection: $sort)
             }
         }
-        Section("Filters") {
-            if filter.isActive {
-                Button("Edit", systemImage: "ellipsis") { shell.present(.setlistFilters, keepingMenu: true) }
-                Button("Reset", systemImage: "xmark.square", role: .destructive) {
-                    shell.setlistsMenu.contentFilter = SetlistContentFilter()
-                }
-            } else {
-                Button("Filters", systemImage: "line.3.horizontal.decrease.circle") {
-                    shell.present(.setlistFilters, keepingMenu: true)
-                }
-            }
+        FiltersMenuSection(isActive: filter.isActive, identifier: "menu.setlist.filters") {
+            shell.present(.setlistFilters, keepingMenu: true)
+        } reset: {
+            shell.setlistsMenu.contentFilter = SetlistContentFilter()
         }
         LayoutMenuSection(selection: layout)
     }
 
     @ViewBuilder
     private var editActions: some View {
+        let scope = library.membership
         let chosen = items.filter { $0.id.map(selection.contains) ?? false }
         Section {
             Button("Select All", systemImage: "checkmark.circle") { selection = Set(items.compactMap(\.id)) }
@@ -189,78 +180,82 @@ struct SetlistContentsView: View {
                 .disabled(chosen.isEmpty)
             Button("Move to Bottom", systemImage: "arrow.down.to.line") { relocate(chosen, toTop: false) }
                 .disabled(chosen.isEmpty)
-            Button("Remove", systemImage: "minus.circle", role: .destructive) { remove(chosen) }
+            Button("Remove", systemImage: "minus.circle", role: .destructive) { remove(chosen, in: scope) }
                 .disabled(chosen.isEmpty)
         }
     }
 
     private func row(_ item: SetlistItem) -> some View {
+        let scope = library.membership
         let score = library.score(id: item.scoreID)
         let isSelected = item.id.map(selection.contains) ?? false
         return HStack(spacing: 14) {
             Button { activate(item, score: score) } label: {
-                HStack(spacing: 14) {
-                    if isEditing { SelectionCircle(isSelected: isSelected) }
-                    VStack(alignment: .leading, spacing: 26) {
-                        Text(score?.title ?? item.placeholderTitle ?? "Missing score")
-                            .font(.system(size: 17))
-                            .foregroundStyle(titleColor(score))
-                            .fixedSize(horizontal: false, vertical: true)
-                        if let tempo = score?.tempo {
-                            HStack(spacing: 4) {
-                                Image(systemName: "metronome")
-                                Text("\(tempo)")
-                            }
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(Theme.panel.secondaryText)
-                        }
+                HStack(spacing: 0) {
+                    if isEditing {
+                        SelectionCircle(isSelected: isSelected)
+                            .frame(width: 24)
+                            .padding(.trailing, 16)
                     }
-                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    ScoreRowLabel(score: score, placeholder: item.placeholderTitle,
+                                  isCurrent: tabs.isCurrent(score, in: item))
                     Spacer(minLength: 4)
                 }
-                .padding(.vertical, 6)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(isEditing && isSelected ? .isSelected : [])
             .accessibilityIdentifier("menu.setlist.row.\(score?.title ?? item.placeholderTitle ?? "missing")")
             if !isEditing {
                 if let score {
-                    InfoButton(identifier: "menu.setlist.info") { shell.showMetadata(for: [score]) }
-                } else {
-                    InfoButton(symbol: "location.circle.fill", identifier: "menu.setlist.fillPlaceholder") {
+                    InfoButton(symbol: score.rowInfoSymbol, identifier: "menu.setlist.info") { inspect(score, in: item) }
+                } else if item.scoreID == nil {
+                    InfoButton(symbol: "location.circle", identifier: "menu.setlist.fillPlaceholder") {
                         edit(replacing: item)
                     }
                 }
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("Remove", systemImage: "minus.circle") { remove([item]) }
-                .tint(Theme.panel.removeAction)
-            if let score {
-                ScoreShareButton(score: score)
-                    .tint(Theme.panel.swipeAction)
+            Button { remove([item], in: scope) } label: {
+                PanelActionLabel("Remove", systemImage: "minus.circle")
             }
+            .tint(Theme.panel.removeAction)
+            shareButton(item, score: score)
+                .tint(Theme.panel.shareAction)
         }
-        .pageContextMenu(score: score, page: score?.coverPage ?? 0) { itemMenu(item, score: score) }
+        .setlistContextMenu(item, score: score, in: app) { itemMenu(item, score: score) }
+    }
+
+    @ViewBuilder
+    private func shareButton(_ item: SetlistItem, score: Score?) -> some View {
+        if let score {
+            ScoreShareButton(score: score)
+        } else if item.scoreID == nil, let label = item.placeholderTitle {
+            ScoreShareButton(source: .placeholder(label))
+        }
     }
 
     @ViewBuilder
     private func itemMenu(_ item: SetlistItem, score: Score?) -> some View {
+        let scope = library.membership
         if let score {
-            Button("New Tab", systemImage: "plus.square.on.square") {
-                open(item, score: score, inNewTab: true)
-            }
-            Button("New Window", systemImage: "macwindow.badge.plus") {
-                open(item, score: score, inNewTab: true)
-            }
+            ScoreOpenButtons(score: score) { playback(for: item)?.scoreQueue }
             Divider()
-            ScoreShareButton(score: score)
-            Button("Edit", systemImage: "info.circle") { shell.showMetadata(for: [score]) }
+        }
+        shareButton(item, score: score)
+        if let score {
+            Button("Edit", systemImage: score.isItemBookmark ? "info.circle" : score.rowInfoSymbol) { inspect(score, in: item) }
         }
         Button("Copy", systemImage: "doc.on.doc") { shell.setlistsMenu.clipboard = [item] }
         Button("Cut", systemImage: "scissors") {
+            // A missing score can stay in its setlist, but Paste cannot recreate it.
+            if let id = item.scoreID, library.score(id: id) == nil {
+                app.errorMessage = CollectionsStore.ItemError.unavailable.localizedDescription
+                return
+            }
             shell.setlistsMenu.clipboard = [item]
-            remove([item])
+            remove([item], in: scope)
         }
         if !shell.setlistsMenu.clipboard.isEmpty {
             Button("Paste", systemImage: "doc.on.clipboard") { paste() }
@@ -270,57 +265,56 @@ struct SetlistContentsView: View {
             Button("To Top", systemImage: "arrow.up.to.line") { relocate([item], toTop: true) }
             Button("To Bottom", systemImage: "arrow.down.to.line") { relocate([item], toTop: false) }
         }
-        Menu("Remove\u{2026}", systemImage: "scissors") {
-            Button("Remove", systemImage: "scissors", role: .destructive) { remove([item]) }
-            Button("Cancel", systemImage: "arrow.counterclockwise") {}
+        Divider()
+        Menu {
+            Button("Remove", systemImage: "scissors", role: .destructive) { remove([item], in: scope) }
+            Button("Cancel", systemImage: "arrow.counterclockwise") {}.tint(Theme.panel.primaryText)
+        } label: {
+            Label("Remove…", systemImage: "scissors").foregroundStyle(Theme.status.destructive)
         }
+        .tint(Theme.status.destructive)
     }
 
     private func paste() {
         let collections = app.collections
-        let target = setlist.id
+        let target = library.membership.destination(for: setlist)
         let copied = shell.setlistsMenu.clipboard
-        guard let target else { return }
         Task {
-            for entry in copied {
-                if let scoreID = entry.scoreID {
-                    try? await collections.append(scoreIDs: [scoreID], to: target)
-                } else if let title = entry.placeholderTitle {
-                    try? await collections.appendPlaceholder(title, to: target)
-                }
-            }
+            do { try await collections.paste(copied, into: target) }
+            catch { app.errorMessage = error.localizedDescription }
         }
     }
 
     private func edit(replacing item: SetlistItem?) {
-        let index = item.flatMap { target in library.items(in: setlist.id).firstIndex { $0.id == target.id } }
-        editorRequest = EditorRequest(replacingIndex: index)
-    }
-
-    private func titleColor(_ score: Score?) -> Color {
-        guard let score else { return Theme.panel.primaryText }
-        return score.id == tabs.active?.score.id ? Theme.panel.accent : Theme.panel.primaryText
+        guard !app.restoringLibrary else { return }
+        shell.setlistsMenu.editingItems = true
+        editorRequest = EditorRequest(destination: library.membership.destination(for: setlist), replacingItemID: item?.id)
     }
 
     private func activate(_ item: SetlistItem, score: Score?) {
         if isEditing {
             guard let id = item.id else { return }
             if selection.contains(id) { selection.remove(id) } else { selection.insert(id) }
-        } else if let score {
-            open(item, score: score)
-        } else if let title = item.placeholderTitle {
-            app.tabs.showPlaceholder(title)
-            shell.dismissMenu()
-            shell.controlsVisible = false
+        } else if let cursor = playback(for: item) {
+            if let queue = cursor.scoreQueue {
+                app.open(queue.current, playback: queue, startPage: queue.current.readerStartPage)
+            }
+            else { app.openPlaceholder(cursor) }
         }
     }
 
-    private func remove(_ removed: [SetlistItem]) {
-        let ids = removed.compactMap(\.id)
-        selection.subtract(ids)
+    private func inspect(_ score: Score, in item: SetlistItem) {
+        if score.isBookmark && !score.isItemBookmark { edit(replacing: item) }
+        else { shell.showMetadata(for: [score]) }
+    }
+
+    private func remove(_ removed: [SetlistItem], in scope: LibrarySnapshot) {
+        guard !app.restoringLibrary else { return }
+        selection.subtract(removed.compactMap(\.id))
         let collections = app.collections
+        let target = scope.destination(for: setlist)
         Task {
-            do { try await collections.removeItems(ids: ids) }
+            do { try await collections.removeItems(removed, from: target) }
             catch { app.errorMessage = error.localizedDescription }
         }
     }
@@ -351,5 +345,28 @@ struct SetlistContentsView: View {
 
 private struct EditorRequest: Identifiable {
     let id = UUID()
-    let replacingIndex: Int?
+    let destination: SetlistDestination
+    let replacingItemID: Int64?
+}
+
+private extension View {
+    @ViewBuilder
+    func setlistContextMenu<Actions: View>(_ item: SetlistItem, score: Score?, in app: AppModel,
+                                           @ViewBuilder actions: @escaping () -> Actions) -> some View {
+        if item.scoreID == nil, let title = item.placeholderTitle {
+            contextMenu {
+                actions().environment(app.shell).tint(Theme.panel.primaryText)
+            } preview: {
+                Text(verbatim: title)
+                    .font(.system(size: 9, weight: .semibold))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.black)
+                    .frame(width: 212, height: 192)
+                    .frame(width: 232, height: 302, alignment: .top)
+                    .background(Theme.page.paper)
+            }
+        } else {
+            pageContextMenu(score: score, page: score?.coverPage ?? 0, in: app, actions: actions)
+        }
+    }
 }

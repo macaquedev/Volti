@@ -1,8 +1,16 @@
 import SwiftUI
 
+extension LibraryModel {
+    /// Menus keep their rules, never a copy of the membership at Apply time.
+    func scoreFilter(_ rules: SetlistContentFilter) -> ScoreFilter {
+        ScoreFilter(rules: rules, setlistTitlesByScore: setlistTitlesByScore())
+    }
+}
+
 /// forScore's setlist Filters card: a list of rules, and a New Filter page that builds one.
 struct SetlistFiltersCard: View {
-    enum Target { case scores, setlistContents }
+    enum Target { case scores, setlistContents, picker(Binding<SetlistContentFilter>) }
+    @Environment(\.dismiss) private var dismiss
 
     let target: Target
     @Environment(ShellModel.self) private var shell
@@ -18,25 +26,36 @@ struct SetlistFiltersCard: View {
             if building == nil { listPage } else { builderPage }
         }
         .cardPage()
-        .onAppear { draft = target == .scores ? shell.panels.scoreFilter.rules : shell.setlistsMenu.contentFilter }
+        .onAppear {
+            switch target {
+            case .scores: draft = shell.panels.scoreFilter
+            case .setlistContents: draft = shell.setlistsMenu.contentFilter
+            case .picker(let filter): draft = filter.wrappedValue
+            }
+        }
+    }
+
+    private func close() {
+        if case .picker = target { dismiss() } else { shell.dismissPanel() }
+    }
+
+    private func apply() {
+        switch target {
+        case .scores: shell.panels.scoreFilter = draft
+        case .setlistContents: shell.setlistsMenu.contentFilter = draft
+        case .picker(let filter): filter.wrappedValue = draft
+        }
+        close()
     }
 
     private var listPage: some View {
         VStack(spacing: 0) {
             CardHeader(title: "Filters") {
-                CircleIconButton(symbol: "xmark", label: "Cancel", fill: Theme.panel.floatingControl) { shell.dismissPanel() }
+                CircleIconButton(symbol: "xmark", label: "Cancel", fill: Theme.panel.floatingControl, action: close)
                     .accessibilityIdentifier("menu.setlistFilters.cancel")
             } trailing: {
-                FilledCheckButton(label: "Apply") {
-                    switch target {
-                    case .scores:
-                        shell.panels.scoreFilter = ScoreFilter(rules: draft, setlistTitlesByScore: library.setlistTitlesByScore())
-                    case .setlistContents:
-                        shell.setlistsMenu.contentFilter = draft
-                    }
-                    shell.dismissPanel()
-                }
-                .accessibilityIdentifier("menu.setlistFilters.apply")
+                FilledCheckButton(label: "Apply", action: apply)
+                    .accessibilityIdentifier("menu.setlistFilters.apply")
             }
             SettingsScroll {
                 SettingsGroup(header: "Filters", tint: Theme.panel.accent) {
@@ -57,11 +76,15 @@ struct SetlistFiltersCard: View {
         }
     }
 
+    private func ignoreArticles(for category: FilterCategory) -> Bool {
+        category == .setlists ? library.ignoreSetlistArticles : library.ignoreCategoryArticles
+    }
+
     private func clauseRow(_ clause: FilterClause) -> some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(clause.category.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
-                Text("\(Text(clause.rule.rawValue + ":").foregroundStyle(Theme.panel.accent)) \(clause.summary)")
+                Text("\(Text(clause.rule.rawValue + ":").foregroundStyle(Theme.panel.accent)) \(clause.summary(ignoreArticles: ignoreArticles(for: clause.category)))")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.panel.primaryText)
                     .lineLimit(1)
@@ -162,19 +185,8 @@ struct SetlistFiltersCard: View {
     }
 
     private var entries: [(name: String, count: Int)] {
-        let membership = library.setlistTitlesByScore()
-        var counts: [String: Int] = [:]
-        for score in library.scores {
-            let held = SetlistContentFilter.values(of: score, in: category, setlistTitles: membership[score.id ?? 0] ?? [])
-            if held.isEmpty { counts[category.emptyName, default: 0] += 1 }
-            for value in held { counts[value, default: 0] += 1 }
-        }
-        return counts.map { (name: $0.key, count: $0.value) }
-            .sorted { lhs, rhs in
-                if lhs.name == category.emptyName { return true }
-                if rhs.name == category.emptyName { return false }
-                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
-            }
+        category.rows(in: library.scores, empty: .first, ignoreArticles: ignoreArticles(for: category),
+                      setlistTitlesByScore: category == .setlists ? library.setlistTitlesByScore() : [:])
     }
 
     private func commit() {
@@ -189,4 +201,8 @@ struct SetlistFiltersCard: View {
         }
         building = nil
     }
+}
+
+private extension FilterCategory {
+    var segment: SegmentItem<FilterCategory> { SegmentItem(id: self, descriptor: descriptor) }
 }

@@ -2,13 +2,13 @@ import SwiftUI
 
 /// forScore's full-screen setlist editor: the setlist on the left, a score picker on the right.
 struct SetlistEditor: View {
-    let setlist: Setlist
-    var replacingIndex: Int?
+    let destination: SetlistDestination
+    private var setlist: Setlist { destination.list }
+    let replacingItemID: Int64?
     @Environment(AppModel.self) private var app
     @Environment(LibraryModel.self) private var library
     @Environment(TabsModel.self) private var tabs
     @Environment(\.dismiss) private var dismiss
-    @State private var placeholderName = ""
     @State private var askingPlaceholder = false
     @State private var sort = SetlistItemSort.manual
     @State private var shuffleSeed = UInt64.random(in: .min ... .max)
@@ -17,12 +17,13 @@ struct SetlistEditor: View {
     @State private var original: [DraftItem] = []
     @State private var selected: UUID?
     @State private var confirmingDiscard = false
+    @State private var saving = false
+    @State private var saveError: String?
 
-    private var items: [DraftItem] { draft }
     private var hasChanges: Bool { draft != original }
 
     private var shownItems: [DraftItem] {
-        sort.ordered(items, library: library, seed: shuffleSeed,
+        sort.ordered(draft, library: library, seed: shuffleSeed,
                      scoreID: \.scoreID, placeholder: \.placeholderTitle, identity: { $0.id.hashValue })
     }
 
@@ -30,21 +31,34 @@ struct SetlistEditor: View {
         HStack(spacing: 0) {
             currentPane
             Rectangle().fill(Theme.panel.separator).frame(width: 1).ignoresSafeArea()
-            ScorePickerPane(setlistID: setlist.id, added: Set(items.compactMap(\.scoreID)), onAdd: add, onDone: save)
+            ScorePickerPane(setlistID: setlist.id, added: Set(draft.compactMap(\.scoreID)), onAdd: add, onDone: save)
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(Theme.panel.sidebar.ignoresSafeArea())
         .panelSurface()
+        .panelPresentation()
+        .disabled(saving)
+        .alert("Could Not Save Setlist", isPresented: Binding(
+            get: { saveError != nil }, set: { if !$0 { saveError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(saveError ?? "")
+        }
         .onAppear {
             guard original.isEmpty, draft.isEmpty else { return }
             original = library.items(in: setlist.id).map(DraftItem.init)
             draft = original
-            if let replacingIndex, draft.indices.contains(replacingIndex) { selected = draft[replacingIndex].id }
+            // The list may have been reordered in another window since Replace was tapped.
+            if let replacingItemID {
+                selected = draft.first { $0.record.id == replacingItemID }?.id
+            }
         }
         .onChange(of: sort) { if sort == .shuffle { shuffleSeed = .random(in: .min ... .max) } }
-        .alert("Add Placeholder", isPresented: $askingPlaceholder) {
-            TextField("Name", text: $placeholderName).alertTextField()
-            Button("Cancel", role: .cancel) {}
-            Button("OK") { addPlaceholder() }
+        .background {
+            PanelPrompt(isPresented: $askingPlaceholder, title: "Add Placeholder",
+                        initialValue: "", action: "OK", configureField: { $0.placeholder = "Name" },
+                        submit: addPlaceholder)
+                .frame(width: 0, height: 0)
         }
     }
 
@@ -58,15 +72,14 @@ struct SetlistEditor: View {
                         Button("Do Not Save", role: .destructive) { dismiss() }
                     }
                 Spacer()
-                PickerCapsule {
+                PickerCapsule(inset: 0) {
                     Menu {
-                        Button("Add Current Item", systemImage: "arrow.up.circle") { addCurrent() }
+                        Button("Add Current Item", systemImage: "mappin.circle") { addCurrent() }
                             .disabled(tabs.active == nil)
-                        Button("Add Placeholder", systemImage: "circle.dashed") {
-                            placeholderName = ""
-                            askingPlaceholder = true
-                        }
+                        Button("Add Placeholder", systemImage: "circle.dashed") { askingPlaceholder = true }
                     } label: { PickerCapsuleIcon(symbol: "plus.circle") }
+                        .menuOrder(.fixed)
+                        .tint(Theme.panel.primaryText)
                         .accessibilityLabel("Add")
                         .accessibilityIdentifier("menu.setlist.editor.add")
                     Menu {
@@ -81,31 +94,32 @@ struct SetlistEditor: View {
                         .accessibilityLabel("Sorting")
                         .accessibilityIdentifier("menu.setlist.editor.sort")
                 }
+                .overlay(Capsule().strokeBorder(Theme.panel.controlOutline).allowsHitTesting(false))
             }
-            .padding(.horizontal, 12)
-            .frame(height: 52)
+            .padding(.horizontal, 10)
+            .frame(height: 52, alignment: .top)
             List {
                 SidebarTitle(title: setlist.title)
-                    .padding(.top, 4)
-                    .padding(.bottom, 6)
+                    .padding(.top, 6)
+                    .padding(.bottom, 8)
                     .listRowSeparator(.hidden)
                     .panelListRow(insetLeading: 20)
-                ForEach(shownItems) { item in
+                let displayed = shownItems
+                ForEach(displayed) { item in
                     let score = library.score(id: item.scoreID)
-                    Text(score?.title ?? item.placeholderTitle ?? "Missing score")
-                        .font(.system(size: 17))
-                        .foregroundStyle(Theme.panel.primaryText)
-                        .frame(minHeight: 56, alignment: .leading)
-                        .padding(.leading, 12)
+                    ScoreRowLabel(score: score, placeholder: item.placeholderTitle)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.leading, 16)
                         .listRowSeparatorTint(Theme.panel.separator)
-                        .listRowInsets(EdgeInsets())
-                        .listRowBackground(selected == item.id ? Theme.panel.accent.opacity(0.25) : Color.clear)
+                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 12))
+                        .listRowBackground(selected == item.id ? Theme.panel.accent.opacity(0.12) : Color.clear)
                         .contentShape(Rectangle())
-                        .onTapGesture { selected = selected == item.id ? nil : item.id }
+                        .rowAction { selected = selected == item.id ? nil : item.id }
+                        .accessibilityAddTraits(selected == item.id ? .isSelected : [])
                         .accessibilityIdentifier("menu.setlist.editor.row.\(score?.title ?? item.placeholderTitle ?? "missing")")
                 }
                 .onDelete { offsets in
-                    let ids = Set(offsets.map { shownItems[$0].id })
+                    let ids = Set(offsets.map { displayed[$0].id })
                     draft.removeAll { ids.contains($0.id) }
                     if let selected, ids.contains(selected) { self.selected = nil }
                 }
@@ -114,6 +128,8 @@ struct SetlistEditor: View {
                 } : nil)
             }
             .darkPanelList()
+            // The system reorder grip sits outside listRowInsets.
+            .padding(.trailing, 12)
             .setlistRefresh(sort, seed: $shuffleSeed)
             .environment(\.editMode, .constant(.active))
         }
@@ -124,18 +140,26 @@ struct SetlistEditor: View {
     }
 
     private func save() {
-        guard hasChanges, let setlistID = setlist.id else { return dismiss() }
-        let entries = draft.map { (scoreID: $0.scoreID, placeholderTitle: $0.placeholderTitle) }
-        let collections = app.collections
+        guard !saving else { return }
+        guard hasChanges else { return dismiss() }
+        let baseline = original.map(\.record)
+        let rows = draft.map(\.record)
+        saving = true
         Task {
-            try? await collections.replaceItems(in: setlistID, with: entries)
-            dismiss()
+            defer { saving = false }
+            do {
+                try await app.collections.saveItems(in: destination, replacing: baseline, with: rows)
+                dismiss()
+            } catch {
+                saveError = error.localizedDescription
+            }
         }
     }
 
     /// With a setlist item selected, the next library tap replaces it, as in forScore.
     private func add(_ scores: [Score]) {
-        let new = scores.map { DraftItem(scoreID: $0.id, placeholderTitle: nil) }
+        guard let id = setlist.id else { return }
+        let new = scores.map { DraftItem(SetlistItem(setlistID: id, scoreID: $0.id, position: 0)) }
         if let selected, scores.count == 1, let index = draft.firstIndex(where: { $0.id == selected }) {
             draft[index] = new[0]
         } else {
@@ -148,24 +172,20 @@ struct SetlistEditor: View {
         if let score = tabs.active?.score { add([score]) }
     }
 
-    private func addPlaceholder() {
+    private func addPlaceholder(_ placeholderName: String) {
         let name = placeholderName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        draft.append(DraftItem(scoreID: nil, placeholderTitle: name))
+        guard !name.isEmpty, let id = setlist.id else { return }
+        draft.append(DraftItem(SetlistItem(setlistID: id, placeholderTitle: name, position: 0)))
     }
 }
 
 private struct DraftItem: Identifiable, Equatable {
     let id = UUID()
-    var scoreID: Int64?
-    var placeholderTitle: String?
+    let record: SetlistItem
+    var scoreID: Int64? { record.scoreID }
+    var placeholderTitle: String? { record.placeholderTitle }
 
-    init(scoreID: Int64?, placeholderTitle: String?) {
-        self.scoreID = scoreID
-        self.placeholderTitle = placeholderTitle
-    }
-
-    init(_ item: SetlistItem) { self.init(scoreID: item.scoreID, placeholderTitle: item.placeholderTitle) }
+    init(_ record: SetlistItem) { self.record = record }
 }
 
 enum SetlistItemSort: String, CaseIterable, Identifiable {
@@ -181,7 +201,7 @@ enum SetlistItemSort: String, CaseIterable, Identifiable {
         func title(_ item: T) -> String { score(item)?.title ?? placeholder(item) ?? "" }
         switch self {
         case .manual: return items
-        case .title: return items.sorted { title($0).localizedStandardCompare(title($1)) == .orderedAscending }
+        case .title: return SortKey.ordered(items, ignoreArticles: library.ignoreArticles, by: title)
         case .fresh:
             return items.sorted {
                 (score($0)?.lastOpenedAt ?? .distantPast) < (score($1)?.lastOpenedAt ?? .distantPast)
@@ -220,11 +240,12 @@ enum SetlistItemSort: String, CaseIterable, Identifiable {
 }
 
 struct PickerCapsule<Content: View>: View {
+    var inset: CGFloat = 6
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         HStack(spacing: 0) { content() }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, inset)
             .background(Theme.panel.floatingControl, in: Capsule())
     }
 }
