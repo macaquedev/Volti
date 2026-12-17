@@ -43,7 +43,7 @@ struct SeekBar: View {
                     .fill(Theme.chrome.seekDot)
                     .frame(width: diameter, height: diameter)
                     .opacity(layout.isMinor(index) ? 0.3 : 1)
-                    .position(x: layout.markerX(index), y: Self.barHeight / 2)
+                    .position(x: layout.markerX(index), y: Self.barHeight / 2 + 0.5)
             }
             Circle()
                 .fill(ThemeTints.color(seekTint))

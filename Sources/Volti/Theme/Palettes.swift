@@ -173,7 +173,7 @@ struct ChromeColours: Sendable {
     let capsule = Material.regularMaterial
     let capsuleOutline = Color.white.opacity(0.12)
     let divider = Color.primary.opacity(0.12)
-    let seekDot = Color.primary.opacity(0.85)
+    let seekDot = Color.primary
     let seekThumb = Color.white
     let accent = Theme.accent.chrome
 }
