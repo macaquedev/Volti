@@ -30,6 +30,21 @@ extension MetadataChecks {
         single.bookmarkID = tail.id
         single.bookmarkStart = tail.startPage
         single.bookmarkEnd = tail.endPage
+        let onlyItems = ScoreDeletion([child, single])
+        precondition(onlyItems.fileCount == 0 && onlyItems.permanentCount == 2)
+        precondition(onlyItems.message.contains("permanently") && !onlyItems.message.contains("7 days"))
+        let parentSelected = ScoreDeletion([child, document, single])
+        precondition(parentSelected.fileCount == 1 && parentSelected.permanentCount == 0)
+        precondition(!parentSelected.message.contains("permanently") && parentSelected.message.contains("7 days"))
+        precondition(parentSelected.message == ScoreDeletion([document]).message)
+        var unrelated = document
+        unrelated.id = 99
+        let mixed = ScoreDeletion([unrelated, child])
+        precondition(mixed.fileCount == 1 && mixed.permanentCount == 1)
+        precondition(mixed.message.contains("permanently") && mixed.message.contains("7 days"))
+        precondition(mixed.message == ScoreDeletion([child, unrelated]).message)
+        print("PASS: deletion warnings distinguish standalone bookmarks, selected parents and mixed selections")
+
         func editor(_ rows: [PageBookmark]) -> BookmarksMenuState.Editor? {
             menu.editor(for: rows, in: document) { $0 == tail ? single : child }
         }

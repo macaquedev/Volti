@@ -104,8 +104,8 @@ struct ScoreListView: View {
                 selection = ScoreSelection()
                 Task { await app.moveToTrash(doomed) }
             }
-        } message: { _ in
-            Text("Deleted items stay in Recently Deleted (Tools ▸ Backup) for 7 days.")
+        } message: { doomed in
+            Text(ScoreDeletion(doomed).message)
         }
     }
 
