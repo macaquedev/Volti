@@ -258,9 +258,10 @@ final class AnnotationModel {
     }
 
     private func isCurrent(_ marker: ReaderStorage.Marker) -> Bool {
+        guard marker.sourcePage == editingPage else { return false }
         switch marker {
-        case .button(let button): button.page == editingPage && markerReader?.buttons.contains(button) == true
-        case .link(let link): link.fromPage == editingPage && markerReader?.links.contains(link) == true
+        case .button(let button): return markerReader?.buttons.contains(button) == true
+        case .link(let link): return markerReader?.links.contains(link) == true
         }
     }
 
@@ -279,13 +280,14 @@ final class AnnotationModel {
             latest = try store.loadCurrent(document)
             if latest != baseline { try restore(latest) }
         } catch { report(error); return }
-        resumeDisconnectedDraft(replacing: latest)
+        resumeDisconnectedDraft(replacing: latest, page: page)
         presets = PresetLibrary.load()
         tool = .onEntry(presets: presets.map { ($0.id, $0.kind.rawValue) })
         pencilOnly = UserDefaults.standard.bool(forKey: SettingsKeys.preventFingerDrawing)
         isEditing = true
         prepare(page: page)
         onSessionChange()
+        if !markerDraft.isEmpty { markerReader?.onMarkersChange() }
     }
 
     /// A background draft is independent of the last committed page.
@@ -295,25 +297,30 @@ final class AnnotationModel {
         // in memory before journaling, without committing to the database.
         let settled = commitLiveEdits()
         let edited = try draft()
-        guard edited != baseline else {
+        guard edited != baseline || !markerDraft.isEmpty else {
             // An unsuccessful drop reports its own error. Keep prior recovery
             // data while the selection can still be moved and retried.
             if settled { clearRecovery() }
             return
         }
         let id = recoveryID ?? UUID()
-        try AnnotationRecovery.local.preserve(edited, for: document, replacing: baseline, id: id)
+        try AnnotationRecovery.local.preserve(edited, for: document, replacing: baseline, id: id, markers: markerDraft)
         recoveryID = id
     }
 
-    private func resumeDisconnectedDraft(replacing latest: AnnotationSnapshot) {
+    private func resumeDisconnectedDraft(replacing latest: AnnotationSnapshot, page: Int) {
         do {
-            switch try AnnotationRecovery.local.find(for: document, baseline: latest) {
+            let match = try AnnotationRecovery.local.find(for: document, baseline: latest) { markers in
+                try store.canResume(markers, for: document, page: page, in: markerReader?.editableRange,
+                                    allowDeletion: !Restrictions.preventsDeleting)
+            }
+            switch match {
             case .none: return
             case .conflict:
                 onError("An unsaved annotation draft was kept separately. It can only reopen with the original score and saved annotations.")
-            case let .resume(id, edited):
+            case let .resume(id, edited, markers):
                 try restore(edited)
+                markerDraft = markers
                 recoveryID = id
                 // The database checkpoint is still the undo/discard target. Ink
                 // changed in the draft must not be reused when restoring it.

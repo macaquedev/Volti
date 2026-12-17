@@ -182,6 +182,25 @@ struct AnnotationStore: Sendable {
         }
     }
 
+    /// A journal may outlive its Item scope or the original button/link rows.
+    /// Check every marker before resuming. Commit repeats this under the write lock.
+    func canResume(_ markers: ReaderStorage.MarkerDraft, for document: AnnotationDocument,
+                   page: Int, in range: Range<Int>?, allowDeletion: Bool) throws -> Bool {
+        guard let range, range.contains(page) else { return false }
+        do {
+            return try dbQueue.read { db in
+                let pages = try document.pages(in: db, range: range)
+                for (marker, edit) in markers.changes {
+                    guard marker.sourcePage == page, allowDeletion || edit != .erase else { return false }
+                    try marker.requireCurrent(in: db, owner: document.scoreID, pages: pages)
+                }
+                return true
+            }
+        } catch is ReaderStorage.Conflict {
+            return false
+        }
+    }
+
     /// Compare and apply the whole session under the same write lock. Positive IDs
     /// must belong to this score. Negative IDs exist only in the editing session.
     func commit(_ document: AnnotationDocument, replacing baseline: AnnotationSnapshot, with edited: AnnotationSnapshot,

@@ -71,10 +71,10 @@ struct ReaderStorage: Sendable {
 
     /// Every edit keeps the original row for optimistic validation, including
     /// after several drags or an erasure at the new position.
-    enum Marker: Hashable, Sendable {
+    enum Marker: Codable, Hashable, Sendable {
         case button(PageButton), link(PageLink)
 
-        enum Edit: Equatable, Sendable {
+        enum Edit: Codable, Equatable, Sendable {
             case erase, move(CGPoint)
         }
 
@@ -93,7 +93,14 @@ struct ReaderStorage: Sendable {
             }
         }
 
-        func apply(_ edit: Edit, in db: Database, owner: Int64, pages: Range<Int>) throws {
+        var sourcePage: Int {
+            switch self {
+            case .button(let button): button.page
+            case .link(let link): link.fromPage
+            }
+        }
+
+        func requireCurrent(in db: Database, owner: Int64, pages: Range<Int>) throws {
             switch self {
             case .button(let button):
                 try button.requireCurrent(in: db, owner: owner, pages: pages)
@@ -102,6 +109,10 @@ struct ReaderStorage: Sendable {
                       pages.contains(link.fromPage), pages.contains(link.toPage),
                       try PageLink.fetchOne(db, key: id) == link else { throw Conflict.marker }
             }
+        }
+
+        func apply(_ edit: Edit, in db: Database, owner: Int64, pages: Range<Int>) throws {
+            try requireCurrent(in: db, owner: owner, pages: pages)
             switch (self, applying(edit)) {
             case let (.button(original), .button(moved)): try moved.updateChanges(db, from: original)
             case let (.link(original), .link(moved)): try moved.updateChanges(db, from: original)
@@ -113,7 +124,7 @@ struct ReaderStorage: Sendable {
         }
     }
 
-    struct MarkerDraft: Sendable {
+    struct MarkerDraft: Equatable, Sendable {
         private(set) var changes: [Marker: Marker.Edit] = [:]
         var isEmpty: Bool { changes.isEmpty }
 

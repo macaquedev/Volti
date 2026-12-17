@@ -292,6 +292,55 @@ private func checkErasedMarkers(_ a: ReaderStorage, _ b: ReaderStorage,
     for marker in [ReaderStorage.Marker.button(first), .button(second), .link(savedLink)] {
         precondition(staged.stage(.erase, on: marker, isCurrent: { _ in true }))
     }
+    // Only marker changes: an unchanged annotation graph still needs a journal.
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let recovery = AnnotationRecovery(folder: folder), id = UUID()
+    func expect(_ expected: AnnotationRecovery.Match, page: Int = 1, range: Range<Int>? = 1..<3,
+                allowDeletion: Bool = true) throws {
+        let result = try recovery.find(for: document, baseline: blank) { markers in
+            try store.canResume(markers, for: document, page: page, in: range, allowDeletion: allowDeletion)
+        }
+        precondition(result == expected)
+    }
+    try recovery.preserve(blank, for: document, replacing: blank, id: id, markers: staged)
+    try expect(.resume(id, blank, staged))
+    try expect(.conflict, page: 2)
+    try expect(.conflict, range: nil)
+    try expect(.conflict, range: 1..<2) // Link destination outside this Item.
+    try expect(.conflict, allowDeletion: false)
+    let unvalidated = try recovery.find(for: document, baseline: blank)
+    precondition(unvalidated == .conflict)
+    // Movement stays available under the delete restriction.
+    var moves = ReaderStorage.MarkerDraft()
+    for marker in [ReaderStorage.Marker.button(first), .link(savedLink)] {
+        precondition(moves.stage(.move(CGPoint(x: 0.75, y: 0.25)), on: marker, isCurrent: { _ in true }))
+    }
+    try recovery.preserve(draft, for: document, replacing: blank, id: id, markers: moves)
+    try expect(.resume(id, draft, moves), allowDeletion: false)
+    let untouched = try store.loadCurrent(document)
+    precondition(untouched == blank)
+
+    // Invalid moves, repeated rows and malformed payloads must never restore
+    // just the ink part of a mixed interrupted save.
+    let file = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).first!
+    var fields = try PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil) as! [String: Any]
+    let entries = fields["markers"] as! [[String: Any]]
+    var invalid = entries[0]
+    let outOfBounds = ReaderStorage.Marker.Edit.move(CGPoint(x: 1.2, y: 0))
+    let data = try PropertyListEncoder().encode(outOfBounds)
+    invalid["edit"] = try PropertyListSerialization.propertyList(from: data, format: nil)
+    for malformed in [[invalid], entries + [entries[0]], []] {
+        fields["markers"] = malformed
+        try PropertyListSerialization.data(fromPropertyList: fields, format: .binary, options: 0).write(to: file)
+        do {
+            _ = try recovery.find(for: document, baseline: blank) { _ in true }
+            preconditionFailure("Accepted invalid marker journal")
+        } catch CocoaError.fileReadCorruptFile {}
+    }
+    try recovery.preserve(draft, for: document, replacing: blank, id: id, markers: staged)
+    try expect(.resume(id, draft, staged))
+
     func expectRejection(_ source: AnnotationDocument, range: Range<Int>?) throws {
         do {
             _ = try store.commit(source, replacing: blank, with: draft, markers: staged, documentRange: range)
@@ -308,6 +357,12 @@ private func checkErasedMarkers(_ a: ReaderStorage, _ b: ReaderStorage,
     edited.label = "Changed elsewhere"
     _ = try change(.updateButton(from: second, to: edited))
     try expectRejection(document, range: item)
+    try expect(.conflict) // Changed original blocks the entire draft without consuming it.
+    let blocked = try Data(contentsOf: file)
+    try expect(.conflict)
+    let retained = try Data(contentsOf: file)
+    precondition(blocked == retained)
+    print("PASS: marker-only and mixed recovery, stale rows, permissions, Item scope and malformed journals")
     let afterConflict = try store.currentPages(document)
     precondition(afterConflict.buttons == [first, edited] && afterConflict.links == [savedLink])
 
