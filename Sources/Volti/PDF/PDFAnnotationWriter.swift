@@ -20,8 +20,40 @@ struct PDFAnnotationDraft: Sendable {
     var lineWidth: Double?
     var fontSize: Double?
     var fontFamily: String?
+    var textBounds: CGRect?
     var stampName: String?
     var clockwiseRotation = 0
+
+    /// MuPDF regenerates FreeText at 0.8 em from the top and 1.2 em
+    /// between baselines. Center that run on the actual TextKit baselines
+    /// so a different line spacing moves both ends as little as possible.
+    static func editableTextBounds(_ area: CGRect, baselines: [CGFloat], fontSize: Double) -> CGRect {
+        guard let first = baselines.first, let last = baselines.last else { return area }
+        let em = CGFloat(fontSize)
+        let leading = 1.2 * em
+        let span = CGFloat(baselines.count - 1) * leading
+        let top = (first + last - span) / 2 - 0.8 * em
+        return CGRect(x: area.minX, y: top, width: area.width, height: max(area.height, span + leading))
+    }
+
+    /// ISO 32000-1 table 174 orders /RD as left, top, right, bottom.
+    /// Some editors swap top and bottom. Use symmetric margins in PDF
+    /// coordinates, expanding only the transparent frame, never the artwork.
+    func textFrame(in geometry: PDFPageGeometry) -> (bounds: CGRect, margins: PDFValue)? {
+        guard subtype == .freeText, let inner = textBounds, !inner.isEmpty, bounds.contains(inner) else { return nil }
+        let x = max(inner.minX - bounds.minX, bounds.maxX - inner.maxX)
+        let y = max(inner.minY - bounds.minY, bounds.maxY - inner.maxY)
+        let expanded = inner.insetBy(dx: -x, dy: -y)
+        // Near the paper edge, keep the original box and share its spare room.
+        let frame = geometry.box.contains(geometry.user(expanded)) ? expanded : bounds
+        let rect = geometry.user(frame), text = geometry.user(inner)
+        let dx = (rect.width - text.width) / 2, dy = (rect.height - text.height) / 2
+        // /Rect and the two margins are each rounded to 0.001 pt. Keep
+        // enough space that their serialized difference is strictly positive.
+        guard dx.isFinite, dy.isFinite, dx >= 0, dy >= 0, max(dx, dy) > 0,
+              text.width > 0.002, text.height > 0.002 else { return nil }
+        return (frame, .array([dx, dy, dx, dy].map { .rounded(.number($0)) }))
+    }
 
     static func editablePath(
         _ points: [CGPoint], trimStart: Bool, trimEnd: Bool, width: CGFloat
@@ -252,7 +284,9 @@ enum PDFAnnotationWriter {
     ) -> PDFReference {
         let geometry = page.geometry
         let scale = geometry.scale
-        let rect = geometry.user(draft.bounds)
+        let textFrame = draft.textFrame(in: geometry)
+        let bounds = textFrame?.bounds ?? draft.bounds
+        let rect = geometry.user(bounds)
         var annotation = PDFDictionary([
             "Type": .name("Annot"), "Subtype": .name(draft.subtype.rawValue), "Rect": .rect(rect),
             "P": .reference(page.reference), "NM": .text(draft.name), "F": .integer(4), "M": date,
@@ -294,13 +328,14 @@ enum PDFAnnotationWriter {
             // the page turn even for horizontal text written after rotation.
             let rotation = (geometry.rotation - draft.clockwiseRotation + 360) % 360
             if rotation != 0 { annotation["Rotate"] = .integer(rotation) }
+            annotation["RD"] = textFrame?.margins
             annotation["Q"] = .integer(0)
             annotation["BS"] = .dictionary(PDFDictionary(["W": .integer(0)]))
         case .stamp:
             if let name = draft.stampName { annotation["Name"] = .name(name) }
         }
         annotation["AP"] = .dictionary(PDFDictionary([
-            "N": .reference(appearance(draft.appearance, bounds: draft.bounds, geometry: geometry,
+            "N": .reference(appearance(draft.appearance, bounds: bounds, geometry: geometry,
                                       to: &update, imageReferences: &imageReferences, compress: compress)),
         ]))
         return update.add(.dictionary(annotation))

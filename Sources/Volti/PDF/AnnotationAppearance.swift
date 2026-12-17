@@ -289,6 +289,7 @@ enum AnnotationAppearance {
         content.append(contentsOf: "\nQ".utf8)
         draft.appearance.content = content
         draft.bounds = draft.bounds.applying(transform)
+        draft.textBounds = draft.textBounds?.applying(transform)
         draft.fontSize = draft.fontSize.map { $0 * orientation.scale }
         draft.clockwiseRotation = orientation.degrees
         return draft
@@ -301,9 +302,12 @@ enum AnnotationAppearance {
         switch mark.kind {
         case .text:
             let layout = AnnotationTextLayout(mark)
-            guard var draft = glyphDraft(layout, font: mark.font, colour: colour)
+            let lines = layout.lines
+            guard var draft = glyphDraft(lines, font: mark.font, colour: colour)
                     ?? rasterDraft(mark, colour: colour) else { return nil }
             draft.bounds = draft.bounds.union(layout.box)
+            draft.textBounds = PDFAnnotationDraft.editableTextBounds(
+                layout.box.inset(by: layout.insets), baselines: lines.map(\.baseline.y), fontSize: mark.size)
             draft.subtype = .freeText
             draft.name = name
             draft.layerID = layerID
@@ -338,9 +342,9 @@ enum AnnotationAppearance {
 
     /// Outline the same visual lines as the editor while keeping the unwrapped
     /// content in the editable FreeText dictionary.
-    private static func glyphDraft(_ layout: AnnotationTextLayout, font: UIFont, colour: RGBA) -> PDFAnnotationDraft? {
+    private static func glyphDraft(_ lines: [AnnotationTextLayout.Line], font: UIFont, colour: RGBA) -> PDFAnnotationDraft? {
         let path = CGMutablePath()
-        for line in layout.lines where !line.text.isEmpty {
+        for line in lines where !line.text.isEmpty {
             let ctLine = CTLineCreateWithAttributedString(NSAttributedString(string: line.text, attributes: [.font: font]))
             for run in CTLineGetGlyphRuns(ctLine) as? [CTRun] ?? [] {
                 let count = CTRunGetGlyphCount(run)

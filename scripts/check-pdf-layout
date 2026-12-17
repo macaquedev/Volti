@@ -202,12 +202,32 @@ def check_annotations(before, after, transform, mode):
         assert hidden.pixel(x, y) != rgb, (context, "burned-in annotation")
 
     # Regenerate the editable text from its dictionary, without relying on AP.
-    text.set_info(content="Go")
+    assert text.info["content"] == "Watch the conductor before the last repeat"
+    margins = after.parent.xref_get_key(text.xref, "RD")
+    assert margins[0] == "array"
+    values = list(map(float, margins[1].strip("[]").split()))
+    assert values[:2] == values[2:] and min(values) > 0, (context, values)
+    replacement = "Check the conductor before the last repeat"
+    text.set_info(content=replacement)
     text.update()
+    assert text.info["content"] == replacement
+    # Without the horizontal margins the first line also fits "conductor".
+    lines = [line.strip() for line in text.get_text().splitlines()]
+    assert lines == ["Check the", "conductor before", "the last repeat"], (context, lines)
+    rotated = i in (3, 6)
+    area = pdf.Rect(114, 131, 189, 312) if rotated else pdf.Rect(116, 139, 297, 214)
+    near(text.rect * after.rotation_matrix, area * pdf.Matrix(units, units) * transform,
+         context + " regenerated text area")
     direction, = [line["dir"] for block in after.get_text("dict")["blocks"] for line in block.get("lines", [])
-                  if any(span["text"] == "Go" for span in line["spans"])]
+                  if any(span["text"].strip().startswith("Check") for span in line["spans"])]
     displayed = pdf.Point(direction) * after.rotation_matrix - pdf.Point() * after.rotation_matrix
-    assert displayed == pdf.Point(1, 0), (context, "text turned after editing", displayed)
+    assert displayed == (pdf.Point(0, 1) if rotated else pdf.Point(1, 0)), (context, "text turned after editing", displayed)
+    if i == 0:
+        # Check explicit Unicode line breaks and that the final line fits.
+        text.set_info(content="東京\n音楽\n平和")
+        text.update()
+        assert text.info["content"] == "東京\n音楽\n平和"
+        assert text.get_text().splitlines() == ["東京", "音楽", "平和"]
 
 
 def main():
