@@ -69,6 +69,7 @@ struct SpreadLayout {
     /// The full window. Showing the title bar moves the sheet down without rescaling it.
     var viewport: CGSize? = nil
     var fitBelowControls = false
+    var annotationTopClearance: CGFloat = 0
 
     var isLandscape: Bool { (viewport ?? container).width > (viewport ?? container).height }
     var usesTwoUp: Bool { isLandscape && options.twoUp }
@@ -171,7 +172,10 @@ struct SpreadLayout {
 
     private func centeredSingle(_ size: CGSize) -> SpreadGeometry {
         let content = CGSize(width: max(container.width, size.width), height: max(container.height, size.height))
-        let top = isLandscape ? (content.height - size.height) / 2 : 0
+        // Entry keeps the reading position. After an annotation turn, use space
+        // below the toolbar only if the whole sheet fits without rescaling.
+        let clearance = size.height + annotationTopClearance <= container.height ? annotationTopClearance : 0
+        let top = isLandscape ? (content.height - size.height) / 2 : clearance
         let frame = CGRect(x: (content.width - size.width) / 2, y: top, width: size.width, height: size.height)
         return SpreadGeometry(content: content, frames: [frame], offset: centeringOffset(content), scrollsVertically: false)
     }

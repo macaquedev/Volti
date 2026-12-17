@@ -26,7 +26,35 @@ struct PDFVisibilityChecks {
         checkLink()
         checkHalfTurnLinks()
         checkMarkerDrag()
+        checkAnnotationTurn()
         print("All 64 PDF annotation masks and internal link geometry passed")
+    }
+
+    private static func checkAnnotationTurn() {
+        // The 420 pt tile leaves 604 pt of paper. Entry preserves the reading
+        // position, while subsequent pages clear the 96 pt top annotation bar.
+        func portrait(width: CGFloat) -> SpreadLayout {
+            SpreadLayout(container: CGSize(width: width, height: 1334), options: .init(),
+                         isHalfStep: false, viewport: CGSize(width: width, height: 1366))
+        }
+        var layout = portrait(width: 604)
+        let aspect: CGFloat = 612.0 / 792
+        let entry = layout.geometry(aspects: [aspect])
+        precondition(entry.frames[0].minY == 0)
+        layout.annotationTopClearance = 96
+        let next = layout.geometry(aspects: [aspect])
+        precondition(next.frames == [entry.frames[0].offsetBy(dx: 0, dy: 96)])
+        precondition(next.offset == entry.offset && next.content == entry.content)
+        precondition(layout.geometry(aspects: [aspect], anchor: .bottom) == next)
+        layout.annotationTopClearance = 0
+        precondition(layout.geometry(aspects: [aspect]) == entry)
+
+        // Full-width portrait has no spare height. A turn must not push its
+        // footer off screen, create a new scroll range or change page scale.
+        layout = portrait(width: 1024)
+        let wide = layout.geometry(aspects: [aspect])
+        layout.annotationTopClearance = 96
+        precondition(layout.geometry(aspects: [aspect]) == wide)
     }
 
     private static func checkMarkerDrag() {

@@ -17,6 +17,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private let renderer: PageRenderer
     private var options: ViewingOptions
     private var preserveSplitOnGesture = false
+    private var turnedWhileAnnotating = false
     private let host = UIView()
     private var canvas: PageCanvas?
     private var position: ReadingPosition
@@ -246,8 +247,10 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         if annotations?.isEditing == true && UserDefaults.standard.bool(forKey: SettingsKeys.exitTwoUp) {
             effective.twoUp = false
         }
+        let clearsBar = turnedWhileAnnotating && annotations?.barAtBottom == false
         return SpreadLayout(container: host.bounds.size, options: effective, isHalfStep: half,
-                            viewport: view.bounds.size, fitBelowControls: fitBelowControls)
+                            viewport: view.bounds.size, fitBelowControls: fitBelowControls,
+                            annotationTopClearance: clearsBar ? AnnotationToolbarMetrics.height : 0)
     }
 
     private var rules: PagingRules { layout(half: position.half).rules(pageCount: renderer.pageCount) }
@@ -282,8 +285,10 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         TurnProfiler.shared.begin("\(options.pageTransition) \(position.page + 1)→\(requested.page + 1)")
         #endif
         let target = layout(half: requested.half).rules(pageCount: renderer.pageCount).normalized(requested)
-        if let annotations, annotations.isEditing,
-           !annotations.moveEditing(to: renderer.physical(of: target.page)) { return }
+        if let annotations, annotations.isEditing {
+            guard annotations.moveEditing(to: renderer.physical(of: target.page)) else { return }
+            if direction != nil, target.page != position.page { turnedWhileAnnotating = true }
+        }
         position = target
 
         let spread = geometry(for: target, anchor: anchor)
@@ -441,6 +446,8 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     private func syncAnnotationSession() {
         let isEditing = annotations?.isEditing == true
+        let leavingAfterTurn = !isEditing && turnedWhileAnnotating
+        if !isEditing { turnedWhileAnnotating = false }
         let normal = ReadingPosition(page: position.page)
         if (isEditing && position.half) || (options.twoUp && canvas?.pages != rules.spreadPages(at: normal)) {
             show(normal, direction: nil)
@@ -457,6 +464,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             view.layoutIfNeeded()
         } else if isEditing {
             editingPageDidAppear()
+        } else if leavingAfterTurn, let canvas, canvas.geometry != geometry(for: position).geometry {
+            // The paper may move back up even when the host frame stays the same.
+            show(position, direction: nil)
         } else {
             refreshAnnotations()
         }
