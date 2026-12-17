@@ -122,20 +122,19 @@ extension Theme {
 
     /// UIKit derives the status glyphs from the presentation scheme. Follow the
     /// surface at the top edge, independently of the reader's Interface setting.
-    /// System menus release the reader's light override. The Settings
-    /// navigation stack needs an explicit style to refresh the status bar
-    /// when the Tools menu closes in the same transaction.
+    /// Sidebars can inherit System. Panels need an explicit style when replacing
+    /// a sidebar or UIKit can reuse the reader's black clock over a dark scrim.
     @MainActor static func statusBarScheme(
         panelScheme: ColorScheme?, menu: ToolbarMenu?, panel: ShellPanel?, sharing: Bool,
         displayOptions: Bool, annotations: AnnotationModel?, systemScheme: ColorScheme? = nil
     ) -> ColorScheme? {
         if displayOptions { return overlayScheme }
         if let editorScheme = panel?.editorScheme { return editorScheme }
-        if case .settings? = panel { return panelScheme ?? systemScheme }
-        if case .services? = panel { return panelScheme } // Full-screen, without a scrim.
-        if sharing || panel?.dimsBackdrop == true || (menu != nil && menu != .audio) { return panelScheme }
+        if case .services? = panel { return panelScheme ?? systemScheme }
+        if sharing || panel?.dimsBackdrop == true { return panelScheme ?? systemScheme }
+        if menu != nil && menu != .audio { return panelScheme }
         if let annotations, annotations.isEditing {
-            if annotations.showsLayers { return panelScheme }
+            if annotations.showsLayers { return panelScheme ?? systemScheme }
             if !annotations.barAtBottom { return annotationBarScheme }
         }
         // Audio, piano, recording and the bottom annotation bar leave the reader exposed.

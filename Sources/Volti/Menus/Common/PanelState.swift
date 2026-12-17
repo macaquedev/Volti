@@ -162,8 +162,8 @@ extension ShellModel {
     }
 
     func showShare(_ source: ShareSource, keepingMenu: Bool = false, printing: Bool = false) {
-        if !keepingMenu { Motion.withoutAnimation { menu = nil } }
         withAnimation(Motion.sheetOpen) { panels.sharing = .init(source: source, printing: printing) }
+        if !keepingMenu { Motion.withoutAnimation { menu = nil } }
     }
 
     func dismissPanel() {

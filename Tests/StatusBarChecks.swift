@@ -25,7 +25,14 @@ enum StatusBarChecks {
             precondition(scheme(panel: .settings(.root)) == panels)
             precondition(scheme(.tools, panel: .settings(.root)) == panels)
             precondition(scheme(.scores) == nil && scheme() == .light)
-            precondition(scheme(panel: .metadata(scoreIDs: [1], tab: .properties)) == nil)
+            // System dark after Tools closes must not inherit the light reader's clock.
+            for panel in [ShellPanel.backups, .libraries, .services, .filters, .metadata(scoreIDs: [1], tab: .properties),
+                          .tool(.notes), .tool(.dashboard)] {
+                precondition(scheme(panel: panel) == panels)
+                precondition(scheme(.tools, panel: panel) == panels)
+            }
+            precondition(scheme(sharing: true) == panels)
+            precondition(scheme(annotations: .init(showsLayers: true)) == panels)
             systemScheme = panels == .dark ? .light : .dark
             panelScheme = panels
             Theme.overlayScheme = panels == .dark ? .light : .dark
