@@ -78,7 +78,7 @@ struct MenuOverlay: View {
     private var floatingMenu: some View {
         let tools = shell.menu == .tools
         let inset = TitleBarMetrics.edgeInset
-        let top = TitleBarMetrics.topInset + TitleBarMetrics.height + 16
+        let top = TitleBarMetrics.topInset + TitleBarMetrics.height + 7.5
         let preferred = tools ? CGSize(width: Self.toolsWidth, height: ToolsMenu.floatingHeight)
                               : CGSize(width: SidebarLayout.standard, height: 900)
         return GeometryReader { proxy in
