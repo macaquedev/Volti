@@ -3,5 +3,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -f "$tmp/check-playback"; rmdir "$tmp"' EXIT
-swiftc Sources/Volti/Audio/{AutoturnCounter,PlaybackSettings}.swift Tests/PlaybackChecks.swift -o "$tmp/check-playback"
+swiftc Sources/Volti/Audio/{AutoturnCounter,PlaybackSettings}.swift \
+    Sources/Volti/Reader/{PlaybackQueue,ScorePlayback}.swift Tests/PlaybackChecks.swift -o "$tmp/check-playback"
 "$tmp/check-playback"

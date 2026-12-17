@@ -1,10 +1,18 @@
-/// A score can occur more than once. Keep its position through turns, tab copies and Back.
-struct PlaybackQueue<Item: Identifiable> {
-    let items: [Item]
+/// Snapshot of the playable rows in display order. A setlist item ID is a globally
+/// unique database key. Unlike an index or score ID it survives sorting and repeats.
+struct PlaybackQueue<Item: Identifiable & Sendable>: Sendable {
+    struct Entry: Sendable {
+        let item: Item
+        let setlistItemID: Int64?
+    }
+
+    let entries: [Entry]
     let index: Int?
+    let current: Item
 
     init(_ items: [Item], playing item: Item, at position: Int? = nil) {
-        self.items = items
+        entries = items.map { Entry(item: $0, setlistItemID: nil) }
+        current = item
         if let position, items.indices.contains(position), items[position].id == item.id {
             index = position
         } else {
@@ -12,10 +20,22 @@ struct PlaybackQueue<Item: Identifiable> {
         }
     }
 
-    func moved(by offset: Int) -> Self? {
-        guard let index, items.indices.contains(index + offset) else { return nil }
-        return Self(items, playing: items[index + offset], at: index + offset)
+    init?(entries: [Entry], at index: Int) {
+        guard entries.indices.contains(index) else { return nil }
+        self.entries = entries
+        self.index = index
+        current = entries[index].item
     }
 
-    var current: Item? { index.map { items[$0] } }
+    func moved(by offset: Int) -> Self? {
+        guard let index else { return nil }
+        return Self(entries: entries, at: index + offset)
+    }
+
+    var currentSetlistItemID: Int64? { index.flatMap { entries[$0].setlistItemID } }
+
+    /// An empty flip queue still has a current score, opened from the library.
+    func highlights(_ item: Item, setlistItemID: Int64? = nil) -> Bool {
+        current.id == item.id && currentSetlistItemID == setlistItemID
+    }
 }

@@ -28,6 +28,12 @@ struct PlaybackSettings: Codable, Equatable {
     }
 
     func page(after previous: Double, through current: Double) -> Int? {
-        marks.last { previous < $0.time && $0.time <= current }?.page
+        // A stepper edit can move a mark past its neighbours before the editor closes.
+        var latest: Mark?
+        for mark in marks where previous < mark.time && mark.time <= current {
+            if let latest, latest.time > mark.time { continue }
+            latest = mark
+        }
+        return latest?.page
     }
 }
