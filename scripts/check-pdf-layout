@@ -30,6 +30,33 @@ REFERENCE = {
 }
 
 
+# /BS, /Border and the effective width before scaling. Exercise page sizes
+# that stay unchanged, shrink, rotate or grow after cropping.
+LINE_PAGES = (0, 4, 7, 8)
+LINE_WIDTHS = {
+    "implicit": ("null", "null", 1),
+    "style": ("<</S/S>>", "null", 1),
+    "zero": ("<</S/S/W 0>>", "null", 0),
+    "legacy-zero": ("null", "[0 0 0]", 0),
+    "legacy": ("null", "[0 0 3]", 3),
+    "fallback": ("<</S/S>>", "[0 0 3]", 3),
+    "override": ("<</S/S/W 2>>", "[0 0 3]", 2),
+    "override-zero": ("<</S/S/W 0>>", "[0 0 3]", 0),
+}
+
+
+def check_line_widths(doc, mode):
+    for i in LINE_PAGES:
+        page = doc[i]
+        scale = REFERENCE[mode][i][2]
+        for case, (_, _, width) in LINE_WIDTHS.items():
+            line = page.load_annot(f"width-{case}-{i}")
+            form = int(doc.xref_get_key(line.xref, "AP/N")[1].split()[0])
+            tokens = doc.xref_stream(form).split()
+            actual = float(tokens[tokens.index(b"w") - 1])
+            assert abs(actual - width * scale) < .001, (mode, i, case, actual, width * scale)
+
+
 def fixture(path):
     with pdf.open() as doc:
         for index, (w, h, rotation) in enumerate(PAGES):
@@ -77,6 +104,18 @@ def fixture(path):
                     doc.xref_set_key(line.xref, key, value)
                 doc.xref_set_key(line.xref, "NM", f"(leader-{index})")
                 line.update()
+            if index in LINE_PAGES:
+                for k, (case, (style, border, _)) in enumerate(LINE_WIDTHS.items()):
+                    y = 552 + 6 * k
+                    line = page.add_line_annot((80, y), (260, y))
+                    doc.xref_set_key(line.xref, "BS", style)
+                    doc.xref_set_key(line.xref, "Border", border)
+                    doc.xref_set_key(line.xref, "NM", f"(width-{case}-{index})")
+                    line.update()
+                malformed = page.add_line_annot((80, 606), (260, 606))
+                doc.xref_set_key(malformed.xref, "NM", f"(invalid-{index})")
+                doc.xref_set_key(malformed.xref, "BS", "/Unknown")
+                doc.xref_set_key(malformed.xref, "Border", "null")
             highlight = page.add_highlight_annot(pdf.Rect(80, 430, 270, 454))
             doc.xref_set_key(highlight.xref, "NM", f"(highlight-{index})")
         # Both the page box and individual coordinates can be indirect.
@@ -147,7 +186,13 @@ def check_annotations(before, after, transform, mode):
             size = float(appearance[appearance.index("Tf") - 1])
             assert abs(size - 16 * transform.a) < .01, (context, size, transform.a)
             continue
-        if source.type[1] == "Line":
+        if key == f"invalid-{i}":
+            assert after.parent.xref_get_key(result.xref, "BS") == ("name", "/Unknown")
+            assert after.parent.xref_get_key(result.xref, "Border")[0] == "null"
+        elif key.startswith("width-"):
+            result.set_colors(stroke=(0, 1, 0))
+            result.update()
+        elif source.type[1] == "Line":
             expected = result.rect
             result.set_colors(stroke=(0, 1, 0))
             result.update()
@@ -251,6 +296,10 @@ def main():
                 for a, b in zip(before, after, strict=True):
                     transform = check_content(a, b, mode)
                     check_annotations(a, b, transform, mode)
+                updated = root / f"{mode}-edit.pdf"
+                after.save(updated)
+            with pdf.open(updated) as edited:
+                check_line_widths(edited, mode)
             print("PASS", mode, "nine page layouts, crop, rotations, source annotations, new ink and edited text")
 
 
