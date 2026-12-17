@@ -2,6 +2,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-trap 'rm -f "$tmp/check-crop"; rmdir "$tmp"' EXIT
-swiftc Sources/Volti/Reader/CropGeometry.swift Tests/CropChecks.swift -o "$tmp/check-crop"
+trap 'rm -f "$tmp/check-crop" "$tmp/Frame.swift"; rmdir "$tmp"' EXIT
+reader=Sources/Volti/Reader
+# Use the production ink/marker transform without GRDB's persistence conformance.
+sed -n '1p; /^struct PageFrame:/,$p' "$reader/PageCrop.swift" > "$tmp/Frame.swift"
+swiftc "$reader/CropGeometry.swift" "$reader/PageSize.swift" "$tmp/Frame.swift" Tests/CropChecks.swift -o "$tmp/check-crop"
 "$tmp/check-crop"

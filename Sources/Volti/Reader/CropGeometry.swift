@@ -23,10 +23,95 @@ extension PageCrop {
         abs(rect.minX) < 0.001 && abs(rect.minY) < 0.001 && abs(rect.width - 1) < 0.001 && abs(rect.height - 1) < 0.001
     }
 
-    /// Clamps to the page and keeps both sides above the minimum.
-    static func normalised(_ rect: CGRect) -> CGRect {
-        let width = min(1, max(minimumSide, rect.width)), height = min(1, max(minimumSide, rect.height))
-        return CGRect(x: min(1 - width, max(0, rect.minX)), y: min(1 - height, max(0, rect.minY)), width: width, height: height)
+    /// The unrotated paper's frame in top-left display space. The visible window
+    /// may straddle a paper edge. Never intersect it with the page or rescale it.
+    static func paper(in window: CGRect, showing crop: CGRect) -> CGRect {
+        let width = window.width / crop.width, height = window.height / crop.height
+        return CGRect(x: window.minX - crop.minX * width, y: window.minY - crop.minY * height,
+                      width: width, height: height)
+    }
+
+    static func moved(_ crop: CGRect, by offset: CGSize, in window: CGSize) -> CGRect {
+        crop.offsetBy(dx: -offset.width * crop.width / window.width,
+                      dy: -offset.height * crop.height / window.height)
+    }
+}
+
+/// Crop uses a fixed portrait window. The paper, not the window, moves and scales.
+/// Store the result in the same fractional coordinates used by the reader and ink.
+struct CropViewport {
+    let window: CGRect
+    let landscapeHeight: CGFloat
+
+    init(screen: CGSize) {
+        let short = max(1, min(screen.width, screen.height))
+        let long = max(32, max(screen.width, screen.height))
+        let available = CGSize(width: max(1, screen.width - 80), height: max(1, screen.height - 213))
+        let fit = available.fittingPage(aspect: short / (long - 28))
+        window = CGRect(x: (screen.width - fit.width) / 2, y: (screen.height - fit.height + 7) / 2,
+                        width: fit.width, height: fit.height)
+        landscapeHeight = min(fit.height, (fit.width * max(1, short - 32) / long).rounded())
+    }
+
+    /// Top-align the full sheet. The unused strip of the portrait window is paper.
+    func reset(aspect: CGFloat) -> CGRect {
+        let paper = window.size.fittingPage(aspect: aspect)
+        let width = window.width / paper.width
+        return CGRect(x: (1 - width) / 2, y: 0, width: width, height: window.height / paper.height)
+    }
+
+    /// Bounds in normalized top-left coordinates of the dark pixels in a gray sample.
+    static func contentBounds(_ pixels: [UInt8], width: Int, height: Int) -> CGRect? {
+        guard width > 0, height > 0, pixels.count / width >= height else { return nil }
+        let threshold: UInt8 = 175
+        // Locate the first and last rows with ink, then scan only the margins
+        // of the intervening rows. Ink inside the current bounds cannot expand them.
+        let sample = pixels.prefix(width * height)
+        guard let first = sample.firstIndex(where: { $0 < threshold }),
+              let last = sample.lastIndex(where: { $0 < threshold }) else { return nil }
+        let minY = first / width, maxY = last / width
+        var minX = min(first % width, last % width)
+        var maxX = max(first % width, last % width)
+        for y in minY...maxY {
+            if minX == 0 && maxX == width - 1 { break }
+            let start = y * width
+            for x in 0..<minX where pixels[start + x] < threshold {
+                minX = x
+                break
+            }
+            for x in stride(from: width - 1, to: maxX, by: -1) where pixels[start + x] < threshold {
+                maxX = x
+                break
+            }
+        }
+        return CGRect(
+            x: CGFloat(minX) / CGFloat(width), y: CGFloat(minY) / CGFloat(height),
+            width: CGFloat(maxX - minX + 1) / CGFloat(width), height: CGFloat(maxY - minY + 1) / CGFloat(height))
+    }
+
+    /// Fit both dimensions uniformly. For short passages leave more of the
+    /// spare space below the music, as on a page with just one line of text.
+    func automatic(content: CGRect, aspect: CGFloat) -> CGRect {
+        let base = reset(aspect: aspect)
+        let margin = base.width * 0.008
+        let padded = content.insetBy(dx: -margin, dy: -margin * aspect)
+        let fraction = min(1, max(padded.width / base.width, padded.height / base.height, PageCrop.minimumSide))
+        let width = base.width * fraction, height = base.height * fraction
+        let spare = max(0, height - padded.height)
+        return CGRect(x: content.midX - width / 2, y: padded.minY - spare * 0.17, width: width, height: height)
+    }
+
+    // The scale scrolls under a fixed pointer. Repeated strokes can move
+    // the zero mark completely outside the ruler.
+    static let rulerScale: CGFloat = 100
+
+    static func rulerAngle(from start: Double, translation: CGFloat, settled: Bool) -> Double {
+        let angle = start - Double(translation / rulerScale)
+        return settled ? (angle * 10).rounded() / 10 : angle
+    }
+
+    static func rulerMarker(angle: Double, width: CGFloat) -> CGFloat {
+        width / 2 - CGFloat(angle) * rulerScale
     }
 }
 
@@ -50,19 +135,23 @@ enum MarginZoom {
 
 /// Per-page non-destructive adjustments, keyed by physical page. Angles are degrees, clockwise;
 /// a split is the fraction of the page height where the top half ends.
-struct PageAdjustments: Equatable {
+struct PageAdjustments: Equatable, Codable {
     var crops: [Int: CGRect] = [:]
     var angles: [Int: Double] = [:]
     var splits: [Int: Double] = [:]
 
-    static let maximumAngle = 5.0
+    static let maximumAngle = 20.0
     static let splitRange = 0.15...0.85
 
     var isEmpty: Bool { crops.isEmpty && angles.isEmpty && splits.isEmpty }
 
-    mutating func reset(page: Int) {
+    mutating func uncrop(_ page: Int) {
         crops[page] = nil
         angles[page] = nil
+    }
+
+    mutating func reset(page: Int) {
+        uncrop(page)
         splits[page] = nil
     }
 }
@@ -109,12 +198,14 @@ extension PageAdjustments {
         angles[page] = abs(angle) < 0.001 ? nil : min(Self.maximumAngle, max(-Self.maximumAngle, angle))
     }
 
-    mutating func zoom(page: Int, from rect: CGRect, factor: CGFloat) {
+    mutating func zoom(page: Int, from rect: CGRect, factor: CGFloat, anchor: CGPoint = CGPoint(x: 0.5, y: 0.5)) {
         guard factor.isFinite, factor > 0 else { return }
-        let scale = max(PageCrop.minimumSide / min(rect.width, rect.height), min(1 / max(rect.width, rect.height), 1 / factor))
+        // Keep the point under the fingers fixed, even when it lies over blank paper.
+        let side = min(rect.width, rect.height)
+        let scale = max(PageCrop.minimumSide / side, min(2 / side, 1 / factor))
         let width = rect.width * scale, height = rect.height * scale
-        crops[page] = PageCrop.normalised(CGRect(x: rect.midX - width / 2, y: rect.midY - height / 2,
-                                                width: width, height: height))
+        crops[page] = CGRect(x: rect.minX + (rect.width - width) * anchor.x,
+                             y: rect.minY + (rect.height - height) * anchor.y, width: width, height: height)
     }
 
     mutating func copyCrop(from page: Int, count: Int) {
