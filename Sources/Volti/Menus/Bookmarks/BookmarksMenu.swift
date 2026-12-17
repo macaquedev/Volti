@@ -23,6 +23,15 @@ struct BookmarksMenu: View {
         return AnnotationDocument(scoreID: id, sha256: score.sha256, addedAt: score.addedAt)
     }
 
+    private struct BookmarkTarget: Equatable {
+        let document: AnnotationDocument
+        let activeID: Int64?
+    }
+
+    private var bookmarkTarget: BookmarkTarget? {
+        tocDocument.map { BookmarkTarget(document: $0, activeID: library.membership.activeID) }
+    }
+
     // A docked sidebar can outlive the active score.
     private var tocEntries: [TocEntry] {
         guard let toc, toc.document == tocDocument else { return [] }
@@ -213,6 +222,7 @@ struct BookmarksMenu: View {
     @ViewBuilder
     private func bookmarkItems(_ rows: [PageBookmark]) -> some View {
         if state.layout == .grid, let document {
+            let target = bookmarkTarget
             grid(rows) { bookmark in
                 BookmarkTile(document: document, page: bookmark.startPage, title: bookmark.title,
                              subtitle: bookmark.isItem ? library.entry(for: bookmark)?.composer : nil,
@@ -222,7 +232,7 @@ struct BookmarksMenu: View {
                     .rowAction { activate(bookmark) }
                     .accessibilityIdentifier("menu.bookmarks.row.\(bookmark.title)")
                     .pageContextMenu(score: document, page: bookmark.startPage, in: app) {
-                        if !isEditing { actions(for: [bookmark]) }
+                        if !isEditing { actions(for: [bookmark], target: target) }
                     }
             }
         } else {
@@ -245,6 +255,7 @@ struct BookmarksMenu: View {
     }
 
     private func bookmarkRow(_ bookmark: PageBookmark) -> some View {
+        let target = bookmarkTarget
         let isSelected = selection.contains(bookmark.id)
         let entry = library.entry(for: bookmark)
         let details = ScoreRowDetails(bookmark: bookmark, entry: entry, visible: itemMetadata)
@@ -277,10 +288,10 @@ struct BookmarksMenu: View {
         .padding(.trailing, 11)
         .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] - 20 }
         .scoreSwipeActions(for: entry, in: app, enabled: !isEditing, addID: "menu.bookmarks.add") {
-            deleteBookmarks([bookmark])
+            deleteBookmarks([bookmark], target: target)
         }
         .pageContextMenu(score: document, page: bookmark.startPage, in: app) {
-            if !isEditing { actions(for: [bookmark]) }
+            if !isEditing { actions(for: [bookmark], target: target) }
         }
     }
 
@@ -454,15 +465,13 @@ struct BookmarksMenu: View {
     @ViewBuilder
     private var bookmarkActions: some View {
         if let chosen = selection.completeSelection(in: bookmarks) {
-            actions(for: chosen)
+            actions(for: chosen, target: bookmarkTarget)
         }
     }
 
     @ViewBuilder
-    private func actions(for chosen: [PageBookmark]) -> some View {
+    private func actions(for chosen: [PageBookmark], target: BookmarkTarget?) -> some View {
         let entries = chosen.compactMap { library.entry(for: $0) }
-        let cloneDocument = tocDocument
-        let cloneLibrary = library.membership.activeID
         let available = !chosen.isEmpty && entries.count == chosen.count
         if chosen.count <= 1 {
             Section {
@@ -493,15 +502,14 @@ struct BookmarksMenu: View {
             Button("Copy", systemImage: "doc.on.doc") { ScoreClipboard.copy(entries, in: app) }
                 .disabled(!available)
             Button("Clone", systemImage: "plus.square.on.square") {
-                guard let cloneDocument, cloneDocument == tocDocument, cloneLibrary == library.membership.activeID,
-                      selectionIsCurrent(chosen) else { return }
+                guard let target, target == bookmarkTarget, selectionIsCurrent(chosen) else { return }
                 let collections = app.collections
                 Task {
-                    do { try await collections.cloneBookmarks(chosen, for: cloneDocument, activeID: cloneLibrary) }
+                    do { try await collections.cloneBookmarks(chosen, for: target.document, activeID: target.activeID) }
                     catch { app.errorMessage = error.localizedDescription }
                 }
             }
-            .disabled(chosen.isEmpty || cloneDocument == nil)
+            .disabled(chosen.isEmpty || target == nil)
         }
         Section {
             if let recent = app.recentSetlist {
@@ -514,7 +522,7 @@ struct BookmarksMenu: View {
                 .disabled(!available)
         }
         Section {
-            PanelDeleteMenu { deleteBookmarks(chosen) }
+            PanelDeleteMenu { deleteBookmarks(chosen, target: target) }
                 .disabled(chosen.isEmpty || Restrictions.preventsDeleting)
         }
     }
@@ -597,12 +605,16 @@ struct BookmarksMenu: View {
         Task { await app.toggleFlag(on: document, page: page) }
     }
 
-    private func deleteBookmarks(_ doomed: [PageBookmark]) {
+    private func deleteBookmarks(_ doomed: [PageBookmark], target: BookmarkTarget?) {
         guard !Restrictions.preventsDeleting, !doomed.isEmpty else { return }
+        guard let target, target == bookmarkTarget, selectionIsCurrent(doomed) else {
+            app.errorMessage = CollectionsStore.BookmarkError.stale.localizedDescription
+            return
+        }
         let collections = app.collections
         Task {
             do {
-                try await collections.deleteBookmarks(doomed)
+                try await collections.deleteBookmarks(doomed, for: target.document, activeID: target.activeID)
                 selection.subtract(doomed.compactMap(\.id))
             } catch { app.errorMessage = error.localizedDescription }
         }

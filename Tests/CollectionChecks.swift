@@ -566,11 +566,27 @@ private func checkBookmarkWrites(in db: DatabaseQueue) async throws {
         preconditionFailure("Overwrote a newer edit")
     } catch CollectionsStore.BookmarkError.stale {}
     do {
-        try await store.deleteBookmarks(original)
+        try await store.deleteBookmarks(original, for: document(2), activeID: nil)
         preconditionFailure("Deleted a newer edit")
     } catch CollectionsStore.BookmarkError.stale {}
     let updated = try await bookmarks()
     precondition(updated.count == 2 && updated[1].title == "Edited" && updated[1].endPage == 4)
+    func rejectDeletion(_ rows: [PageBookmark], parent: Int64 = 2) async throws {
+        do {
+            try await store.deleteBookmarks(rows, for: document(parent), activeID: nil)
+            preconditionFailure("Accepted a stale bookmark deletion")
+        } catch CollectionsStore.BookmarkError.stale {}
+        let remaining = try await bookmarks()
+        let occurrences = try await members()
+        precondition(remaining == updated && occurrences == [2, 5, 6, 6])
+    }
+    try await rejectDeletion([updated[0], updated[0]])
+    try await rejectDeletion(updated, parent: 1)
+    try await db.write { try $0.execute(sql: "UPDATE score SET sha256 = 'replacement' WHERE id = 2") }
+    try await rejectDeletion(updated)
+    try await db.write { try $0.execute(sql: "UPDATE score SET sha256 = 'current', addedAt = '2026-01-01' WHERE id = 2") }
+    try await rejectDeletion(updated)
+    try await db.write { try $0.execute(sql: "UPDATE score SET addedAt = '1970-01-01' WHERE id = 2") }
     try await db.write { try $0.execute(sql: "UPDATE score SET pageCount = 0 WHERE id = 6") }
     do {
         try await store.append(scoreIDs: [5, 6], to: allLibraries(list))
@@ -593,7 +609,10 @@ private func checkBookmarkWrites(in db: DatabaseQueue) async throws {
     }
     precondition(copied.map(\.scoreID) == rows.map(\.scoreID))
     precondition(Set(copied.compactMap(\.id)).isDisjoint(with: rows.compactMap(\.id)))
-    try await store.deleteBookmarks([updated[1]])
+    // Neither the virtual row nor its parent currently has a readable page.
+    try await db.write { try $0.execute(sql: "UPDATE score SET pageCount = 0 WHERE id = 2") }
+    try await store.deleteBookmarks([updated[1]], for: document(2), activeID: nil)
+    try await db.write { try $0.execute(sql: "UPDATE score SET pageCount = 5 WHERE id = 2") }
     let surviving = try await members()
     precondition(surviving == [2, 5])
     print("PASS: bookmark parents, range, stale save and delete, scoped setlist cascades")

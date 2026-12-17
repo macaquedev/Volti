@@ -519,12 +519,18 @@ struct CollectionsStore: Sendable {
                                        addedAt: document.addedAt).count
     }
 
-    static func validateBookmarkClones(_ bookmarks: [PageBookmark], for document: AnnotationDocument,
-                                       activeID: Int64?, in db: Database) throws {
+    private static func bookmarkSelection(_ bookmarks: [PageBookmark], for document: AnnotationDocument,
+                                          activeID: Int64?, in db: Database) throws -> [Int64] {
         guard try activeLibraryID(in: db) == activeID,
               bookmarks.allSatisfy({ $0.scoreID == document.scoreID }) else { throw BookmarkError.stale }
         let ids = try currentBookmarkIDs(bookmarks, in: db)
         guard Set(ids).count == ids.count else { throw BookmarkError.stale }
+        return ids
+    }
+
+    static func validateBookmarkClones(_ bookmarks: [PageBookmark], for document: AnnotationDocument,
+                                       activeID: Int64?, in db: Database) throws {
+        let ids = try bookmarkSelection(bookmarks, for: document, activeID: activeID, in: db)
         let count = try bookmarkPageCount(for: document, editing: ids, in: db)
         for bookmark in bookmarks { try checkBookmarkRange(bookmark, pageCount: count) }
     }
@@ -595,14 +601,18 @@ struct CollectionsStore: Sendable {
         }
     }
 
-    func deleteBookmarks(_ bookmarks: [PageBookmark]) async throws {
+    func deleteBookmarks(_ bookmarks: [PageBookmark], for document: AnnotationDocument, activeID: Int64?) async throws {
+        guard !bookmarks.isEmpty else { return }
         try await dbQueue.write { db in
-            // Deletion also removes the virtual score and its setlist occurrences.
-            let ids = try Self.currentBookmarkIDs(bookmarks, in: db)
-            for (scoreID, rows) in Dictionary(grouping: bookmarks, by: \.scoreID) {
-                _ = try Self.checkBookmarkParent(scoreID, editing: rows.compactMap(\.id), in: db)
+            let ids = try Self.bookmarkSelection(bookmarks, for: document, activeID: activeID, in: db)
+            // A shortened document can still own dormant bookmarks. Check the
+            // physical generation and exact access without requiring readable pages.
+            let parent = Score.available.filter(Column("id") == document.scoreID && Column("sha256") == document.sha256)
+            guard try Date.fetchOne(db, parent.select(Column("addedAt"))) == document.addedAt else {
+                throw BookmarkError.stale
             }
-            _ = try PageBookmark.deleteAll(db, keys: ids)
+            try Self.requireBookmarkAccess(to: document.scoreID, editing: ids, in: db)
+            guard try PageBookmark.deleteAll(db, keys: ids) == ids.count else { throw BookmarkError.stale }
         }
     }
 

@@ -85,6 +85,10 @@ private func checkIndexVisibility(in queue: DatabaseQueue, parent: Score, docume
         try await store.cloneBookmarks([marks[3]], for: document, activeID: nil)
         preconditionFailure("Cloned after switching libraries")
     } catch CollectionsStore.BookmarkError.stale {}
+    do {
+        try await store.deleteBookmarks([marks[3]], for: document, activeID: nil)
+        preconditionFailure("Deleted a still-visible Item after switching libraries")
+    } catch CollectionsStore.BookmarkError.stale {}
     for selection in [[marks[3], marks[4]], [marks[0]]] {
         do {
             try await store.cloneBookmarks(selection, for: document, activeID: named.id)
@@ -92,7 +96,7 @@ private func checkIndexVisibility(in queue: DatabaseQueue, parent: Score, docume
         } catch CollectionsStore.BookmarkError.stale {}
     }
     do {
-        try await store.deleteBookmarks([marks[3], marks[4]])
+        try await store.deleteBookmarks([marks[3], marks[4]], for: document, activeID: named.id)
         preconditionFailure("A stale mixed selection deleted a hidden Page")
     } catch CollectionsStore.BookmarkError.stale {}
     do {
@@ -108,7 +112,7 @@ private func checkIndexVisibility(in queue: DatabaseQueue, parent: Score, docume
         try await library.moveToTrash([entries[4], original[1]])
         preconditionFailure("All Scores deleted a hidden sibling and its setlist occurrences")
     } catch CollectionsStore.BookmarkError.stale {}
-    try await store.deleteBookmarks([marks[3]])
+    try await store.deleteBookmarks([marks[3]], for: document, activeID: named.id)
     try await queue.read { db in
         let kept = try Score.order(Column("id")).fetchAll(db)
         let remaining = try SetlistItem.order(Column("position")).fetchAll(db)
@@ -184,7 +188,7 @@ private func checkBookmarkClones() async throws {
         try db.checkForeignKeys()
     }
     try await checkCloneSequence(store, document, source: marks[0])
-    try await store.deleteBookmarks([marks[1]])
+    try await store.deleteBookmarks([marks[1]], for: document, activeID: nil)
     try await reject(marks)
     print("PASS: atomic bookmark clones, stale parent, range, renamed and removed sources")
 }
@@ -232,7 +236,7 @@ private func checkCloneSequence(_ store: CollectionsStore, _ document: Annotatio
         }
         try db.checkForeignKeys()
     }
-    try await store.deleteBookmarks([second])
+    try await store.deleteBookmarks([second], for: document, activeID: nil)
     try await clone([third, source])
     try await store.saveBookmark(nil, for: document, title: "Allegro 23", startPage: 1, endPage: nil)
     try await clone([latest()])
