@@ -13,7 +13,7 @@ struct ShareSheet: View {
     @State private var copyNotice: UUID?
     @State private var failure: String?
 
-    private let size = CGSize(width: 134, height: 175)
+    private let size = CGSize(width: 133, height: 174)
     private var actionTitle: String { printing ? "Print" : "Share" }
 
     private var formats: [ShareFormat] {
@@ -40,7 +40,7 @@ struct ShareSheet: View {
                         ForEach(formats, id: \.self) { format in card(format) }
                     }
                     .padding(.horizontal, 6)
-                    .padding(.top, 32)
+                    .padding(.top, 33)
                 }
             }
             .cardPage(background: Theme.panel.shareBackground)
@@ -82,7 +82,7 @@ struct ShareSheet: View {
                 }
                 .background(Theme.panel.selectedRow, in: Capsule())
                 Spacer()
-                CircleIconButton(symbol: "xmark", label: "Close", fill: Theme.panel.selectedRow, action: close)
+                CircleIconButton(symbol: "xmark", label: "Close", iconSize: 22, fill: Theme.panel.selectedRow, action: close)
                     .accessibilityIdentifier("menu.tool.close")
             }
             if copyNotice != nil {
@@ -120,8 +120,7 @@ struct ShareSheet: View {
                     Button { options = format } label: {
                         Image(systemName: "ellipsis.circle")
                             .font(.system(size: 32, weight: .regular))
-                            .foregroundStyle(Theme.panel.accent)
-                            .environment(\.colorScheme, .light)
+                            .foregroundStyle(Theme.accent.onPaper)
                             .frame(width: 44, height: 44)
                             .background(Theme.page.paper, in: Circle())
                             .shadow(color: Theme.shadow.opacity(0.18), radius: 4)
@@ -132,7 +131,7 @@ struct ShareSheet: View {
                     .accessibilityIdentifier(format.id + ".options")
                 }
             }
-            Text(format.rawValue).font(.system(size: 14)).lineLimit(1).minimumScaleFactor(0.8)
+            Text(format.rawValue).font(.system(size: 14, weight: .medium)).lineLimit(1).minimumScaleFactor(0.8)
         }
     }
 
@@ -160,9 +159,8 @@ struct ShareSheet: View {
 
     private func symbol(_ symbol: String) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 66, weight: .regular, design: .rounded))
-            .foregroundStyle(Theme.panel.accent.opacity(0.5))
-            .environment(\.colorScheme, .light)
+            .font(.system(size: 67, weight: .light, design: .rounded))
+            .foregroundStyle(Theme.accent.onPaper.opacity(0.5))
     }
 
     private var coverScore: Score? {
@@ -219,9 +217,9 @@ struct ShareSheet: View {
     private func mode(_ print: Bool, symbol: String) -> some View {
         Button { printing = print } label: {
             Image(systemName: symbol)
-                .font(.system(size: 18))
+                .font(.system(size: 17))
                 .frame(width: 44, height: 44)
-                .background(printing == print ? Theme.panel.card : .clear, in: Circle().inset(by: 3))
+                .background(printing == print ? Theme.panel.card : .clear, in: Circle().inset(by: 4))
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)

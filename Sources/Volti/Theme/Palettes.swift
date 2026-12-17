@@ -21,6 +21,8 @@ struct AccentPalette: Sendable {
     let chrome: Color
     /// Selections, buttons and icons inside panels and sidebars.
     let panel: Color
+    /// Share actions sit over a white thumbnail even with a dark interface.
+    let onPaper: Color
     /// Metronome, tuner and pitch pipe.
     let utility: Color
     /// Annotation bar and layers.
@@ -36,12 +38,14 @@ struct AccentPalette: Sendable {
             chrome: Color(red: 0.12, green: 0.64, blue: 0.78),
             panel: .adaptive(dark: night ?? UIColor(red: 26.0 / 255, green: 184.0 / 255, blue: 229.0 / 255, alpha: 1),
                              light: day),
+            onPaper: light == ThemeTints.defaultLight
+                ? Color(red: 0, green: 120.0 / 255, blue: 165.0 / 255) : Color(uiColor: day),
             utility: .adaptive(dark: night ?? UIColor(red: 0.31, green: 0.69, blue: 0.89, alpha: 1), light: day),
             annotation: Color(red: 0, green: 157.0 / 255, blue: 202.0 / 255))
     }
 
     static func uniform(_ colour: Color) -> AccentPalette {
-        AccentPalette(chrome: colour, panel: colour, utility: colour, annotation: colour)
+        AccentPalette(chrome: colour, panel: colour, onPaper: colour, utility: colour, annotation: colour)
     }
 }
 
