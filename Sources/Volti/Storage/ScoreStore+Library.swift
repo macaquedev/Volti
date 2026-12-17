@@ -281,8 +281,68 @@ extension ScoreStore {
         }
     }
 
-    func deleteFlags(ids: [Int64]) throws {
-        try dbQueue.write { db in _ = try PageFlag.deleteAll(db, keys: ids) }
+    enum FlagError: LocalizedError {
+        case stale
+        var errorDescription: String? { "The flags or library changed. Select the flags again." }
+    }
+
+    /// Capture the actual flags and document generations when the user requests
+    /// deletion. A pending confirmation must not be retargeted by a library refresh.
+    struct FlagDeletion: Sendable {
+        let flags: [PageFlag]
+        let activeID: Int64?
+        private let documents: [Int64: AnnotationDocument]
+
+        init(_ flags: [PageFlag], activeID: Int64?, scoresByID: [Int64: Score]) {
+            self.flags = flags
+            self.activeID = activeID
+            var documents: [Int64: AnnotationDocument] = [:]
+            for id in Set(flags.map(\.scoreID)) {
+                guard let score = scoresByID[id], score.id == id, !score.isBookmark else { continue }
+                documents[id] = AnnotationDocument(scoreID: id, sha256: score.sha256, addedAt: score.addedAt)
+            }
+            self.documents = documents
+        }
+
+        fileprivate func validateParents(_ ids: Set<Int64>, in db: Database) throws {
+            let parents = Score.available.filter(ids.contains(Column("id")))
+                .select(Column("id"), Column("sha256"), Column("addedAt"))
+            let rows = try Row.fetchAll(db, parents)
+            guard rows.count == ids.count else { throw FlagError.stale }
+            for row in rows {
+                let id: Int64 = row["id"]
+                let live = AnnotationDocument(scoreID: id, sha256: row["sha256"], addedAt: row["addedAt"])
+                guard documents[id] == live else { throw FlagError.stale }
+            }
+            guard let activeID else { return }
+            // Match LibraryModel.visible. A live child assignment exposes the
+            // physical document's flags, without granting access to its siblings.
+            let visible = Score.availableEntries
+                .filter(ids.contains(Column("id")) || ids.contains(Column("parentScoreID")))
+                .filter(sql: "id IN (SELECT itemID FROM library_score WHERE libraryID = ?)", arguments: [activeID])
+                .select(sql: "COALESCE(parentScoreID, id)")
+            guard try Set(Int64.fetchAll(db, visible)) == ids else { throw FlagError.stale }
+        }
+    }
+
+    func deleteFlags(_ request: FlagDeletion) throws {
+        let flags = request.flags
+        guard !flags.isEmpty else { return }
+        guard Set(flags.compactMap(\.id)).count == flags.count else { throw FlagError.stale }
+        try dbQueue.write { db in
+            do { try CollectionsStore.requireActiveLibrary(request.activeID, in: db) }
+            catch CollectionsStore.ItemError.stale { throw FlagError.stale }
+            // Each parent may bind twice, plus the library and page count.
+            let width = max(1, (db.maximumStatementArgumentCount - 2) / 2)
+            for start in stride(from: 0, to: flags.count, by: width) {
+                let batch = flags[start...].prefix(width)
+                let ids = batch.compactMap(\.id)
+                let current = try PageFlag.fetchAll(db, keys: ids)
+                guard Set(current) == Set(batch) else { throw FlagError.stale }
+                try request.validateParents(Set(batch.map(\.scoreID)), in: db)
+                guard try PageFlag.deleteAll(db, keys: ids) == ids.count else { throw FlagError.stale }
+            }
+        }
     }
 }
 

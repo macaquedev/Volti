@@ -10,7 +10,7 @@ struct BookmarksMenu: View {
     @State private var findRevealed = false
     @AppStorage("bookmarks.allFlags") private var allFlags = false
     @AppStorage("setting.itemMetadata") private var itemMetadata = RowMetadata.items
-    @State private var pendingFlagDeletion: [PageFlag] = []
+    @State private var pendingFlagDeletion: ScoreStore.FlagDeletion?
     @State private var isEditing = false
     @State private var selection = ScoreSelection()
     @State private var toc: (document: AnnotationDocument, entries: [TocEntry])?
@@ -135,9 +135,9 @@ struct BookmarksMenu: View {
             .allowsHitTesting(false)
         }
         .confirmationDialog("Clear Flags", isPresented: Binding(
-            get: { !pendingFlagDeletion.isEmpty }, set: { if !$0 { pendingFlagDeletion = [] } }
+            get: { pendingFlagDeletion != nil }, set: { if !$0 { pendingFlagDeletion = nil } }
         ), titleVisibility: .visible, presenting: pendingFlagDeletion) { doomed in
-            Button("Remove \(doomed.count) Flags", role: .destructive) { deleteFlags(doomed) }
+            Button("Remove \(doomed.flags.count) Flags", role: .destructive) { deleteFlags(doomed) }
             Button("Cancel", role: .cancel) {}
         }
         .onChange(of: isEditing) { if !isEditing { selection = ScoreSelection() } }
@@ -377,7 +377,8 @@ struct BookmarksMenu: View {
         .padding(.trailing, 20)
         .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] - 20 }
         .swipeActions(edge: .trailing) {
-            Button { deleteFlags([flag]) } label: {
+            let request = flagDeletion([flag])
+            Button { deleteFlags(request) } label: {
                 PanelActionLabel("Unflag Page", systemImage: "flag.slash")
             }
             .tint(Theme.panel.removeAction)
@@ -441,7 +442,7 @@ struct BookmarksMenu: View {
         if state.segment == .flags {
             Section {
                 Button("Delete", systemImage: "trash", role: .destructive) {
-                    if let chosen = selection.completeSelection(in: flags) { deleteFlags(chosen) }
+                    if let chosen = selection.completeSelection(in: flags) { deleteFlags(flagDeletion(chosen)) }
                 }
                 .disabled(selection.isEmpty)
             }
@@ -546,7 +547,7 @@ struct BookmarksMenu: View {
                         .disabled(model == nil)
                     if state.segment == .flags {
                         GlassIcon(symbol: "trash", label: "Clear Flags", identifier: "menu.bookmarks.clearFlags") {
-                            pendingFlagDeletion = flags
+                            pendingFlagDeletion = flagDeletion(flags)
                         }
                         .disabled(flags.isEmpty)
                     } else {
@@ -607,13 +608,17 @@ struct BookmarksMenu: View {
         }
     }
 
-    private func deleteFlags(_ doomed: [PageFlag]) {
-        let ids = doomed.compactMap(\.id)
-        selection.subtract(ids)
+    private func flagDeletion(_ flags: [PageFlag]) -> ScoreStore.FlagDeletion {
+        .init(flags, activeID: library.membership.activeID, scoresByID: library.scoresByID)
+    }
+
+    private func deleteFlags(_ request: ScoreStore.FlagDeletion) {
         let store = app.store
         Task {
-            do { try await store.deleteFlags(ids: ids) }
-            catch { app.errorMessage = error.localizedDescription }
+            do {
+                try await store.deleteFlags(request)
+                selection.subtract(request.flags.compactMap(\.id))
+            } catch { app.errorMessage = error.localizedDescription }
         }
     }
 

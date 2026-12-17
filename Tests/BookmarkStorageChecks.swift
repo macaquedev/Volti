@@ -240,7 +240,104 @@ private func checkCloneSequence(_ store: CollectionsStore, _ document: Annotatio
     precondition(titles.suffix(4) == ["Item 10", "Item 2", "Allegro 23", "Allegro 24"])
 }
 
+private func checkFlagDeletionScope() async throws {
+    let queue = try DatabaseQueue()
+    try AppDatabase.migrator.migrate(queue)
+    let store = ScoreStore(dbQueue: queue, documentsURL: FileManager.default.temporaryDirectory)
+    try await queue.write { db in
+        try db.execute(sql: """
+            INSERT INTO scoreLibrary(id, title, position) VALUES(1, 'Parts', 0);
+            INSERT INTO activeLibrary VALUES(1, 1);
+            INSERT INTO score(id, filename, title, pageCount, addedAt, sha256, fileSize, modifiedAt)
+            VALUES(1, 'A.pdf', 'A', 2, CURRENT_TIMESTAMP, 'a', 1, CURRENT_TIMESTAMP),
+                  (2, 'B.pdf', 'B', 2, CURRENT_TIMESTAMP, 'b', 1, CURRENT_TIMESTAMP);
+            """)
+    }
+    let library = try await queue.read { try ScoreLibrary.fetchOne($0, key: 1)! }
+    let scores = try await queue.read { try Score.available.order(Column("id")).fetchAll($0) }
+    for score in scores { try await store.toggleFlag(on: score, page: 0) }
+    let flags = try await queue.read { try PageFlag.order(Column("id")).fetchAll($0) }
+    precondition(flags.count == 2)
+    let byID = Dictionary(uniqueKeysWithValues: scores.map { ($0.id!, $0) })
+    func snapshot(_ rows: [PageFlag]) -> ScoreStore.FlagDeletion {
+        .init(rows, activeID: library.id, scoresByID: byID)
+    }
+    func allFlags() async throws -> [PageFlag] {
+        try await queue.read { try PageFlag.order(Column("id")).fetchAll($0) }
+    }
+    func reject(_ request: ScoreStore.FlagDeletion) async throws {
+        let before = try await allFlags()
+        do {
+            try await store.deleteFlags(request)
+            preconditionFailure("Accepted a stale flag selection")
+        } catch ScoreStore.FlagError.stale {}
+        let after = try await allFlags()
+        precondition(after == before)
+    }
+    func execute(_ sql: String) async throws {
+        try await queue.write { try $0.execute(sql: sql) }
+    }
+
+    let original = snapshot(flags)
+    try await reject(snapshot([flags[0], flags[0]]))
+    try await store.setMembership(in: library, scores: [scores[1]], included: false)
+    let membership = try await queue.read { try LibrarySnapshot.load($0) }
+    precondition(membership.activeID == 1 && membership.scores[1] == [1])
+    try await reject(original)
+    try await store.setMembership(in: library, scores: [scores[1]], included: true)
+
+    // Both flags are still visible in a different active library.
+    try await execute("""
+        INSERT INTO scoreLibrary VALUES(2, 'Other', 1);
+        INSERT INTO library_score VALUES(2, 1), (2, 2);
+        UPDATE activeLibrary SET libraryID = 2;
+        """)
+    try await reject(original)
+    try await execute("UPDATE activeLibrary SET libraryID = 1")
+
+    // Simulate a replaced row with the same primary key, then a changed
+    // document generation with its original flag rows still intact.
+    try await execute("UPDATE pageFlag SET page = 1 WHERE scoreID = 2")
+    try await reject(original)
+    try await execute("UPDATE pageFlag SET page = 0 WHERE scoreID = 2; UPDATE score SET sha256 = 'new' WHERE id = 2")
+    try await reject(original)
+    try await execute("UPDATE score SET sha256 = 'b' WHERE id = 2")
+    try await store.toggleFlag(on: scores[1], page: 0)
+    try await store.toggleFlag(on: scores[1], page: 0)
+    let current = try await allFlags()
+    precondition(current.count == 2 && current[1].id != flags[1].id)
+    try await reject(original)
+
+    // Only a live Item can expose the hidden parent's flags.
+    try await execute("""
+        INSERT INTO pageBookmark(scoreID, title, startPage, endPage, createdAt)
+        VALUES(2, 'Item', 0, 1, CURRENT_TIMESTAMP);
+        DELETE FROM library_score WHERE libraryID = 1 AND itemID = 2;
+        UPDATE score SET pageCount = 1 WHERE id = 2;
+        """)
+    try await reject(snapshot(current))
+    try await execute("""
+        UPDATE score SET pageCount = 2 WHERE id = 2;
+        INSERT INTO setlist(id, title, createdAt) VALUES(1, 'Music', CURRENT_TIMESTAMP);
+        INSERT INTO setlistItem(setlistID, scoreID, position) VALUES(1, 1, 0), (1, 2, 1);
+        """)
+    let request = snapshot(current)
+    let items = try await queue.read { try SetlistItem.order(Column("id")).fetchAll($0) }
+    try await store.toggleFlag(on: scores[0], page: 1)
+    try await store.deleteFlags(request)
+    let remaining = try await allFlags()
+    precondition(remaining.count == 1 && remaining[0].scoreID == 1 && remaining[0].page == 1)
+    let retained = try await queue.read { try SetlistItem.order(Column("id")).fetchAll($0) }
+    precondition(items.count == 2 && retained == items)
+    try await execute("DELETE FROM activeLibrary")
+    try await store.deleteFlags(.init(remaining, activeID: nil, scoresByID: byID))
+    let cleared = try await allFlags()
+    precondition(cleared.isEmpty)
+    print("PASS: atomic flag deletion, scope, row and document identity, dormant and live child access")
+}
+
 func checkBookmarkStorage() async throws {
+    try await checkFlagDeletionScope()
     try await checkBookmarkClones()
     try await checkIndexMetadata()
     let queue = try DatabaseQueue()
