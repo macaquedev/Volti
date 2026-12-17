@@ -14,6 +14,24 @@ struct MenuChoice<Value: Hashable>: View {
     }
 }
 
+struct FiltersMenuSection: View {
+    let isActive: Bool
+    let identifier: String
+    let open: () -> Void
+    let reset: () -> Void
+
+    var body: some View {
+        Section("Filters") {
+            Button(isActive ? "Edit" : "Filters",
+                   systemImage: isActive ? "ellipsis" : "line.3.horizontal.decrease.circle", action: open)
+                .accessibilityIdentifier(identifier)
+            if isActive {
+                Button("Reset", systemImage: "xmark.square", role: .destructive, action: reset)
+            }
+        }
+    }
+}
+
 struct LayoutMenuSection: View {
     @Binding var selection: ScoreLayout
 

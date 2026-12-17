@@ -1,4 +1,4 @@
-import SwiftUI
+import Foundation
 
 struct IndexedSection<Row: Identifiable>: Identifiable {
     let letter: String
@@ -7,19 +7,14 @@ struct IndexedSection<Row: Identifiable>: Identifiable {
 }
 
 enum SectionBuilder {
-    static func sections(from scores: [Score]) -> [IndexedSection<Score>] {
-        var order: [String] = []
-        var grouped: [String: [Score]] = [:]
-        for score in scores {
-            let letter = SortKey.sectionLetter(score.title)
-            if grouped[letter] == nil { order.append(letter) }
-            grouped[letter, default: []].append(score)
-        }
-        let letters = order.sorted { lhs, rhs in
-            if lhs == "#" { return true }
-            if rhs == "#" { return false }
-            return lhs < rhs
-        }
-        return letters.map { IndexedSection(letter: $0, rows: grouped[$0] ?? []) }
+    static func sections(
+        from scores: [Score], ignoreArticles: Bool
+    ) -> [IndexedSection<Score>] {
+        Dictionary(grouping: scores) { SortKey.sectionLetter($0.title, ignoreArticles: ignoreArticles) }
+            .map { IndexedSection(letter: $0.key, rows: $0.value) }
+            .sorted { lhs, rhs in
+                if rhs.letter == "#" { return false }
+                return lhs.letter == "#" || lhs.letter < rhs.letter
+            }
     }
 }

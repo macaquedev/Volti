@@ -4,35 +4,32 @@ import SwiftUI
 struct MenuOverlay: View {
     @Environment(AppModel.self) private var app
     @Environment(ShellModel.self) private var shell
+    let presentation: (ToolbarMenu?) -> MenuPresentation
     @State private var shownMenu: ToolbarMenu?
     private static let toolsWidth: CGFloat = 240
 
     var body: some View {
         ZStack {
-            if showsScrim {
-                Theme.panel.scrim
-                    .ignoresSafeArea()
-                    .onTapGesture { shell.dismissMenu() }
-                    .accessibilityLabel("Close menu")
-                    .accessibilityIdentifier("menu.dismiss")
+            switch presentation(shell.menu) {
+            case .sidebar:
+                sidebarMenus
+            case .floating:
+                floatingMenu
                     .transition(.opacity)
                     .zIndex(1)
-            }
-            if isLeftSidebar {
-                LeftSidebar(width: shell.panels.sidebarWidth) { leftContent }
-                    .ignoresSafeArea(.keyboard, edges: shell.panels.panel == nil ? [] : .bottom)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .transition(.offset(x: -shell.panels.sidebarWidth))
-                    .zIndex(1)
-            }
-            if shell.menu == .tools {
-                ToolsMenu()
-                    .frame(width: Self.toolsWidth)
-                    .frame(maxHeight: .infinity)
-                    .background(Theme.panel.toolsSidebar.ignoresSafeArea())
+            case .fullscreen:
+                leftContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.panel.sidebar.ignoresSafeArea())
+                    .overlayPreferenceValue(FullscreenMenuActions.self) { actions in
+                        actions
+                            .padding(.trailing, 10)
+                            .padding(.bottom, 5)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    }
+                    .environment(\.menuPresentation, .fullscreen)
                     .panelSurface()
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .transition(.offset(x: Self.toolsWidth))
+                    .transition(.move(edge: .bottom))
                     .zIndex(1)
             }
             if shell.menu == .search {
@@ -47,19 +44,94 @@ struct MenuOverlay: View {
         .task { await app.performLibraryHousekeeping() }
     }
 
-    private var isLeftSidebar: Bool {
-        switch shell.menu {
-        case .scores, .bookmarks, .setlists: true
-        default: false
+    @ViewBuilder
+    private var sidebarMenus: some View {
+        if showsScrim {
+            Theme.panel.lightScrim
+                .ignoresSafeArea()
+                .onTapGesture { shell.dismissMenu() }
+                .accessibilityLabel("Close menu")
+                .accessibilityIdentifier("menu.dismiss")
+                .transition(.opacity)
+                .zIndex(1)
+        }
+        if shell.menus.sidebar != nil {
+            sidebar
+                .ignoresSafeArea(.keyboard, edges: shell.panels.isPresented ? .bottom : [])
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .transition(.offset(x: -sidebarWidth))
+                .zIndex(shell.panels.usesDock ? 0 : 1)
+        }
+        if shell.menu == .tools {
+            ToolsMenu()
+                .frame(width: Self.toolsWidth)
+                .frame(maxHeight: .infinity)
+                .background(Theme.panel.toolsSidebar.ignoresSafeArea())
+                .panelSurface()
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .transition(.offset(x: Self.toolsWidth))
+                .zIndex(1)
+        }
+    }
+
+    private var floatingMenu: some View {
+        let tools = shell.menu == .tools
+        let inset = TitleBarMetrics.edgeInset
+        let top = TitleBarMetrics.topInset + TitleBarMetrics.height + 16
+        let preferred = tools ? CGSize(width: Self.toolsWidth, height: ToolsMenu.floatingHeight)
+                              : CGSize(width: SidebarLayout.standard, height: 900)
+        return GeometryReader { proxy in
+            let size = MenuPresentation.floatingSize(preferred: preferred, available: proxy.size, top: top, inset: inset)
+            ZStack(alignment: tools ? .topTrailing : .topLeading) {
+                // Only the paper below the toolbar dismisses the menu. Other
+                // toolbar buttons can still switch directly to another card.
+                Color.clear
+                    .ignoresSafeArea(.container, edges: .bottom)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        shell.dismissMenu()
+                        withAnimation(Motion.chrome) { shell.controlsVisible = false }
+                    }
+                    .accessibilityLabel("Close menu")
+                    .accessibilityIdentifier("menu.dismiss")
+                Group {
+                    if tools { ToolsMenu(floating: true) }
+                    else { leftContent }
+                }
+                .frame(width: size.width, height: size.height)
+                .background(tools ? Color(uiColor: .tertiarySystemGroupedBackground) : Theme.panel.metadataBackground)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .shadow(color: .black.opacity(0.24), radius: 40, y: 12)
+                .padding(.horizontal, inset)
+                .environment(\.menuPresentation, .floating)
+                .panelSurface()
+            }
+            .padding(.top, top)
+        }
+        .ignoresSafeArea(.keyboard, edges: shell.panels.isPresented ? .bottom : [])
+    }
+
+    private var sidebarWidth: CGFloat {
+        app.isSecondaryWindow ? min(shell.panels.windowWidth, LibraryIndex.width + 376) : shell.panels.sidebarWidth
+    }
+
+    @ViewBuilder
+    private var sidebar: some View {
+        if app.isSecondaryWindow {
+            SecondaryLibrary(width: sidebarWidth) { leftContent }
+                .panelSurface()
+        } else {
+            LeftSidebar(width: sidebarWidth) { leftContent }
         }
     }
 
     private var showsScrim: Bool {
-        (isLeftSidebar && !shell.panels.sidebarDocked) || shell.menu == .tools
+        (shell.menus.sidebar != nil && !shell.panels.usesDock) || shell.menu == .tools
     }
 
     private var menuAnimation: Animation {
-        switch (shownMenu, shell.menu) {
+        if presentation(shell.menu ?? shownMenu) == .fullscreen { return Motion.sheet(opening: shell.menu != nil) }
+        return switch (shownMenu, shell.menu) {
         case (_, .search): Motion.sheetOpen
         case (.search, _): Motion.sheetClose
         case (_, nil): Motion.sidebarClose
@@ -69,7 +141,7 @@ struct MenuOverlay: View {
 
     @ViewBuilder
     private var leftContent: some View {
-        switch shell.menu {
+        switch shell.menus.sidebar {
         case .bookmarks: BookmarksMenu()
         case .setlists: SetlistsMenu()
         default: ScoresMenu()
@@ -105,17 +177,9 @@ extension AppModel {
 struct DockedSidebarInset: ViewModifier {
     @Environment(ShellModel.self) private var shell
 
-    private var inset: CGFloat {
-        switch shell.menu {
-        case .scores, .bookmarks, .setlists: shell.panels.sidebarDocked ? shell.panels.sidebarWidth : 0
-        default: 0
-        }
-    }
+    let bottomInset: CGFloat
 
-    private var bottomInset: CGFloat {
-        if case .tool(.piano) = shell.panels.panel { return PianoTool.dockedHeight }
-        return 0
-    }
+    private var inset: CGFloat { shell.dockedWidth }
 
     func body(content: Content) -> some View {
         GeometryReader { proxy in

@@ -3,7 +3,8 @@ import SwiftUI
 struct PanelHost: View {
     @Environment(ShellModel.self) private var shell
     @Environment(LibraryModel.self) private var library
-    @State private var delivery: PDFDelivery?
+    @Environment(\.panelScheme) private var panelScheme
+    @State private var delivery: ShareDelivery?
 
     var body: some View {
         ZStack {
@@ -11,7 +12,10 @@ struct PanelHost: View {
                 Theme.panel.scrim
                     .ignoresSafeArea()
                     .onTapGesture {
+                        if case .metadata = panel { return }
                         if case .tool(.scan) = panel { return }
+                        if case .tool(.notes) = panel { return }
+                        if case .bookmark(let draft) = panel, draft.isSaving { return }
                         shell.dismissPanel()
                     }
                     .accessibilityHidden(true)
@@ -19,12 +23,28 @@ struct PanelHost: View {
             }
             if let panel = shell.panels.panel {
                 content(for: panel)
+                    .environment(\.colorScheme, panel.editorScheme ?? panelScheme)
                     .id(panel.id)
                     .zIndex(1)
                     .transition(.move(edge: .bottom))
             }
+            if let request = shell.panels.sharing {
+                Theme.panel.scrim
+                    .ignoresSafeArea()
+                    .onTapGesture { shell.dismissPanel() }
+                    .accessibilityHidden(true)
+                    .zIndex(2)
+                    .transition(.opacity)
+                ShareSheetFrame(abovePanel: shell.panels.panel != nil) {
+                    ShareSheet(source: request.source, delivery: $delivery, close: shell.dismissPanel,
+                               printing: request.printing)
+                }
+                .id(request.id)
+                .zIndex(3)
+                .transition(.move(edge: .bottom))
+            }
         }
-        .background(PDFDeliveryPresenter(delivery: $delivery))
+        .background(ShareDeliveryPresenter(delivery: $delivery))
     }
 
     @ViewBuilder
@@ -33,66 +53,71 @@ struct PanelHost: View {
         case .settings(let page):
             CenteredCard(width: 470, height: 843) { SettingsPanel(initialPage: page) }
                 .offset(y: -4)
+        case .libraries:
+            CenteredCard(width: 580, height: 660) { LibrariesPanel() }
         case .backups:
             CenteredCard(width: 580, height: 650) { BackupsPanel() }
         case .bookmark(let draft):
-            CenteredCard(width: 580, height: 650) { BookmarkCard(draft: draft) }
+            CenteredCard(width: 580, height: 660, respectsKeyboard: true) { BookmarkCard(draft: draft) }
+                .offset(y: -14.5)
         case .filters:
             CenteredCard(width: 580, height: 658) { SetlistFiltersCard(target: .scores) }
+        case .addToSetlist(let ids):
+            CenteredCard(width: 580, height: 660) { AddToSetlistCard(scoreIDs: ids) }
+                .ignoresSafeArea(.container)
         case .setlistFilters:
             CenteredCard(width: 580, height: 658) { SetlistFiltersCard(target: .setlistContents) }
+        case .reflow:
+            ReflowScreen()
+        case .tool(.notes):
+            NotesTool()
+                .ignoresSafeArea(.container)
         case .tool(.rearrange):
             RearrangeScreen()
-                .panelSurface()
         case .tool(.crop):
             CropScreen()
-                .panelSurface()
         case .tool(.links):
             LinksScreen()
-                .panelSurface()
         case .tool(.buttons):
             ButtonsScreen()
-                .panelSurface()
+        case .editButton(let button):
+            CenteredCard(width: 470, height: 874, respectsKeyboard: true) { ButtonsScreen(editing: button) }
+                .ignoresSafeArea(.container)
         case .tool(.dashboard):
             DashboardScreen()
-                .panelSurface()
-        case .share(let score):
-            ShareSheetFrame { ShareSheet(score: score, delivery: $delivery) }
         case .tool(.piano):
             PianoTool()
-                .panelSurface()
         case .tool(.scan):
             CenteredCard(width: 580, height: 700) { ScanTool().cardPage() }
         case .tool(.templates):
-            CenteredCard(width: 580, height: 656) { TemplatesTool().cardPage() }
+            CenteredCard(width: 580, height: 658) { TemplatesTool().cardPage() }
+                .ignoresSafeArea(.container)
         case .tool(.record):
             RecordTool()
-                .panelSurface()
         case .tool(let tool):
             CenteredCard(width: 580, height: 700) { ToolPanelView(tool: tool) }
         case .services:
             ServicesScreen()
-                .panelSurface()
         case .metadata(let ids, let tab):
             MetadataPanel(scores: ids.compactMap { library.score(id: $0) }, library: library, initialTab: tab)
                 .ignoresSafeArea(.container, edges: .bottom)
-                .panelSurface()
         }
     }
 }
 
 /// Bottom sheet inset from the screen edges, as forScore's share sheet.
 struct ShareSheetFrame<Content: View>: View {
+    let abovePanel: Bool
     @ViewBuilder let content: () -> Content
 
     var body: some View {
         GeometryReader { proxy in
             content()
                 .frame(maxWidth: .infinity)
-                .frame(height: proxy.size.height * 0.54 + 20)
+                .frame(height: proxy.size.height * 0.54 + (abovePanel ? 10 : 21))
                 .clipShape(RoundedRectangle(cornerRadius: 36, style: .continuous))
                 .padding(.horizontal, 44)
-                .padding(.bottom, 10)
+                .padding(.bottom, 7)
                 .frame(maxHeight: .infinity, alignment: .bottom)
         }
         .panelSurface()

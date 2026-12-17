@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Exercise presentation routing without a SwiftUI runtime or a device.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+src=Sources/Volti
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+{
+    cat <<'SWIFT'
+import Foundation
+enum ColorScheme { case light, dark }
+@MainActor enum Theme {
+    static var overlayScheme = ColorScheme.light
+    static var annotationBarScheme = ColorScheme.light
+}
+struct AnnotationModel { var isEditing = true; var showsLayers = false; var barAtBottom = false }
+struct BookmarkDraft { let id: UUID }
+struct PageButton { let id: Int64? }
+SWIFT
+    cat "$src/Shell/ToolbarMenu.swift"
+    echo
+    sed -n '/^enum SettingsPage:/,/^@MainActor/{ /^@MainActor/d; /func animation(/,/^    }/d; p; }' "$src/Menus/Common/PanelState.swift"
+    sed -n '/^extension Theme {/,/^}/p' "$src/Theme/Theme.swift"
+} >"$tmp/Routing.swift"
+swiftc -swift-version 6 "$tmp/Routing.swift" "$src/Menus/Common/MenuPresentation.swift" "$src/Settings/ViewingEnums.swift" \
+    "$src/Input/FaceGestureModels.swift" "$src/Reader/ViewingOptions.swift" Tests/StatusBarChecks.swift -o "$tmp/check"
+"$tmp/check"

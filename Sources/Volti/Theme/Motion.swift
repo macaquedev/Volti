@@ -47,7 +47,9 @@ enum Motion {
     static let layersPanel: Animation = .easeInOut(duration: 0.25)
     static let disclosure: Animation = .snappy
     static let reorder: Animation = .snappy
-    static let beatFlash: Animation = .easeOut(duration: 0.22)
+    static func beatFlash(tempo: Double) -> LinearKeyframe<Double> {
+        LinearKeyframe(0, duration: 60 / max(1, tempo), timingCurve: .easeInOut)
+    }
     static let metronomeFlash: Animation = .easeOut(duration: 0.18)
     static let tunerNeedle: Animation = .easeOut(duration: 0.12)
     static let pitchNote: Animation = .spring(duration: 0.3)
