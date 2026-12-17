@@ -7,6 +7,7 @@ src=Sources/Volti
 # Use the production draft, marker fields and time codec without SwiftUI or the database.
 {
     echo 'import Foundation'
+    sed -n '/^struct DocumentSnippet:/,/^}/p' "$src/Menus/Search/DocumentSearch.swift"
     sed -n '/^struct ReaderTapSequence {/,/^}/p' "$src/Reader/ReaderViewController.swift"
     sed '/^import GRDB/d; /^    mutating func didInsert/,$d; s/, FetchableRecord, MutablePersistableRecord//' "$src/Reader/PageButton.swift"
     echo '}'

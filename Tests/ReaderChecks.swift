@@ -327,7 +327,30 @@ struct ReaderChecks {
         precondition(!taps.accepts(10.01) && taps.accepts(10.2))
     }
 
+    private static func checkDocumentSnippets() {
+        func check(_ page: NSString, _ term: String, _ expected: String, backwards: Bool = false) {
+            let match = page.range(of: term, options: backwards ? .backwards : [])
+            let snippet = DocumentSnippet(page: page, match: match, fallback: "missing")
+            precondition(snippet.text == expected)
+            let text = AttributedString(snippet.text)
+            let focus = Range(Range(snippet.focus, in: snippet.text)!, in: text)!
+            precondition(String(text[focus].characters) == term)
+            precondition(snippet.focus == (expected as NSString).range(of: term, options: backwards ? .backwards : []))
+        }
+        let page = "Volti 4731 / Test study / 4\n4\nAndante · Lantern\n0OSQA4731DF14Music Test document" as NSString
+        check(page, "Test", "Volti 4731 / Test study / 4 4 Andante…")
+        check(page, "Andante", "… / Test study / 4 4 Andante · Lantern 0OSQA4731…")
+        check(page, "Test", "… 0OSQA4731DF14Music Test document", backwards: true)
+        check("Test study", "t", "Test study", backwards: true)
+        check("🎵 test\ntest", "test", "🎵 test test", backwards: true)
+        check("🎵1234567890123456789end", "end", "🎵1234567890123456789end")
+        let missing = DocumentSnippet(page: page, match: NSRange(location: NSNotFound, length: 1), fallback: "Test")
+        precondition(missing.text == "Test" && missing.focus == NSRange(location: 0, length: 4))
+        print("PDF snippets passed repeated occurrences, multiline context, page limits and Unicode checks")
+    }
+
     static func main() {
+        checkDocumentSnippets()
         checkTabHistory()
         checkReaderTaps()
         checkMIDIButton()

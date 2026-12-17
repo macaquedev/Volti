@@ -293,11 +293,12 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
         scrollRectToVisible(marker.convert(marker.bounds.insetBy(dx: -20, dy: -20), to: self), animated: true)
         marker.transform = rotation.scaledBy(x: 0.8, y: 0.8)
         marker.alpha = 0
-        UIView.animate(withDuration: 0.3, delay: 0.25, options: [.allowUserInteraction, .curveEaseOut]) {
+        UIView.animate(withDuration: 0.4, delay: 0.14, usingSpringWithDamping: 0.74,
+                       initialSpringVelocity: 0, options: .allowUserInteraction) {
             marker.transform = rotation
             marker.alpha = 1
         } completion: { _ in
-            UIView.animate(withDuration: 0.45, delay: 1.6, options: .allowUserInteraction) {
+            UIView.animate(withDuration: 4, delay: 4.4, options: [.allowUserInteraction, .curveEaseIn]) {
                 marker.alpha = 0
             } completion: { _ in
                 Task { @MainActor in marker.removeFromSuperview() }

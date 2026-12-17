@@ -3,18 +3,18 @@ import SwiftUI
 struct SearchPanel: View {
     @Environment(ShellModel.self) private var shell
     @Environment(TabsModel.self) private var tabs
+    @State private var query = ""
     @FocusState private var isFocused: Bool
 
     var body: some View {
-        @Bindable var shell = shell
         VStack(spacing: 0) {
             header
-            FindField(text: $shell.searchQuery, prompt: "Search", identifier: "menu.search.field",
+            FindField(text: $query, prompt: "Search", identifier: "menu.search.field",
                       focus: $isFocused, capitalization: .sentences, glass: true)
                 .padding(.horizontal, 20)
                 .padding(.top, -6)
                 .padding(.bottom, 3)
-            SearchResultsList(trimmed: shell.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines))
+            SearchResultsList(trimmed: query.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         .background(Theme.panel.sidebar.ignoresSafeArea())
         .panelSurface()

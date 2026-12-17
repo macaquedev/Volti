@@ -43,8 +43,11 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         position = ReadingPosition(page: min(model.currentPage, renderer.pageCount - 1), half: model.isHalfStep)
         super.init(nibName: nil, bundle: nil)
         model.jump = { [weak self] in self?.go(to: $0) }
-        model.highlightText = { [weak self] page, area in
-            guard let self, let canvas = self.canvas else { return }
+        model.revealTextMatch = { [weak self] page, area in
+            let point = area.map { CGPoint(x: $0.midX, y: $0.midY) }
+            guard let self, let target = self.renderer.virtualPage(of: page, containing: point) else { return }
+            self.go(to: target, animated: true)
+            guard let area, let canvas = self.canvas else { return }
             canvas.highlightText(page: page, area: area, frames: canvas.pages.map(self.renderer.frame(of:)))
         }
         model.onMarkersChange = { [weak self] in
@@ -748,10 +751,11 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         renderer.prefetch(requests)
     }
 
-    func go(to index: Int) {
-        let target = ReadingPosition(page: index)
-        guard rules.normalized(target) != position else { return }
-        show(target, direction: nil)
+    func go(to index: Int, animated: Bool = false) {
+        let target = rules.normalized(ReadingPosition(page: index))
+        guard target != position else { return }
+        let direction: TurnDirection = target.page > position.page ? .next : .previous
+        show(target, direction: animated && target.page != position.page ? direction : nil)
     }
 
     private func advance() {

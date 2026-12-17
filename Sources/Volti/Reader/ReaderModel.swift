@@ -32,7 +32,7 @@ final class ReaderModel: Identifiable {
     @ObservationIgnored private var savedPages: ReaderStorage.Pages?
     let documentHash: String
     @ObservationIgnored var arrive: (_ page: Int, _ x: Double, _ y: Double) -> Void = { _, _, _ in }
-    @ObservationIgnored var highlightText: (_ page: Int, _ area: CGRect) -> Void = { _, _ in }
+    @ObservationIgnored var revealTextMatch: (_ page: Int, _ area: CGRect?) -> Void = { _, _ in }
     @ObservationIgnored var performExternal: (PageButton) -> Void = { _ in }
     @ObservationIgnored var onCropsChange: () -> Void = {}
     @ObservationIgnored private(set) var storage: ReaderStorage?
@@ -217,8 +217,8 @@ final class ReaderModel: Identifiable {
     var physicalPage: Int { renderer?.physical(of: currentPage) ?? score.documentOffset + currentPage }
 
     /// Shows a physical page, for bookmarks, links, search hits and other whole-page references.
-    func show(physicalPage page: Int, at point: CGPoint? = nil) {
-        guard let target = renderer?.virtualPage(of: page, containing: point) else { return }
+    func show(physicalPage page: Int) {
+        guard let target = renderer?.virtualPage(of: page) else { return }
         jump(target)
     }
 

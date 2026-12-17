@@ -60,13 +60,8 @@ final class ShellModel {
         return true
     }
 
-    var searchQuery = ""
-    private var lastSearchClose: Date?
     private(set) var menus = ToolbarPresentation() {
         didSet {
-            if oldValue.active == .search, menu != .search { lastSearchClose = Date() }
-            if menu == .search, oldValue.active != .search, let lastSearchClose,
-               Date().timeIntervalSince(lastSearchClose) > 60 { searchQuery = "" }
             DebugLog.write("menu \(menu.map { "\($0)" } ?? "closed")")
         }
     }
