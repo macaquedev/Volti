@@ -181,3 +181,21 @@ enum UsageAggregate {
             : String(format: "%d:%02d", total / 60, total % 60)
     }
 }
+
+/// The preview and its eventual PDF share a single cutoff and immutable session list.
+struct UsageReport: Sendable {
+    private let entries: [(session: UsageSession, title: String, setlists: [String])]
+    let title: String
+    let totalSeconds: Double
+    var totalViews: Int { entries.count }
+    var rows: [UsageRow] { UsageAggregate.rows(entries, grouping: .items) }
+
+    init(days: Int, entries: [(session: UsageSession, title: String, setlists: [String])],
+         now: Date = .now, calendar: Calendar = .current) {
+        title = days == 1 ? "Last 24 Hours" : "Last \(days) Days"
+        let start = days == 1 ? now.addingTimeInterval(-86_400)
+            : calendar.date(byAdding: .day, value: -days, to: now) ?? now
+        self.entries = entries.filter { start <= $0.session.startedAt && $0.session.startedAt <= now }
+        totalSeconds = self.entries.reduce(0) { $0 + $1.session.seconds }
+    }
+}

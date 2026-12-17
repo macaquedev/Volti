@@ -382,9 +382,10 @@ private struct ReportsTab: View {
     let data: DashboardData
 
     var body: some View {
+        let now = Date.now
         List {
             ForEach([1, 7, 30, 90], id: \.self) { days in
-                let report = UsageReport(days: days, entries: data.entries)
+                let report = UsageReport(days: days, entries: data.entries, now: now)
                 ShareLink(item: report, preview: SharePreview(report.title)) {
                     HStack {
                         Image(systemName: "doc.text").foregroundStyle(Theme.panel.accent)
@@ -405,39 +406,36 @@ private struct ReportsTab: View {
     }
 }
 
-private struct UsageReport: Transferable {
-    let days: Int
-    let entries: [(session: UsageSession, title: String, setlists: [String])]
-
-    var title: String { days == 1 ? "Last 24 Hours" : "Last \(days) Days" }
-    private var recent: [(session: UsageSession, title: String, setlists: [String])] {
-        let start = Calendar.current.date(byAdding: .day, value: -days, to: .now) ?? .now
-        return entries.filter { $0.session.startedAt >= start }
-    }
-    private func duration(_ entries: [(session: UsageSession, title: String, setlists: [String])]) -> Double {
-        entries.reduce(0) { $0 + $1.session.seconds }
-    }
-    var totalSeconds: Double { duration(recent) }
-    var totalViews: Int { recent.count }
-
+extension UsageReport: Transferable {
     static var transferRepresentation: some TransferRepresentation {
         DataRepresentation(exportedContentType: .pdf) { $0.pdf() }
     }
 
     private func pdf() -> Data {
-        let window = recent
-        let perScore = UsageAggregate.rows(window, grouping: .items)
-        let lines = ["Volti usage report: \(title)",
-                     "Total time \(UsageAggregate.formatted(duration(window), metric: .time)), \(window.count) views", ""]
-            + perScore.map {
-                "\($0.name)  \(UsageAggregate.formatted($0.seconds, metric: .time))  \($0.views) views  \($0.pages) pages turned"
-            }
         let page = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let content = page.insetBy(dx: 54, dy: 72)
+        let font = UIFont.systemFont(ofSize: 13)
+        let attributes: [NSAttributedString.Key: Any] = [.font: font]
+        let style = NSMutableParagraphStyle()
+        style.lineBreakMode = .byTruncatingTail
         return UIGraphicsPDFRenderer(bounds: page).pdfData { context in
-            var y = CGFloat.infinity
-            for line in lines {
-                if y > page.height - 72 { context.beginPage(); y = 72 }
-                (line as NSString).draw(at: CGPoint(x: 54, y: y), withAttributes: [.font: UIFont.systemFont(ofSize: 13)])
+            context.beginPage()
+            var y = content.minY
+            let total = UsageAggregate.formatted(totalSeconds, metric: .time)
+            for line in ["Volti usage report · \(title)", "Total time \(total), \(totalViews) views"] {
+                (line as NSString).draw(at: CGPoint(x: content.minX, y: y), withAttributes: attributes)
+                y += 20
+            }
+            y += 20
+            for row in rows {
+                if y + 20 > content.maxY { context.beginPage(); y = content.minY }
+                let time = UsageAggregate.formatted(row.seconds, metric: .time)
+                let metrics = "\(time)  \(row.views) views  \(row.pages) pages turned" as NSString
+                let x = content.maxX - ceil(metrics.size(withAttributes: attributes).width)
+                let name = row.name.components(separatedBy: .newlines).joined(separator: " ") as NSString
+                let rect = CGRect(x: content.minX, y: y, width: max(0, x - content.minX - 12), height: 20)
+                name.draw(in: rect, withAttributes: [.font: font, .paragraphStyle: style])
+                metrics.draw(at: CGPoint(x: x, y: y), withAttributes: attributes)
                 y += 20
             }
         }
