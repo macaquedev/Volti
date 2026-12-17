@@ -83,37 +83,3 @@ struct SettingsTitleKey: PreferenceKey {
     static let defaultValue: String? = nil
     static func reduce(value: inout String?, nextValue: () -> String?) { value = nextValue() ?? value }
 }
-
-/// Invisible first responder that reports the next hardware key press.
-private struct KeyCaptureView: UIViewControllerRepresentable {
-    let isActive: Bool
-    let onKey: (KeyBinding) -> Void
-
-    func makeUIViewController(context: Context) -> CaptureController { CaptureController() }
-
-    func updateUIViewController(_ controller: CaptureController, context: Context) {
-        controller.onKey = onKey
-        controller.isCapturing = isActive
-    }
-
-    final class CaptureController: UIViewController {
-        var onKey: (KeyBinding) -> Void = { _ in }
-        var isCapturing = false {
-            didSet {
-                guard isCapturing != oldValue else { return }
-                if isCapturing { becomeFirstResponder() } else { resignFirstResponder() }
-            }
-        }
-
-        override var canBecomeFirstResponder: Bool { isCapturing }
-
-        override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-            guard isCapturing, let key = presses.compactMap(\.key).first(where: { !$0.charactersIgnoringModifiers.isEmpty }) else {
-                super.pressesBegan(presses, with: event)
-                return
-            }
-            let flags = key.modifierFlags.intersection([.command, .alternate, .control, .shift])
-            onKey(KeyBinding(key.charactersIgnoringModifiers, flags: flags))
-        }
-    }
-}

@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+src=Sources/Volti
+
+# Compile production preference logic without the SwiftUI view, and redirect
+# every defaults access to the same in-memory store in the test executable.
+{
+    sed -e 's/import SwiftUI/import Foundation/' -e '/^struct ProfilesPage:/,$d' "$src/Settings/SettingsProfiles.swift"
+    cat "$src/Settings/ViewingSettings.swift" "$src/Menus/Search/SearchCategory.swift"
+    sed -n '/^enum SettingsKeys {/,/^}/p' "$src/Settings/SettingsPages.swift"
+    cat "$src/Input/ShortcutAction.swift" "$src/Theme/ThemeTints.swift"
+    sed -n '/^enum DoubleTapAction:/,/^}/p; /^enum GestureAction:/,/^}/p; /^enum ReaderGesture:/,/^}/p' "$src/Settings/SettingsPages.swift"
+    # Keep production binding equality, display and persistence. Omit UIKit dispatch only.
+    sed '/^import UIKit/d; /@MainActor func keyCommand(/,/^    }/d' "$src/Input/ShortcutStore.swift"
+} | sed 's/UserDefaults\.standard/TestPreferences.standard/g' > "$tmp/Preferences.swift"
+tests=(Tests/STGProfiles.swift)
+if [[ ${1-} == --profiles ]]; then
+    # Share the in-memory defaults and platform stand-ins, with a separate entry point.
+    sed '/^@main/,$d' Tests/STGProfiles.swift > "$tmp/Support.swift"
+    tests=("$tmp/Support.swift" Tests/ProfileChecks.swift)
+fi
+swiftc -whole-module-optimization -swift-version 6 "$tmp/Preferences.swift" "$src/Settings/ViewingEnums.swift" "$src/Input/FaceGestureModels.swift" \
+    "$src/Reader/ViewingOptions.swift" "${tests[@]}" -o "$tmp/check"
+"$tmp/check"

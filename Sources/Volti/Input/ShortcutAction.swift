@@ -26,6 +26,10 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
     case reflow, autoscroll
     case copyLink, showAllLinks
 
+    static let askMenu: [Self] = [
+        .search, .perform, .metadata, .annotate, .links, .buttons, .rearrange, .crop, .pitch, .piano, .newBookmark
+    ]
+
     var id: String { rawValue }
 
     var section: ShortcutSection {
@@ -45,8 +49,10 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
 
     /// Greyed out in forScore: not available for the current library or score.
     var isAvailable: Bool {
-        ![.notes, .reflow, .autoscroll, .printScore,
-          .toggleTracking, .selectControl, .activateControl, .copyLink, .showAllLinks].contains(self)
+        if self == .reflow { return UserDefaults.standard.bool(forKey: SettingsKeys.reflow) }
+        if self == .notes { return UserDefaults.standard.bool(forKey: SettingsKeys.legacyNotes) }
+        return ![.autoscroll,
+                 .toggleTracking, .selectControl, .activateControl, .copyLink, .showAllLinks].contains(self)
     }
 
     var title: String {
@@ -123,7 +129,7 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         case .links: "link"
         case .buttons: "arrow.up.circle"
         case .rearrange: "square.grid.3x3"
-        case .notes: "note.text"
+        case .notes: "text.page"
         case .crop: "crop"
         case .toggleTracking: "gauge.with.needle"
         case .selectControl: "arrow.triangle.2.circlepath.circle"

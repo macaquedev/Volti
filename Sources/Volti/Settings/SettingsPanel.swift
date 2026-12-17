@@ -2,9 +2,11 @@ import SwiftUI
 
 enum SettingsRoute: Hashable {
     case search, midi, about, gestures, shortcuts, controls, menus, theme
+    case themePresets, iconWeight, itemMetadata, setlistMetadata
     case sorting, pdfAnnotations, pencil, annotationTools
-    case accessibility, appIcon, advanced, restrictions
-    case faceGestures, profiles, help
+    case accessibility, linkSize, metronome, appIcon, advanced, restrictions
+    case faceGestures, popUpMenus
+    case gesture(ReaderGesture)
 
     var title: String {
         switch self {
@@ -12,21 +14,27 @@ enum SettingsRoute: Hashable {
         case .midi: "MIDI"
         case .about: "Volti"
         case .gestures: "Gestures"
+        case .gesture(let gesture): gesture.label.capitalized
         case .shortcuts: "Page Turners & Shortcuts"
         case .controls: "Controls"
         case .menus: "Menus"
         case .theme: "Theme"
+        case .themePresets: "Presets"
+        case .iconWeight: "Icon Weight"
+        case .itemMetadata: "Items"
+        case .setlistMetadata: "Setlists"
         case .sorting: "Sorting"
         case .pdfAnnotations: "PDF Annotations"
         case .pencil: "Apple Pencil"
         case .annotationTools: "Annotation Tools"
         case .accessibility: "Accessibility"
+        case .linkSize: "Link/Button Size"
+        case .metronome: "Metronome"
         case .appIcon: "App Icon"
         case .advanced: "Advanced Options"
         case .restrictions: "Restrictions"
         case .faceGestures: "Face Gestures"
-        case .profiles: "Profiles"
-        case .help: "Help"
+        case .popUpMenus: "Pop-Up Menus"
         }
     }
 }
@@ -37,7 +45,8 @@ struct SettingsPanel: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            SettingsRootPage(path: $path)
+            SettingsRootPage()
+                .environment(\.settingsCardLayout, true)
                 .navigationDestination(for: SettingsRoute.self) { route in
                     SettingsSubpage(route: route) { path.removeLast() }
                 }
@@ -53,8 +62,9 @@ private struct SettingsHeader<Leading: View>: View {
     @Environment(ShellModel.self) private var shell
 
     var body: some View {
-        CardHeader(title: title, topInset: 10, height: 71, leading: leading) {
-            CircleIconButton(symbol: "xmark", label: "Close", action: shell.dismissPanel)
+        CardHeader(title: title, topInset: 9.5, horizontalInset: 10.5, height: 71, leading: leading) {
+            CircleIconButton(symbol: "xmark", label: "Close", iconSize: 22,
+                             fill: Theme.panel.headerControl, action: shell.dismissPanel)
                 .accessibilityIdentifier("settings.close")
         }
     }
@@ -68,10 +78,13 @@ struct SettingsSubpage: View {
     var body: some View {
         VStack(spacing: 0) {
             SettingsHeader(title: titleOverride ?? route.title) {
-                CircleIconButton(symbol: "chevron.left", label: "Back", action: onBack)
+                CircleIconButton(symbol: "chevron.left", label: "Back", iconSize: 22,
+                                 fill: Theme.panel.headerControl, action: onBack)
                     .accessibilityIdentifier("settings.back")
             }
-            content.onPreferenceChange(SettingsTitleKey.self) { titleOverride = $0 }
+            content
+                .environment(\.settingsCardLayout, route.usesCardLayout)
+                .onPreferenceChange(SettingsTitleKey.self) { titleOverride = $0 }
         }
         .cardPage()
     }
@@ -81,49 +94,72 @@ struct SettingsSubpage: View {
         switch route {
         case .faceGestures: FaceGestureSettingsView()
         case .search: SearchSettingsPage()
-        case .midi: MIDISettingsPage()
+        case .midi: MIDIOptionsPage()
         case .about: AboutPage()
         case .gestures: GesturesPage()
+        case .gesture(let gesture): GestureActionsPage(gesture)
         case .shortcuts: ShortcutsPage()
         case .controls: ControlsPage()
         case .menus: MenusPage()
         case .theme: ThemePage()
+        case .themePresets: ThemePresetsPage()
+        case .iconWeight: IconWeightPage()
+        case .itemMetadata: ItemMetadataPage()
+        case .setlistMetadata: SetlistMetadataPage()
         case .sorting: SortingPage()
         case .pdfAnnotations: PDFAnnotationsPage()
         case .pencil: PencilPage()
         case .annotationTools: AnnotationToolsPage()
         case .accessibility: AccessibilityPage()
+        case .linkSize: LinkSizePage()
+        case .metronome: MetronomeSettingsPage()
         case .appIcon: AppIconPage()
         case .advanced: AdvancedPage()
         case .restrictions: RestrictionsPage()
-        case .profiles: ProfilesPage()
-        case .help: HelpPage()
+        case .popUpMenus: PopUpMenusPage()
+        }
+    }
+}
+
+private extension SettingsRoute {
+    var usesCardLayout: Bool {
+        switch self {
+        case .about, .popUpMenus, .gestures, .gesture, .faceGestures, .midi, .sorting, .pdfAnnotations, .pencil, .annotationTools,
+             .accessibility, .advanced, .linkSize, .metronome, .controls, .menus, .itemMetadata,
+             .setlistMetadata, .theme, .themePresets, .iconWeight: true
+        default: false
         }
     }
 }
 
 private struct SettingsRootPage: View {
-    @Binding var path: [SettingsRoute]
     @Environment(ViewingSettings.self) private var settings
-    @Environment(ShellModel.self) private var shell
+    @Environment(AppModel.self) private var app
     @AppStorage(SettingsKeys.splitView) private var splitView = true
     @AppStorage(SettingsKeys.externalAudio) private var externalAudio = false
-    @AppStorage(SettingsKeys.pdfAnnotations) private var pdfAnnotations = true
+    @AppStorage(PDFAnnotationVisibility.key) private var pdfMask = PDFAnnotationVisibility.all.rawValue
     @AppStorage(SettingsKeys.exitTwoUp) private var exitTwoUp = false
     @AppStorage(SettingsKeys.variableWidth) private var variableWidth = VariableWidth.low
     @AppStorage(SettingsKeys.flipScope) private var flipScope = FlipScope.setlists
-    @State private var confirmingReset = false
+    @State private var showsHelp = false
+    @State private var showsReset = false
+    @State private var pendingReset: ResetAction?
 
     var body: some View {
         @Bindable var settings = settings
         VStack(spacing: 0) {
             SettingsHeader(title: "Settings") {
                 HStack(spacing: 4) {
-                    headerIcon("person.crop.circle", label: "Profiles", route: .profiles)
-                    headerIcon("questionmark.circle", label: "Help", route: .help)
+                    ProfilesButton()
+                    Button { showsHelp = true } label: {
+                        SettingsHeaderIcon(symbol: "questionmark.circle")
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Help")
+                    .accessibilityIdentifier("settings.help")
                 }
                 .padding(.horizontal, 4)
-                .background(Theme.panel.control, in: Capsule())
+                .background(Theme.panel.headerControl, in: Capsule())
                 .overlay(Capsule().strokeBorder(Theme.panel.controlOutline))
             }
             SettingsScroll {
@@ -150,7 +186,12 @@ private struct SettingsRootPage: View {
                 }
                 SettingsGroup(header: "Appearance", tint: Theme.settingsTint.appearance) {
                     SettingsToggleRow(title: "Show status bar", symbol: "macwindow", isOn: $settings.showStatusBar)
-                    SettingsToggleRow(title: "Split view", symbol: "sidebar.left", isOn: $splitView)
+                    SettingsToggleRow(title: "Split view", symbol: "sidebar.left", isOn: Binding(
+                        get: { splitView },
+                        set: { value in
+                            splitView = value
+                            app.shell.dismissPanel()
+                        }))
                     SettingsLinkRow(title: "Controls", symbol: "slider.horizontal.below.rectangle", route: SettingsRoute.controls)
                     SettingsLinkRow(title: "Menus", symbol: "list.bullet.rectangle", route: SettingsRoute.menus)
                     SettingsLinkRow(title: "Theme", symbol: "paintpalette", route: SettingsRoute.theme)
@@ -158,7 +199,7 @@ private struct SettingsRootPage: View {
                 SettingsGroup(header: "Metadata", tint: Theme.settingsTint.metadata) {
                     SettingsToggleRow(title: "Use external audio", symbol: "hifispeaker", isOn: $externalAudio)
                     SettingsLinkRow(title: "Sorting", symbol: "list.number", route: SettingsRoute.sorting)
-                    SettingsLinkRow(title: "PDF annotations", symbol: "doc.richtext", value: pdfAnnotations ? "On" : "Off", route: SettingsRoute.pdfAnnotations)
+                    SettingsLinkRow(title: "PDF annotations", symbol: "doc.richtext", value: pdfMask == 0 ? "Off" : "On", route: SettingsRoute.pdfAnnotations)
                 }
                 SettingsGroup(header: "Annotation", tint: Theme.settingsTint.annotation) {
                     SettingsToggleRow(title: "Exit two-up mode", symbol: "1.magnifyingglass", isOn: $exitTwoUp)
@@ -173,28 +214,44 @@ private struct SettingsRootPage: View {
                     SettingsLinkRow(title: "App icon", symbol: "app", route: SettingsRoute.appIcon)
                     SettingsLinkRow(title: "Advanced options", symbol: "slowmo", route: SettingsRoute.advanced)
                     SettingsLinkRow(title: "Restrictions", symbol: "lock.shield", value: Restrictions.anyEnabled ? "On" : "Off", route: SettingsRoute.restrictions)
-                    SettingsButtonRow(title: "Reset", symbol: "xmark.circle", value: "Reset\u{2026}") { confirmingReset = true }
+                    SettingsButtonRow(title: "Reset", symbol: "xmark.circle", value: "Reset\u{2026}") { showsReset = true }
                 }
             }
         }
         .cardPage()
-        .confirmationDialog("Reset all settings to their defaults?", isPresented: $confirmingReset, titleVisibility: .visible) {
-            Button("Reset Settings", role: .destructive) { settings.resetToDefaults() }
-        } message: {
-            Text("Your scores, setlists and bookmarks are not affected.")
+        .fullScreenCover(isPresented: $showsHelp) { GuidePage(tool: .settings) }
+        .confirmationDialog("Reset", isPresented: $showsReset, titleVisibility: .visible) {
+            ForEach(ResetAction.allCases, id: \.self) { action in
+                Button(action.rawValue) { pendingReset = action }
+            }
         }
+        .alert("Are you sure?", isPresented: Binding(
+            get: { pendingReset != nil }, set: { if !$0 { pendingReset = nil } }
+        ), presenting: pendingReset) { action in
+            Button(action.rawValue, role: .destructive) {
+                switch action {
+                case .settings: settings.resetToDefaults()
+                case .stamps:
+                    if !CustomStamps.shared.resetOrder() { app.errorMessage = "Couldn’t reset the stamp order." }
+                case .drawing: SettingsReset.drawingPresets()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { action in Text(action.detail) }
     }
 
-    private func headerIcon(_ symbol: String, label: String, route: SettingsRoute) -> some View {
-        Button { path.append(route) } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 21))
-                .foregroundStyle(Theme.panel.primaryText)
-                .frame(width: 44, height: 44)
+    private enum ResetAction: String, CaseIterable {
+        case settings = "Reset Settings"
+        case stamps = "Reset Stamps"
+        case drawing = "Reset Drawing Presets"
+
+        var detail: String {
+            switch self {
+            case .settings: "Reset settings for the current profile? Your scores, setlists and bookmarks will stay unchanged."
+            case .stamps: "Restore the original stamp order? Your custom stamps will appear after the built-in stamps."
+            case .drawing: "Replace your drawing presets with the default tools? Your annotations will stay unchanged."
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityIdentifier("settings.\(label.lowercased())")
     }
 }
 

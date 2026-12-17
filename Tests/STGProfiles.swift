@@ -1,0 +1,216 @@
+import Foundation
+
+// A single-threaded test store. Keep profiles and all seeded preferences in memory.
+enum TestPreferences {
+    static var standard: UserDefaults { store }
+    nonisolated(unsafe) private static let store = MemoryDefaults()
+
+    private final class MemoryDefaults: UserDefaults {
+        private var values: [String: Any] = [:]
+        override func object(forKey key: String) -> Any? { values[key] }
+        override func set(_ value: Any?, forKey key: String) { values[key] = value }
+        override func removeObject(forKey key: String) { values.removeValue(forKey: key) }
+        override func dictionaryRepresentation() -> [String: Any] { values }
+    }
+}
+
+// Stand-ins for platform constants. These values only need to be distinct.
+struct UIKeyModifierFlags: OptionSet, Sendable {
+    let rawValue: Int
+    static let shift = Self(rawValue: 1)
+    static let command = Self(rawValue: 2)
+    static let alternate = Self(rawValue: 4)
+    static let control = Self(rawValue: 8)
+}
+
+enum UIKeyCommand {
+    static let inputLeftArrow = "left", inputRightArrow = "right"
+    static let inputUpArrow = "up", inputDownArrow = "down"
+    static let inputPageUp = "page-up", inputPageDown = "page-down"
+    static let inputEscape = "\u{1B}", inputDelete = "\u{08}"
+}
+
+enum GestureIcon { case twoTap, threeTap, hold, twoHold, threeHold }
+
+@main
+enum STGProfiles {
+    @MainActor static func main() {
+        let prefs = TestPreferences.standard
+        let settings = ViewingSettings()
+        precondition(settings.sectionHeaders == .default)
+        prefs.set(false, forKey: "showSectionHeaders")
+        let legacy = ViewingSettings()
+        precondition(legacy.sectionHeaders == .hidden && !legacy.showSectionHeaders)
+        prefs.removeObject(forKey: "showSectionHeaders")
+        let shortcuts = ShortcutStore.shared
+        let pedal = KeyBinding("pedal")
+        func checkTurns(reversed: Bool) {
+            precondition(settings.options.rightToLeft == reversed)
+            precondition(shortcuts.action(for: .arrowLeft) == (reversed ? .nextPage : .previousPage))
+            precondition(shortcuts.action(for: .arrowRight) == (reversed ? .previousPage : .nextPage))
+            for key in [KeyBinding.arrowUp, .pageUp, KeyBinding(" ")] {
+                precondition(shortcuts.action(for: key) == .previousPage)
+            }
+            for key in [KeyBinding.arrowDown, .pageDown, KeyBinding("\r")] {
+                precondition(shortcuts.action(for: key) == .nextPage)
+            }
+        }
+        checkTurns(reversed: false)
+        prefs.set(true, forKey: "restriction.deleting")
+        prefs.set(7, forKey: "library.example")
+        precondition(!ShortcutAction.reflow.isAvailable)
+        precondition(!ShortcutAction.notes.isAvailable)
+        SettingsProfiles.save(named: "Initial")
+        let smartKeys = [SettingsKeys.ignoreArticles, SettingsKeys.ignoreSetlistArticles, SettingsKeys.ignoreCategoryArticles]
+        for (key, enabled) in zip(smartKeys, [false, true, false]) { prefs.set(enabled, forKey: key) }
+        prefs.set(true, forKey: SettingsKeys.legacyNotes)
+        precondition(ShortcutAction.notes.isAvailable)
+        prefs.set(true, forKey: SettingsKeys.reflow)
+        precondition(ShortcutAction.reflow.isAvailable)
+        settings.sectionHeaders = .prominent
+        settings.showRecentItems = 7
+        settings.keepAwake = true
+        settings.upNext = false
+        settings.pageTransition = .slide
+        settings.pageAdvance = .singlePage
+        prefs.set(false, forKey: SearchCategory.items.storageKey)
+        prefs.set("actions,scores", forKey: SearchCategory.orderKey)
+        settings.rightToLeft = true
+        checkTurns(reversed: true)
+        shortcuts.removeAll(from: .previousPage)
+        precondition(shortcuts.add(.arrowRight, to: .goBack) == nil)
+        settings.rightToLeft = false
+        precondition(shortcuts.action(for: .arrowRight) == .goBack)
+        precondition(shortcuts.action(for: .arrowLeft) == .nextPage)
+        settings.rightToLeft = true
+        shortcuts.reset()
+        precondition(shortcuts.add(pedal, to: .nextPage) == nil)
+        let shortcut = prefs.data(forKey: "shortcuts.bindings")!
+        SettingsProfiles.save(named: "Custom")
+        settings.rightToLeft = false
+        precondition(shortcuts.action(for: pedal) == .nextPage)
+        precondition(SettingsProfiles.names == ["Custom", "Initial"])
+
+        func checkDefaults() {
+            precondition(settings.sectionHeaders == .default)
+            precondition(settings.showRecentItems == 5 && !settings.keepAwake && settings.upNext)
+            precondition(settings.options.pageTransition == .curl && settings.pageAdvance == .visiblePages)
+            precondition(SearchCategory.items.isIncluded && prefs.object(forKey: SearchCategory.orderKey) == nil)
+            precondition(smartKeys.allSatisfy { prefs.object(forKey: $0) == nil })
+            checkTurns(reversed: false)
+            precondition(!ShortcutAction.reflow.isAvailable && !ShortcutAction.notes.isAvailable)
+            precondition(shortcuts.action(for: pedal) == nil && !shortcuts.isCustomised(.nextPage))
+        }
+        SettingsProfiles.apply(named: "Initial", to: settings)
+        precondition(prefs.object(forKey: "shortcuts.bindings") == nil)
+        checkDefaults()
+        SettingsProfiles.apply(named: "Custom", to: settings)
+        precondition(smartKeys.map { prefs.object(forKey: $0) as? Bool } == [false, true, false])
+        precondition(ShortcutAction.reflow.isAvailable)
+        precondition(ShortcutAction.notes.isAvailable)
+        precondition(settings.sectionHeaders == .prominent && settings.showSectionHeaders)
+        precondition(settings.showRecentItems == 7 && settings.keepAwake && !settings.upNext)
+        precondition(settings.options.pageTransition == .slide && settings.pageAdvance == .singlePage)
+        precondition(!SearchCategory.items.isIncluded && prefs.string(forKey: SearchCategory.orderKey) == "actions,scores")
+        checkTurns(reversed: true)
+        precondition(prefs.data(forKey: "shortcuts.bindings") == shortcut && shortcuts.action(for: pedal) == .nextPage)
+        settings.resetToDefaults()
+        checkDefaults()
+        precondition(SettingsProfiles.names == ["Custom", "Initial"])
+        precondition(prefs.bool(forKey: "restriction.deleting") && prefs.integer(forKey: "library.example") == 7)
+        checkShortcutRouting()
+        checkThemeProfiles(settings)
+        print("PASS: profile defaults, live settings, search order, turn direction, shortcut overrides and reset boundaries")
+    }
+}
+
+@MainActor
+private func checkThemeProfiles(_ settings: ViewingSettings) {
+    let prefs = TestPreferences.standard
+    let presets = ThemeTints.presets
+    precondition(presets.map(\.name) == ["Default", "Purple", "Red", "Orange", "Yellow", "Green", "Teal", "Blue"])
+    precondition(ThemeTints.light == "009ECBFF" && ThemeTints.dark == "1AB7E4FF" && ThemeTints.seek == "FFFFFFFF")
+    let translucent = ThemeTints.encode(red: -0.1, green: 0.5, blue: 1.2, alpha: 0.25)
+    precondition(translucent == "0080FF40")
+    prefs.set(translucent, forKey: ThemeTints.seekKey)
+    for preset in presets {
+        prefs.set(preset.light, forKey: ThemeTints.lightKey)
+        prefs.set(preset.dark, forKey: ThemeTints.darkKey)
+        precondition(ThemeTints.light == preset.light && ThemeTints.dark == preset.dark && ThemeTints.seek == translucent)
+    }
+    SettingsProfiles.save(named: "Blue")
+    SettingsProfiles.apply(named: "Initial", to: settings)
+    precondition(ThemeTints.light == ThemeTints.defaultLight && ThemeTints.dark == ThemeTints.defaultDark)
+    precondition(ThemeTints.seek == ThemeTints.defaultSeek)
+    SettingsProfiles.apply(named: "Blue", to: settings)
+    precondition(ThemeTints.light == presets.last?.light && ThemeTints.dark == presets.last?.dark)
+    precondition(ThemeTints.seek == translucent)
+    settings.resetToDefaults()
+    precondition(ThemeTints.light == ThemeTints.defaultLight && ThemeTints.dark == ThemeTints.defaultDark)
+    precondition(ThemeTints.seek == ThemeTints.defaultSeek)
+    print("PASS: theme presets, sRGB bounds, seek alpha, live profile restoration and reset")
+}
+
+@MainActor
+private func checkShortcutRouting() {
+    let store = ShortcutStore.shared
+    let prefs = TestPreferences.standard
+    let find = KeyBinding.command("f")
+    let filter = KeyBinding("f", flags: [.shift, .command])
+    precondition(store.action(for: find) == .search && store.action(for: filter) == .filters)
+    precondition(filter.display == "⇧⌘F" && filter == .command("f", shift: true))
+    for (key, action) in [("o", ShortcutAction.scores), ("e", .metadata), ("b", .bookmarks),
+                          ("l", .setlists), ("a", .annotate), ("i", .importScores)] {
+        precondition(store.action(for: .command(key)) == action)
+    }
+    precondition(store.add(find, to: .nextPage) == .search)
+    precondition(!store.isCustomised(.nextPage))
+    store.removeAll(from: .search)
+    precondition(store.add(find, to: .nextPage) == nil)
+    precondition(store.add(find, to: .nextPage) == .nextPage)
+    store.reload()
+    precondition(store.bindings(for: .search).isEmpty && store.action(for: find) == .nextPage)
+    precondition(store.action(for: filter) == .filters && store.action(for: .arrowRight) == .nextPage)
+    precondition(Set(store.allBindings).count == store.allBindings.count)
+
+    precondition(ReaderGesture.allCases.map(\.selection) == [.off, .off, .shortcut(.annotate), .off, .off])
+    precondition(ReaderGesture.allCases.map(\.icon) == [.twoTap, .threeTap, .hold, .twoHold, .threeHold])
+    prefs.set(ShortcutAction.search.rawValue, forKey: ReaderGesture.twoTap.key)
+    prefs.set("", forKey: ReaderGesture.hold.key)
+    precondition(ReaderGesture.twoTap.selection == .shortcut(.search) && ReaderGesture.hold.selection == .off)
+    precondition(ReaderGesture.allCases.map(\.defaultValue) == ["", "", "annotate", "", ""])
+    store.reset()
+    precondition(store.action(for: find) == .search && ReaderGesture.twoTap.selection == .shortcut(.search))
+    SettingsProfiles.clearPreferences()
+    precondition(ReaderGesture.hold.selection == .shortcut(.annotate) && ReaderGesture.twoTap.selection == .off)
+    checkGestureChoices()
+    print("PASS: shortcut modifiers, conflict rejection, assignment, reload and independent gesture overrides")
+}
+
+private func checkGestureChoices() {
+    precondition(DoubleTapAction.allCases.map(\.title) == ["Off", "Show view options", "Toggle navigation bar"])
+    precondition(ShortcutAction.askMenu == [.search, .perform, .metadata, .annotate, .links, .buttons,
+                                            .rearrange, .crop, .pitch, .piano, .newBookmark])
+    let hold = ReaderGesture.hold.groups
+    precondition(hold.map(\.header) == ["Actions", "Tools"])
+    precondition(hold[0].actions == [.ask, .shortcut(.search), .shortcut(.metadata)])
+    precondition(hold[1].actions.map(\.title) == ["Annotate", "Links", "Buttons", "Rearrange", "Crop",
+                                               "Pitch", "Tuner", "Piano", "Perform"])
+    for gesture in ReaderGesture.allCases {
+        let actions = gesture.groups.flatMap(\.actions)
+        if gesture != .hold {
+            precondition(gesture.groups.map(\.header) == ["Menus", "Navigation", "Audio", "Actions", "Tools"])
+            precondition(gesture.groups.map { $0.actions.count } == [9, 10, 3, 6, 9])
+            precondition(actions.contains(.metronome) && actions.contains(.shortcut(.toggleMetronome)))
+            precondition(actions.contains(.toggleMultiPage) && !actions.contains(.ask))
+        }
+        precondition(!actions.contains(.shortcut(.filters)) && Set(actions).count == actions.count)
+        for action in actions + [.off] {
+            TestPreferences.standard.set(action.rawValue, forKey: gesture.key)
+            precondition(gesture.selection == action)
+        }
+        TestPreferences.standard.removeObject(forKey: gesture.key)
+    }
+    precondition(GestureAction(rawValue: "previousPage") == .shortcut(.previousPage))
+    precondition(GestureAction(rawValue: "missing") == .off)
+}

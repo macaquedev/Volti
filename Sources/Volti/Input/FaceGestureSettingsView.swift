@@ -15,7 +15,8 @@ struct FaceGestureSettingsView: View {
                     options: [FaceGestureMode.mouth, .headTurn, .wink].map { ($0, $0.title) },
                     selection: Binding(get: { engine.settings.mode }, set: engine.selectMode))
             }
-            VStack(spacing: 14) {
+            .padding(.top, 8)
+            VStack(spacing: 10) {
                 SettingsGroup(header: "Calibration") {
                     SettingsButtonRow(title: calibrationTitle) { engine.startCalibration() }
                         .disabled(engine.calibrationProgress != nil)
@@ -29,7 +30,7 @@ struct FaceGestureSettingsView: View {
                     rightLevel: isMirrored ? engine.leftLevel : engine.rightLevel,
                     trigger: isMirrored ? engine.lastTrigger?.opposite : engine.lastTrigger,
                     progress: engine.calibrationProgress)
-                    .padding(.horizontal, 2)
+                    .padding(.bottom, 6)
             }
             if let error = engine.lastError {
                 SettingsGroup { SettingsTextRow(text: error) }
@@ -41,13 +42,13 @@ struct FaceGestureSettingsView: View {
                         .foregroundStyle(Theme.panel.primaryText)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 8)
-                    Image(systemName: "circle.grid.3x3.circle").font(.system(size: 19))
+                    Image(systemName: "circle.grid.3x3.circle").font(.system(size: 17))
                     Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold))
-                    Image(systemName: "face.smiling").font(.system(size: 19))
+                    Image(systemName: "face.smiling").font(.system(size: 22))
                 }
-                .foregroundStyle(Theme.panel.quietIcon)
+                .foregroundStyle(Theme.settingsTint.general)
                 .padding(.horizontal, 20)
-                .padding(.vertical, 14)
+                .padding(.vertical, 16)
             }
         }
         .onAppear { engine.setPreviewing(true) }
@@ -88,12 +89,14 @@ private struct DetectionIndicator: View {
     let trigger: FaceSide?
     let progress: Double?
 
-    private static let dotSize: CGFloat = 22
-    private static let restOffset: CGFloat = (dotSize - 6) / 2
+    private static let dotSize: CGFloat = 20
+    private static let restOffset = dotSize / 2
+    private var idleColor: Color { Theme.panel.ink.opacity(0.10) }
 
     var body: some View {
         GeometryReader { proxy in
-            let travel = max(0, proxy.size.width / 2 - Self.dotSize / 2 - Self.restOffset)
+            // At rest the dots touch. At full deflection each dot fills its end ring.
+            let travel = max(0, proxy.size.width / 2 - Self.dotSize)
             ZStack {
                 HStack {
                     endCircle(lit: trigger == .left)
@@ -106,7 +109,7 @@ private struct DetectionIndicator: View {
             .frame(width: proxy.size.width, height: proxy.size.height)
             .opacity(progress == nil ? 1 : 0.4)
         }
-        .frame(height: 26)
+        .frame(height: Self.dotSize)
         .accessibilityElement()
         .accessibilityLabel(trigger.map { $0 == .left ? "Left gesture detected" : "Right gesture detected" } ?? "Face gesture level")
         .accessibilityIdentifier("settings.faceIndicator")
@@ -118,7 +121,7 @@ private struct DetectionIndicator: View {
 
     private func dot(offset: CGFloat) -> some View {
         Circle()
-            .fill(Theme.panel.inactiveGlyph)
+            .fill(idleColor)
             .frame(width: Self.dotSize, height: Self.dotSize)
             .offset(x: offset)
             .animation(Motion.faceTracking, value: offset)
@@ -126,9 +129,9 @@ private struct DetectionIndicator: View {
 
     private func endCircle(lit: Bool) -> some View {
         Circle()
-            .strokeBorder(Theme.panel.indicatorOutline, lineWidth: 1.5)
+            .strokeBorder(idleColor, lineWidth: 2)
             .background(Circle().fill(lit ? Theme.settingsTint.general : Color.clear))
-            .frame(width: 22, height: 22)
+            .frame(width: Self.dotSize, height: Self.dotSize)
             .animation(Motion.faceIndicator, value: lit)
     }
 }
