@@ -607,6 +607,15 @@ private func checkSharedLibraryMembership(in folder: URL) async throws {
     precondition(original.count == 3)
 
     try await store.selectLibrary(target)
+    // An Item filed by itself still exports from its physical parent.
+    let child = original.first { $0.isItemBookmark }!
+    try await queue.write { db in
+        try db.execute(sql: "INSERT INTO library_score(libraryID, itemID) VALUES (?, ?)", arguments: [target.id, child.id])
+        let scope = try LibrarySnapshot.load(db)
+        precondition(scope.scores[target.id] == [child.id!])
+        try PDFExportItem.validateDocuments([.score(child), .placeholder("Pause"), .score(child)], in: db)
+        try db.execute(sql: "DELETE FROM library_score WHERE libraryID = ? AND itemID = ?", arguments: [target.id, child.id])
+    }
     let matches = try await store.shareCollisions(fixture.embedded)
     precondition(matches.count == 1 && matches["A.pdf"]?.id == id)
     let result = try await store.importShare(fixture.embedded, setlistTitle: "Mixed", collision: .preferExisting,
@@ -753,6 +762,25 @@ private extension ShareFixture {
         let untouched = try Data(contentsOf: store.fileURL(for: mine))
         precondition(mine.id == local.id && base == data && untouched == full)
         precondition(included.id != mine.id && published == full, "Setlist Version reused the local legacy prefix")
+        try await queue.read { db in
+            // Editing only the displayed title does not change the physical revision.
+            var renamed = mine
+            renamed.title += " (copy)"
+            try PDFExportItem.validateDocuments([.score(renamed), .score(included)], in: db)
+            do {
+                try PDFExportItem.validateDocuments([.score(mine), .score(local)], in: db)
+                preconditionFailure("A repeated score used a stale legacy boundary")
+            } catch CocoaError.fileReadUnknown {}
+        }
+        try PDFExportItem.validateLegacyArchive(base, for: mine)
+        // A whole original need not be readable by the incremental writer.
+        try PDFExportItem.validateLegacyArchive(Data([0]), for: included)
+        for bytes in [Data(full.prefix(1)), fixturePDF("Short", pages: 1)] {
+            do {
+                try PDFExportItem.validateLegacyArchive(bytes, for: mine)
+                preconditionFailure("Accepted a truncated or wrong-page-count legacy PDF")
+            } catch is PDFError {}
+        }
         let rows = try await items(incoming.setlist)
         precondition(rows.map(\.scoreID) == [included.id])
         print("PASS: shared revision retains the full embedded PDF and independent local legacy prefix")

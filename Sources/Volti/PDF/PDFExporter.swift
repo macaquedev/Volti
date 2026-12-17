@@ -62,21 +62,14 @@ extension ScoreStore {
         preserveUnmarked: Bool = false
     ) async throws -> (data: Data, pageCount: Int, annotationCount: Int) {
         guard !items.isEmpty else { throw PDFError("Select a score to export.") }
-        // A changed bookmark can still point at identical PDF bytes. Verify the
-        // captured spans and parent generations together before reading any files.
-        let bookmarks = items.compactMap { item -> Score? in
-            guard case .score(let score, _) = item, score.isBookmark else { return nil }
-            return score
-        }
-        if !bookmarks.isEmpty {
-            try await dbQueue.read { db in
-                for score in bookmarks { _ = try score.currentDocument(in: db) }
-            }
+        try await dbQueue.read { db in
+            try PDFExportItem.validateDocuments(items, in: db)
         }
         var export = PDFAnnotationExport(metadata: PDFMetadataDraft(title: title), aspect: aspect)
         var snapshots = PDFExportSnapshots(items: items, store: AnnotationStore(dbQueue: dbQueue))
         var output = PDFPageAssembly()
-        var original: (data: Data, count: Int)?
+        var original: (data: Data, score: Score)?
+        var includesBookmarks = false
         for item in items {
             try Task.checkCancellation()
             switch item {
@@ -84,13 +77,13 @@ extension ScoreStore {
                 let data = await Self.placeholderPDF(label)
                 try output.appendPlaceholder(data)
             case .score(let score, let pages):
-                guard score.id != nil, !score.isDeleted else { throw PDFError("The score is no longer in the library.") }
+                if score.isBookmark { includesBookmarks = true }
                 let selection = try PDFExportPages(score: score, pages: pages)
                 let start = output.pageCount
                 let data = try documentSource(for: score).data()
                 if !score.isBookmark, items.count == 1, selection.relative == 0..<score.pageCount {
                     // Keep the original document, including forms, links and third-party annotations.
-                    original = (data, score.pageCount)
+                    original = (data, score)
                 } else {
                     try output.append(file: PDFFile(bytes: [UInt8](data)), pages: selection.physical)
                 }
@@ -109,13 +102,15 @@ extension ScoreStore {
                 }
             }
         }
-        let pageCount = original?.count ?? output.pageCount
-        var data = try original?.data ?? output.document(includeSourceInfo: bookmarks.isEmpty)
+        let pageCount = original?.score.pageCount ?? output.pageCount
+        var data = try original?.data ?? output.document(includeSourceInfo: !includesBookmarks)
         if annotated, !preserveUnmarked || !export.annotations.isEmpty {
             export.fixedSizePages = output.placeholderPages
             let file = try PDFFile(bytes: [UInt8](data))
             guard try file.pages().count == pageCount else { throw PDFError("The page count changed. Reopen the score.") }
             data.append(try PDFAnnotationWriter.update(for: file, export: export, compress: PDFFlate.compress))
+        } else if preserveUnmarked, let original {
+            try PDFExportItem.validateLegacyArchive(data, for: original.score)
         }
         try Task.checkCancellation()
         return (data, pageCount, export.annotations.count)

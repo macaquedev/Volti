@@ -20,7 +20,7 @@ cp Sources/Volti/Menus/Scores/ScoreMerge.swift "$src/"
 cp Sources/Volti/Storage/{ScoreStore+Library,ScoreStore+Copy}.swift "$src/"
 cp Sources/Volti/PDF/{PDFFile,PDFLexer,PDFObject,PDFPageAssembly,PDFSecurity,PDFUpdate}.swift "$src/"
 cp Sources/Volti/Import/{Inflate,BinaryPlist,Gzip,Gzip+Encode,ForScoreButton,ForScoreButton+MIDI,ForScoreShare,ForScoreButton+Library,ForScoreShareImport,ForScoreBackup,ForScoreMetadata,ForScoreMetadata+Library,ForScoreGeometry,ForScoreImportLayers}.swift "$src/"
-cp Sources/Volti/PDF/{PDFSource,PDFExportSnapshots,OriginalPDFBatch,GeneratedPDF}.swift "$src/"
+cp Sources/Volti/PDF/{PDFSource,PDFExportSnapshots,PDFExportValidation,OriginalPDFBatch,GeneratedPDF}.swift "$src/"
 if [[ "$(uname -s)" == Darwin ]]; then cp Sources/Volti/Storage/FileHash.swift "$src/"; fi
 cp Sources/Volti/Library/LibraryLink.swift Tests/LibraryLinkChecks.swift "$src/"
 cp Sources/Volti/Library/{ReaderWindowRequest,LibraryAccess}.swift Tests/LibraryAccessChecks.swift "$src/"
