@@ -226,17 +226,24 @@ private struct ShareFixture {
     }
 
     func checkDuplicateOccurrences(local: Score, saved: AnnotationSnapshot) async throws {
+        // Splitting occurrences must still reject metadata conflicts under the same filename.
+        let conflict = SetlistExport(title: "Metadata conflict", entries: [scoreEntry(1, "A"), pause, scoreEntry(2, "A")])
+        let archive = try conflict.data(for: .includeScores, filesByID: [1: .init(pdf: data, metadata: metadata), 2: .init(pdf: data)])
+        let inconsistent = try ForScoreShare.parse(archive)
+        precondition(inconsistent.entries[0].metadata != inconsistent.entries[2].metadata)
+        try await reject(inconsistent, title: conflict.title, collision: .duplicateOccurrences)
+
         let repeatList = SetlistExport(title: "Duplicate", entries: [
-            scoreEntry(1, "A"), pause, scoreEntry(1, "A"), scoreEntry(4, "D"), scoreEntry(4, "D")
+            scoreEntry(1, "A"), pause, scoreEntry(4, "D"), scoreEntry(1, "A"), scoreEntry(4, "D")
         ])
         let duplicates = try ForScoreShare.parse(repeatList.data(for: .includeScores, filesByID: [1: .init(pdf: data), 4: .init(pdf: data)]))
         try await reject(duplicates, title: "Abort", collision: .duplicateOccurrences)
         let separate = try await store.importShare(duplicates, setlistTitle: "Duplicate", collision: .duplicateOccurrences)
         let copies = separate.scores
         let separateRows = try await items(separate.setlist)
-        precondition(copies.map(\.filename) == ["A 4.pdf", "A 5.pdf", "D.pdf"])
-        precondition(separateRows.map(\.scoreID) == [copies[0].id, nil, copies[1].id, copies[2].id, copies[2].id])
-        precondition(copies[0].id != copies[1].id && copies.allSatisfy { $0.sha256 == local.sha256 })
+        precondition(copies.map(\.filename) == ["A 4.pdf", "D.pdf", "A 5.pdf"])
+        precondition(separateRows.map(\.scoreID) == [copies[0].id, nil, copies[1].id, copies[2].id, copies[1].id])
+        precondition(copies[0].id != copies[2].id && copies.allSatisfy { $0.sha256 == local.sha256 })
         precondition(separateRows[1].placeholderTitle == pause.title && separate.missing.isEmpty)
         print("PASS: Setlist Version preserves identical local records, Duplicate Score separates matched occurrences")
         let after = try annotations.loadCurrent(scoreID: local.id!)

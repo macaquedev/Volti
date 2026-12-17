@@ -45,7 +45,7 @@ extension ScoreStore {
             matches = try await shareMatches(names)
         }
         let separate = collision == .duplicateOccurrences && compareVersions ? Set(matches.keys) : []
-        let files = try share.distinctFiles(separating: separate)
+        let (files, rows) = try share.importEntries(separating: separate)
         let list: ForScoreSetlist?
         if share.format == .score {
             guard original == nil else { throw CollectionsStore.ItemError.invalid }
@@ -55,9 +55,7 @@ extension ScoreStore {
                   !title.isEmpty, !title.utf8.contains(0) else {
                 throw PlistError(message: "A setlist name is required.")
             }
-            list = ForScoreSetlist(name: title, entries: share.entries.map {
-                ForScoreSetlistEntry(title: $0.title, filename: $0.importKey(separating: separate))
-            })
+            list = ForScoreSetlist(name: title, entries: rows)
         }
 
         // Duplicate occurrences use UUID keys. Validate each matched filename
@@ -174,34 +172,33 @@ private struct StagedShareScore: Sendable {
     let buttons: [ForScoreButton]
 }
 
-private extension ForScoreShare.Entry {
-    /// Occurrence IDs are unique UUIDs in validated archives, disjoint from
-    /// filenames ending in .pdf. They are lookup keys only, never disk paths.
-    func importKey(separating names: Set<String>) -> String? {
-        guard let filename, names.contains(filename) else { return filename }
-        return identifier?.uuidString
-    }
-}
-
 private extension ForScoreShare {
-    /// Reject inconsistent records even when Duplicate Score requests
-    /// separate copies for each occurrence of a colliding filename.
-    func distinctFiles(separating names: Set<String>) throws -> [(key: String, name: String, entry: Entry)] {
+    /// Keep every setlist row, but stage each file once unless its local match
+    /// calls for separate copies. Compare repeated records by original filename in either case.
+    func importEntries(separating names: Set<String>) throws -> (
+        files: [(key: String, name: String, entry: Entry)], rows: [ForScoreSetlistEntry]
+    ) {
         var byName: [String: Entry] = [:]
         var files: [(String, String, Entry)] = []
+        var rows: [ForScoreSetlistEntry] = []
+        rows.reserveCapacity(entries.count)
         for entry in entries {
-            guard let filename = entry.filename, let key = entry.importKey(separating: names) else { continue }
+            // Validated occurrence UUIDs are disjoint from .pdf names and never used as paths.
+            let separate = entry.filename.map { names.contains($0) } ?? false
+            let key = separate ? entry.identifier?.uuidString : entry.filename
+            rows.append(ForScoreSetlistEntry(title: entry.title, filename: key))
+            guard let filename = entry.filename, let key else { continue }
             if let first = byName[filename] {
                 if first.pdfData != nil && (entry.pdfData != first.pdfData || entry.title != first.title ||
                                             entry.metadata != first.metadata || entry.annotations != first.annotations) {
                     throw PlistError(message: "Conflicting records for “\(filename)”.")
                 }
-                if !names.contains(filename) { continue }
+                if !separate { continue }
             } else {
                 byName[filename] = entry
             }
             files.append((key, filename, entry))
         }
-        return files
+        return (files, rows)
     }
 }
