@@ -50,10 +50,17 @@ struct PDFInternalLink {
     }
 
     static func target(in links: [Self], frame: PageFrame, at point: CGPoint) -> Int? {
-        guard !links.isEmpty, PageCrop.full.contains(point) else { return nil }
-        let crop = frame.region
-        let paper = CGPoint(x: crop.minX + point.x * crop.width, y: crop.minY + point.y * crop.height)
-        let local = PageFrame.rotate(paper, degrees: -frame.angle, aspect: frame.aspect)
+        guard !links.isEmpty, let local = frame.paperPoint(at: point) else { return nil }
         return links.last { $0.area.contains(local) }?.target
+    }
+}
+
+extension PageFrame {
+    /// Inverse of viewPoint. A crop may include blank padding outside the PDF.
+    func paperPoint(at unit: CGPoint) -> CGPoint? {
+        guard PageCrop.full.contains(unit) else { return nil }
+        let paper = CGPoint(x: region.minX + unit.x * region.width, y: region.minY + unit.y * region.height)
+        let local = Self.rotate(paper, degrees: -angle, aspect: aspect)
+        return PageCrop.full.contains(local) ? local : nil
     }
 }

@@ -2,9 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-trap 'rm -f "$tmp/check" "$tmp/Frame.swift"; rmdir "$tmp"' EXIT
+trap 'rm -f "$tmp/check"; rmdir "$tmp"' EXIT
 reader=Sources/Volti/Reader
-sed -n '1p; /^struct PageFrame:/,$p' "$reader/PageCrop.swift" > "$tmp/Frame.swift"
-swiftc -swift-version 6 "$reader"/{CropGeometry,PageSize,PDFAnnotationVisibility}.swift \
-    "$tmp/Frame.swift" Tests/PDFVisibilityChecks.swift -o "$tmp/check"
+swiftc -whole-module-optimization -swift-version 6 "$reader"/{CropGeometry,PageSize,PDFAnnotationVisibility}.swift \
+    "$reader"/{SpreadLayout,ViewingOptions,Annotation/AnnotationSpace}.swift \
+    Sources/Volti/{Input/FaceGestureModels,Settings/ViewingEnums}.swift \
+    Tests/PDFVisibilityChecks.swift -o "$tmp/check"
 "$tmp/check"

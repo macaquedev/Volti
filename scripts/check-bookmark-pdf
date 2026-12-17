@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+"""Exercise physical bookmark page selection and editable ink on a synthetic PDF."""
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+
+import pymupdf as pdf
+
+
+def check_author_marks(root, binary):
+    # Reply targets are indirect references. A copied note can pull an excluded
+    # page's text and appearance into the file even when no viewer shows them.
+    root.mkdir()
+    source, scoped, output, edited = [root / name for name in
+                                      ("source.pdf", "scoped.pdf", "output.pdf", "edited.pdf")]
+    with pdf.open() as doc:
+        doc.set_metadata({"title": "Parent only"})
+        notes = []
+        for index in range(5):
+            page = doc.new_page(width=612, height=800)
+            page.insert_text((50, 50), f"Physical {index}")
+            note = page.add_freetext_annot((120, 220, 330, 260), f"Author note {index}")
+            notes.append(note.xref)
+            if index in (2, 3):
+                note.set_irt_xref(notes[0 if index == 2 else 2])
+                doc.xref_set_key(note.xref, "RT", "/R")
+            page.add_stamp_annot((120, 320, 320, 400))
+        doc.save(source)
+    original = source.read_bytes()
+    subprocess.run([binary, source, output, scoped], check=True)
+    for path, physical in [(scoped, [2, 3]), (output, [2, 3, 1, 2, 3, 3, 1])]:
+        subprocess.run(["qpdf", "--check", path], check=True, stdout=subprocess.DEVNULL)
+        with pdf.open(path) as doc:
+            assert not doc.metadata["title"] and len(doc) == len(physical)
+            # Inspect every object, including orphaned or invisible notes.
+            contents = [doc.xref_get_key(ref, "Contents")[1] for ref in range(1, doc.xref_length())
+                        if doc.xref_get_key(ref, "Subtype") == ("name", "/FreeText")]
+            assert sorted(contents) == sorted(f"Author note {index}" for index in physical), contents
+            seen = set()
+            previous = 0
+            for page, index in zip(doc, physical):
+                note, stamp, *overlay = page.annots()
+                assert note.info["content"] == f"Author note {index}" and stamp.type[1] == "Stamp"
+                assert [a.type[1] for a in overlay] == (["Ink"] if path == output else [])
+                for mark in (note, stamp):
+                    assert mark.xref not in seen and doc.xref_get_key(mark.xref, "AP/N")[0] == "xref"
+                    seen.add(mark.xref)
+                # The last single-page copy of 3 has no page 2 in its own selection.
+                paired = index == 3 and physical[page.number - 1] == 2
+                assert note.irt_xref == (previous if paired else 0)
+                assert doc.xref_get_key(note.xref, "RT")[1] == ("/R" if paired else "null")
+                previous = note.xref
+    with pdf.open(output) as doc:
+        page = doc[0]
+        note, stamp, ink = page.annots()
+        note.set_info(content="Revised")
+        note.update()
+        page.delete_annot(stamp)
+        doc.save(edited)
+    with pdf.open(edited) as doc:
+        first, repeated = doc[0], doc[3]
+        note, ink = first.annots()
+        assert note.info["content"] == "Revised" and ink.type[1] == "Ink"
+        note, stamp, ink = repeated.annots()
+        assert note.info["content"] == "Author note 2" and stamp.type[1] == "Stamp" and ink.type[1] == "Ink"
+    assert source.read_bytes() == original
+
+
+def main():
+    checks = runpy.run_path(str(Path(__file__).with_name("check-pdf-export")))
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        binary, source, output, edited = [root / name for name in
+                                          ("check", "source.pdf", "output.pdf", "edited.pdf")]
+        scoped = root / "scoped.pdf"
+        checks["build"](binary, "BookmarkPDFChecks.swift", [checks["SWIFT"] / "PDF" / name for name in
+                                                           ("PDFExportSnapshots.swift", "PDFSource.swift")])
+        with pdf.open() as doc:
+            for index in range(5):
+                page = doc.new_page(width=612, height=800)
+                page.insert_text((50, 50), f"Physical {index}")
+                doc.xref_set_key(page.xref, "Fixture", f"(page-{index})")
+            doc.save(source)
+        original = source.read_bytes()
+        subprocess.run([binary, source, output, scoped], check=True)
+        with pdf.open(scoped) as doc:
+            assert [page.get_text().strip() for page in doc] == ["Physical 2", "Physical 3"]
+            assert all(f"page-{i}".encode() not in scoped.read_bytes() for i in (0, 1, 4))
+        subprocess.run(["qpdf", "--check", output], check=True, stdout=subprocess.DEVNULL)
+        for excluded in (0, 4):
+            assert f"page-{excluded}".encode() not in output.read_bytes()
+        physical = [2, 3, 1, 2, 3, 3, 1]
+        with pdf.open(output) as doc:
+            assert not doc.is_repaired and len(doc) == len(physical)
+            assert len(checks["objects"](doc)) == len(physical)
+            for page, index in zip(doc, physical):
+                assert page.get_text().strip() == f"Physical {index}"
+                mark, = page.annots()
+                assert mark.type[1] == "Ink" and mark.vertices and abs(mark.border["width"] - (index + 1) * 0.612) < 0.001
+            page = doc[3]
+            mark, = page.annots()
+            mark.set_border(width=8)
+            mark.update()
+            doc.save(edited)
+        with pdf.open(edited) as doc:
+            for page, index in zip(doc, physical):
+                mark, = page.annots()
+                assert abs(mark.border["width"] - (8 if page.number == 3 else (index + 1) * 0.612)) < 0.001
+        assert source.read_bytes() == original
+        check_author_marks(root / "authored", binary)
+        print("PASS: author text, stamps, scoped replies and editable overlays")
+        print("PASS: scoped bookmark pages, shared snapshot, independent duplicate ink edits and unchanged source")
+
+
+if __name__ == "__main__":
+    main()

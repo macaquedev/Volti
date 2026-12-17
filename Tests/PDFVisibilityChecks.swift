@@ -24,7 +24,69 @@ struct PDFVisibilityChecks {
             }
         }
         checkLink()
+        checkHalfTurnLinks()
+        checkMarkerDrag()
         print("All 64 PDF annotation masks and internal link geometry passed")
+    }
+
+    private static func checkMarkerDrag() {
+        // Drag points come from the unzoomed slot. The finger, not the
+        // original grab offset or the ring radius, determines the new center.
+        let size = CGSize(width: 1024, height: 1366)
+        let slot = CGRect(origin: .zero, size: size)
+        let spread = SpreadGeometry(content: size, frames: [slot], offset: .zero, scrollsVertically: false)
+        var frame = PageFrame(physical: 1, region: PageCrop.full, angle: 0, aspect: 0.75, isSplit: false)
+        func destination(_ point: CGPoint) -> CGPoint? {
+            spread.visibleUnitPoint(point, on: 0).flatMap { frame.paperPoint(at: $0) }
+        }
+        let edge = CGPoint(x: 6, y: 706)
+        precondition(destination(edge) == CGPoint(x: 6 / size.width, y: 706 / size.height))
+        precondition(destination(CGPoint(x: -1, y: 706)) == nil)
+        frame.region = CGRect(x: -0.1, y: 0.5, width: 1.2, height: 0.5)
+        frame.angle = -4
+        frame.isSplit = true
+        precondition(destination(edge) == nil) // blank padding
+        let local = CGPoint(x: 328, y: 846)
+        let page = destination(local)!
+        precondition(frame.shows(page: 1, x: page.x, y: page.y))
+        let view = frame.viewPoint(x: page.x, y: page.y)
+        precondition(abs(view.x * size.width - local.x) < 1e-8)
+        precondition(abs(view.y * size.height - local.y) < 1e-8)
+    }
+
+    private static func checkHalfTurnLinks() {
+        let size = CGSize(width: 1024, height: 1366)
+        let layout = SpreadLayout(container: size, options: .init(halfPageTurns: true), isHalfStep: true)
+        var spread = layout.geometry(aspects: [0.75, 0.75])
+        let paper = CGRect(x: 0, y: 0, width: 600, height: 800)
+        let frame = PageFrame(physical: 4, region: PageCrop.full, angle: 0, aspect: 0.75, isSplit: false)
+
+        // Both sheets have links at the same coordinates. Only the incoming
+        // page owns the top, and only the outgoing page owns the bottom.
+        func target(at fraction: CGFloat, linkedSlots: [Int]) -> Int? {
+            for index in spread.frames.indices {
+                let slot = spread.frames[index]
+                let local = CGPoint(x: slot.width / 2, y: slot.height * fraction)
+                guard let unit = spread.visibleUnitPoint(local, on: index), linkedSlots.contains(index) else { continue }
+                let area = CGRect(x: 280, y: paper.height * (1 - fraction) - 10, width: 40, height: 20)
+                let link = PDFInternalLink(bounds: area, paper: paper, target: index + 5)!
+                if let page = PDFInternalLink.target(in: [link], frame: frame, at: unit) { return page }
+            }
+            return nil
+        }
+        precondition(target(at: 0.25, linkedSlots: [0, 1]) == 6)
+        precondition(target(at: 0.25, linkedSlots: [0]) == nil)
+        precondition(target(at: 0.75, linkedSlots: [0, 1]) == 5)
+        precondition(target(at: 0.75, linkedSlots: [1]) == nil)
+        precondition(spread.visibleUnitPoint(CGPoint(x: -1, y: 120), on: 1) == nil)
+        spread = layout.geometry(aspects: [0.75, 0.75], dividerFraction: 0.8)
+        precondition(target(at: 0.75, linkedSlots: [0, 1]) == 6)
+        precondition(target(at: 0.75, linkedSlots: [0]) == nil)
+        spread = layout.geometry(aspects: [0.75, 0.75], dividerFraction: 0.2)
+        precondition(target(at: 0.25, linkedSlots: [0, 1]) == 5)
+        precondition(target(at: 0.25, linkedSlots: [1]) == nil)
+        let full = SpreadLayout(container: size, options: .init(), isHalfStep: false).geometry(aspects: [0.75])
+        precondition(full.visibleUnitPoint(.zero, on: 0) == .zero)
     }
 
     private static func checkLink() {

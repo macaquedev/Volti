@@ -133,7 +133,23 @@ struct PDFPageAssembly {
             if occurrences.count == occurrence { occurrences.append([]) }
             occurrences[occurrence].append((page, target, rotation))
         }
-        let excluded = Set(source.pages.map(\.reference)).subtracting(first.keys)
+        var excluded = Set(source.pages.map(\.reference)).subtracting(first.keys)
+        if !excluded.isEmpty {
+            // A reply can reach another page's annotation through /IRT even
+            // when the target has no /P link back to its page. Keep objects
+            // listed on a selected page if a producer reused a reference.
+            var selectedMarks = Set<PDFReference>()
+            var excludedMarks = Set<PDFReference>()
+            for page in source.pages {
+                guard let marks = file.resolve(page.dictionary["Annots"]).array else { continue }
+                if first[page.reference] == nil {
+                    excludedMarks.formUnion(marks.compactMap(\.reference))
+                } else {
+                    selectedMarks.formUnion(marks.compactMap(\.reference))
+                }
+            }
+            excluded.formUnion(excludedMarks.subtracting(selectedMarks))
+        }
         for group in occurrences {
             try Task.checkCancellation()
             try appendGroup(group, source: source, first: first, excluded: excluded)
@@ -162,7 +178,9 @@ struct PDFPageAssembly {
                 return .array(values.map(copy))
             case .dictionary(let dictionary):
                 var result = PDFDictionary()
+                let detached = dictionary["IRT"]?.reference.map(excluded.contains) == true
                 for (key, entry) in dictionary.entries {
+                    if detached && (key == "IRT" || key == "RT") { continue }
                     if key == "Dest" || (key == "D" && file.resolve(dictionary["S"]).name == "GoTo") {
                         let destination = source.destination(entry)
                         if let target = file.resolve(destination).array?.first?.reference, excluded.contains(target) { continue }

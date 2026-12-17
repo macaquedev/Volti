@@ -1,6 +1,39 @@
 import Foundation
 import GRDB
 
+extension Score {
+    /// Physical names are fixed. Reserve them before deriving any bookmark
+    /// names so the result doesn't depend on where the parent appears.
+    struct ExportNames {
+        private var reserved: Set<String>
+
+        init(reserving scores: some Sequence<Score>) {
+            reserved = Set(scores.lazy.filter { !$0.isBookmark }.map { GeneratedPDF.filenameKey($0.filename) })
+        }
+
+        mutating func reserve(_ score: Score) -> String {
+            guard score.isBookmark else { return score.filename }
+            let parent = score.parentFilename.map(GeneratedPDF.filenameKey)
+            let name = GeneratedPDF.filename(named: score.title.replacingOccurrences(of: "\\", with: "-"))
+            let stem = String(name.dropLast(4))
+            var number = 1
+            var candidate = name
+            while true {
+                // Truncation can make the first numbered variant equal the parent.
+                let key = GeneratedPDF.filenameKey(candidate)
+                if key != parent, reserved.insert(key).inserted { return candidate }
+                number += 1
+                candidate = GeneratedPDF.filename(stem: stem, extension: "pdf", copyNumber: number)
+            }
+        }
+    }
+
+    var exportPDFFilename: String {
+        var names = ExportNames(reserving: [])
+        return names.reserve(self)
+    }
+}
+
 /// ShareLink can request its items in any order, or simultaneously. Verify
 /// every score before exposing the first one, then serve one immutable result.
 actor OriginalPDFBatch {
@@ -9,6 +42,7 @@ actor OriginalPDFBatch {
         let data: Data
     }
 
+    nonisolated let filenames: [String]
     private let store: ScoreStore
     private let scores: [Score]
     private var result: Result<[File], Error>?
@@ -16,6 +50,8 @@ actor OriginalPDFBatch {
     init(_ scores: [Score], in store: ScoreStore) {
         self.store = store
         self.scores = scores
+        var names = Score.ExportNames(reserving: scores)
+        filenames = scores.map { names.reserve($0) }
     }
 
     func files() throws -> [File] {
@@ -28,19 +64,24 @@ actor OriginalPDFBatch {
     private func prepare() throws -> [File] {
         guard !scores.isEmpty else { throw CocoaError(.fileReadNoSuchFile) }
         var sources: [CopySource] = []
-        let files = try scores.map { score in
+        let files = try zip(scores, filenames).map { score, filename in
             try Task.checkCancellation()
-            guard score.filename == (score.filename as NSString).lastPathComponent else {
+            guard filename == (filename as NSString).lastPathComponent else {
                 throw CocoaError(.fileReadInvalidFileName)
             }
-            let source = try CopySource(score, store: store, offset: 0)
-            sources.append(source)
+            if !score.isBookmark {
+                sources.append(try CopySource(score, store: store, offset: 0))
+            }
             let data = try store.pdfSource(for: score).data()
             // Only map private snapshots. Mapping library files would let
             // outside changes affect bytes after the digest was checked.
-            return File(filename: source.file.name, data: scores.count == 1 ? data : try Self.snapshot(data))
+            return File(filename: filename, data: scores.count == 1 ? data : try Self.snapshot(data))
         }
-        try store.dbQueue.read { [store, sources] db in
+        try store.dbQueue.read { [store, sources, scores] db in
+            for score in scores where score.isBookmark {
+                try Task.checkCancellation()
+                _ = try score.currentDocument(in: db)
+            }
             for source in sources {
                 try Task.checkCancellation()
                 _ = try source.current(in: db, store: store)
