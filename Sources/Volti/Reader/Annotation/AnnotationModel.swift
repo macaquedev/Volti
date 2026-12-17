@@ -195,22 +195,25 @@ final class AnnotationModel {
         marks.filter { $0.layerID == layerID && $0.page == page }
     }
 
-    func content(of layer: AnnotationLayer, page: Int, includingLive: Bool = true) -> LayerContent {
+    func content(of layer: AnnotationLayer, page: Int, includingLive: Bool = true,
+                 liftedStampIDs: Set<Int64> = []) -> LayerContent {
         guard let id = layer.id else { return LayerContent(image: nil, drawing: nil, marks: []) }
         return LayerContent(
             image: includingLive ? image(layerID: id, page: page) : nil,
             drawing: includingLive ? drawings[DrawingKey(layerID: id, page: page)] : nil,
-            // The editor owns active text, including its live box and handles.
-            marks: marks(layerID: id, page: page).filter { includingLive || $0.kind != .text })
+            // The editor owns live text boxes and stamps floating above a lasso.
+            marks: marks(layerID: id, page: page).filter { mark in
+                includingLive || (mark.kind != .text && mark.id.map(liftedStampIDs.contains) != true)
+            })
     }
 
     func overlayImages(
-        frame: PageFrame, size: CGSize, scale: CGFloat, editorShown: Bool
+        frame: PageFrame, size: CGSize, scale: CGFloat, editorShown: Bool, liftedStampIDs: Set<Int64> = []
     ) -> (annotation: UIImage?, highlight: UIImage?) {
         let page = frame.physical
         let contents = orderedLayers(on: page).filter(\.isVisible).map { layer in
             let isLive = editorShown && isEditing && page == editingPage && layer.id == activeLayerID
-            return content(of: layer, page: page, includingLive: !isLive)
+            return content(of: layer, page: page, includingLive: !isLive, liftedStampIDs: liftedStampIDs)
         }
         func render(_ ink: InkLayer) -> UIImage? {
             AnnotationRenderer.image(of: contents, size: size, scale: scale, crop: frame.region, angle: frame.angle, ink: ink)
@@ -631,14 +634,37 @@ final class AnnotationModel {
     /// switch. Only replace the exact version that produced the edit.
     @discardableResult
     func editText(_ mark: AnnotationMark, replacingWith updated: AnnotationMark) -> Bool {
-        guard mark.kind == .text, updated.kind == .text, updated.id == mark.id,
+        mark.kind == .text && replaceMark(mark, with: updated)
+    }
+
+    @discardableResult
+    private func replaceMark(_ mark: AnnotationMark, with updated: AnnotationMark) -> Bool {
+        guard updated.kind == mark.kind, updated.id == mark.id,
               updated.layerID == mark.layerID, updated.page == mark.page,
               let index = marks.firstIndex(of: mark) else { return false }
         guard mark != updated else { return true }
         marks[index] = updated
-        registerUndo { $0.editText(updated, replacingWith: mark) }
+        registerUndo { $0.replaceMark(updated, with: mark) }
         marksChanged()
         return true
+    }
+
+    /// Stamps remain editable objects on the destination layer. Only a new
+    /// copy receives a new ID. An adjustment and move form one change.
+    func placeStamps(_ stamps: [AnnotationMark], delta: CGPoint, copying: Bool, layerID: Int64, page: Int) {
+        for stamp in stamps where stamp.kind == .stamp {
+            var placed = stamp
+            placed.x += delta.x
+            placed.y += delta.y
+            if copying {
+                placed.id = draftID()
+                placed.layerID = layerID
+                placed.page = page
+                restoreMark(placed)
+            } else if let original = marks.first(where: { $0.id == stamp.id }) {
+                replaceMark(original, with: placed)
+            }
+        }
     }
 
     /// Moves a mark without persisting, for a drag in progress.

@@ -1,5 +1,5 @@
-import CoreImage
 import PencilKit
+import SwiftUI
 import UIKit
 
 /// PencilKit clips a stroke before applying its transform. Intersect the lasso
@@ -40,14 +40,39 @@ enum LassoInk {
         return (inside, outside)
     }
 
+    /// Approximate the visible area in view points. A short clipped fragment
+    /// contributes only its own length, not the length of the entire path.
+    static func coverage(of stroke: PKStroke) -> Double {
+        let path = stroke.path
+        guard let first = path.first else { return 0 }
+        let t = stroke.transform
+        let scale = abs(t.a * t.d - t.b * t.c)
+        let ranges = stroke.mask == nil ? [CGFloat.zero...CGFloat(path.count - 1)] : stroke.maskedPathRanges
+        var area: CGFloat = 0
+        for range in ranges {
+            var previous = path.interpolatedPoint(at: range.lowerBound)
+            var cursor = range.lowerBound
+            while cursor < range.upperBound {
+                cursor = min(cursor.rounded(.down) + 1, range.upperBound)
+                let point = path.interpolatedPoint(at: cursor)
+                let length = hypot(point.location.x - previous.location.x, point.location.y - previous.location.y)
+                area += length * (point.size.width + previous.size.width) * 0.5
+                previous = point
+            }
+        }
+        return max(area, first.size.width * first.size.height) * scale
+    }
+
+    // PencilKit can reuse a render for the previous mask or ink when paths
+    // share storage. Undo needs the original intact, including its brush key.
+    static func rebuilt(_ stroke: PKStroke, ink: PKInk, mask: UIBezierPath?) -> PKStroke {
+        let path = PKStrokePath(controlPoints: stroke.path, creationDate: stroke.path.creationDate)
+        return PKStroke(ink: ink, path: path, transform: stroke.transform, mask: mask, randomSeed: stroke.randomSeed)
+    }
+
     private static func fragment(of stroke: PKStroke, in mask: CGPath) -> PKStroke? {
         guard !mask.isEmpty else { return nil }
-        // PencilKit caches the mask during the alpha probe. Sharing a path
-        // with the original or the other fragment can show the wrong half
-        // until the drawing is reloaded. Isolate both before any rendering.
-        let path = PKStrokePath(controlPoints: stroke.path, creationDate: stroke.path.creationDate)
-        let result = PKStroke(ink: stroke.ink, path: path, transform: stroke.transform,
-                              mask: UIBezierPath(cgPath: mask), randomSeed: stroke.randomSeed)
+        let result = rebuilt(stroke, ink: stroke.ink, mask: UIBezierPath(cgPath: mask))
         if !result.maskedPathRanges.isEmpty { return result }
 
         // A mask can cover just the edge of a wide nib, a dot, or nothing but
@@ -66,6 +91,7 @@ enum LassoInk {
 
 /// Content picked up by the lasso in view coordinates. The canvas hides
 /// lifted strokes, and text and stamp previews retain their original positions here.
+@MainActor
 struct LiftedSelection {
     let pageWidth: CGFloat
     let outline: CGPath
@@ -77,14 +103,85 @@ struct LiftedSelection {
     let pixelsPerPoint: CGFloat
     var marks: [AnnotationMark] = []
     var offset: CGPoint = .zero
-    var adjustment = SelectionAdjustment()
+    var adjustment: HSBA?
     /// A duplicate or paste: nothing is cut from where it came from, and dropping it always changes the page.
     var isCopy = false
 
-    var hasChanges: Bool { hypot(offset.x, offset.y) >= 0.5 || !adjustment.isIdentity || isCopy }
-    var shownStrokes: [PKStroke] { adjustment.apply(to: strokes) }
-    var shownPixels: CGImage? { pixels.map { adjustment.apply(to: $0) } }
+    var hasChanges: Bool { hypot(offset.x, offset.y) >= 0.5 || adjustment != nil || isCopy }
+
+    var shownStrokes: [PKStroke] {
+        guard let adjustment else { return strokes }
+        let colour = RGBA(hsb: adjustment).uiColor
+        return strokes.map { stroke in
+            LassoInk.rebuilt(stroke, ink: PKInk(stroke.ink.inkType, color: colour), mask: stroke.mask?.copy() as? UIBezierPath)
+        }
+    }
+
+    var shownPixels: CGImage? {
+        guard let pixels, let adjustment else { return pixels }
+        return RasterImage.edited(pixels) { context in
+            context.setBlendMode(.sourceIn)
+            context.setFillColor(RGBA(hsb: adjustment).uiColor.cgColor)
+            context.fill(RasterImage.bounds(of: pixels))
+        } ?? pixels
+    }
+
+    var shownStamps: [AnnotationMark] {
+        let stamps = marks.filter { $0.kind == .stamp }
+        guard let adjustment else { return stamps }
+        let colour = RGBA(hsb: adjustment).hex
+        return stamps.map { stamp in
+            var changed = stamp
+            changed.colour = colour
+            changed.tinted = true
+            return changed
+        }
+    }
+
+    var palette: SelectionPalette {
+        var palette = SelectionPalette()
+        for stroke in strokes {
+            palette.add(RGBA(stroke.ink.color).hsb, area: LassoInk.coverage(of: stroke))
+        }
+        let scale = pageWidth / AnnotationSpace.width
+        for stamp in marks where stamp.kind == .stamp {
+            let colour = stamp.tinted == false ? RGBA.black : RGBA(hex: stamp.colour)
+            let side = stamp.size * scale
+            palette.add(colour.hsb, area: side * side)
+        }
+        if let pixels { palette.includePixels(RasterImage.selectionColour(pixels)) }
+        return palette
+    }
+
     var bounds: CGRect { outline.boundingBoxOfPath.offsetBy(dx: offset.x, dy: offset.y) }
+
+    /// Only the transient layer is flattened. Saving, copying and undo all
+    /// use the original stroke paths and stamp records.
+    func preview(transform: CGAffineTransform, scale: CGFloat) -> (UIImage?, CGRect) {
+        let stamps = shownStamps
+        let drawing = PKDrawing(strokes: shownStrokes)
+        var rect = drawing.strokes.isEmpty ? CGRect.null : drawing.bounds
+        for stamp in stamps {
+            rect = rect.union(AnnotationRenderer.markBounds(stamp).applying(transform))
+        }
+        guard !rect.isEmpty, rect.width.isFinite, rect.height.isFinite else { return (nil, .zero) }
+        let renderScale = min(scale, 4096 / max(rect.width, rect.height))
+        var image: UIImage?
+        UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
+            let ink = drawing.strokes.isEmpty ? nil : drawing.image(from: rect, scale: renderScale)
+            if stamps.isEmpty {
+                image = ink
+            } else {
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = renderScale
+                image = UIGraphicsImageRenderer(bounds: rect, format: format).image { _ in
+                    ink?.draw(in: rect)
+                    for stamp in stamps { AnnotationRenderer.draw(stamp, transform: transform) }
+                }
+            }
+        }
+        return (image, rect)
+    }
 
     /// View bounds can change between pages. Convert using page width just like
     /// persisted annotations, retaining original pixel data at full resolution.
@@ -97,68 +194,14 @@ struct LiftedSelection {
             pageWidth: width, outline: path, originalDrawing: PKDrawing(),
             strokes: PKDrawing(strokes: shownStrokes).transformed(using: scale).strokes,
             pixels: shownPixels, pixelOutline: pixelOutline, pixelRect: pixelRect,
-            pixelsPerPoint: pixelsPerPoint / ratio, offset: offset.applying(scale), isCopy: true)
+            pixelsPerPoint: pixelsPerPoint / ratio, marks: shownStamps, offset: offset.applying(scale), isCopy: true)
     }
 
     func copied(offset newOffset: CGPoint, drawing: PKDrawing) -> LiftedSelection {
         LiftedSelection(
             pageWidth: pageWidth, outline: outline, originalDrawing: drawing, strokes: shownStrokes, pixels: shownPixels,
-            pixelOutline: pixelOutline, pixelRect: pixelRect, pixelsPerPoint: pixelsPerPoint, offset: newOffset, isCopy: true)
-    }
-}
-
-/// forScore's Adjust popover: four sliders resting at the middle, which leaves the selection as drawn.
-struct SelectionAdjustment: Equatable {
-    var hue = 0.5
-    var saturation = 0.5
-    var brightness = 0.5
-    var opacity = 0.5
-
-    var isIdentity: Bool { self == SelectionAdjustment() }
-    private var alpha: CGFloat { CGFloat(min(1, opacity * 2)) }
-
-    func apply(to colour: UIColor) -> UIColor {
-        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        guard colour.getHue(&h, saturation: &s, brightness: &b, alpha: &a) else { return colour }
-        let shifted = (h + CGFloat(hue - 0.5)).truncatingRemainder(dividingBy: 1)
-        return UIColor(
-            hue: shifted < 0 ? shifted + 1 : shifted,
-            saturation: min(1, s * CGFloat(saturation * 2)),
-            brightness: min(1, max(0, b + CGFloat(brightness - 0.5))),
-            alpha: a * alpha)
-    }
-
-    func apply(to strokes: [PKStroke]) -> [PKStroke] {
-        guard !isIdentity else { return strokes }
-        return strokes.map { stroke in
-            var changed = stroke
-            changed.ink = PKInk(stroke.ink.inkType, color: apply(to: stroke.ink.color))
-            return changed
-        }
-    }
-
-    private static let context = CIContext()
-
-    func apply(to image: CGImage) -> CGImage {
-        guard !isIdentity else { return image }
-        var result = CIImage(cgImage: image)
-        if let filter = CIFilter(name: "CIHueAdjust") {
-            filter.setValue(result, forKey: kCIInputImageKey)
-            filter.setValue((hue - 0.5) * 2 * .pi, forKey: kCIInputAngleKey)
-            result = filter.outputImage ?? result
-        }
-        if let filter = CIFilter(name: "CIColorControls") {
-            filter.setValue(result, forKey: kCIInputImageKey)
-            filter.setValue(saturation * 2, forKey: kCIInputSaturationKey)
-            filter.setValue(brightness - 0.5, forKey: kCIInputBrightnessKey)
-            result = filter.outputImage ?? result
-        }
-        if let filter = CIFilter(name: "CIColorMatrix") {
-            filter.setValue(result, forKey: kCIInputImageKey)
-            filter.setValue(CIVector(x: 0, y: 0, z: 0, w: alpha), forKey: "inputAVector")
-            result = filter.outputImage ?? result
-        }
-        return Self.context.createCGImage(result, from: CIImage(cgImage: image).extent) ?? image
+            pixelOutline: pixelOutline, pixelRect: pixelRect, pixelsPerPoint: pixelsPerPoint,
+            marks: shownStamps, offset: newOffset, isCopy: true)
     }
 }
 
@@ -167,14 +210,19 @@ final class LassoPopupView: UIView {
     enum Action { case duplicate, copy, cut, adjust, clear, paste, returnToOrigin }
 
     var onAction: ((Action) -> Void)?
-    var onAdjust: ((SelectionAdjustment) -> Void)?
-    private var adjustment = SelectionAdjustment()
+    var onAdjust: ((HSBA) -> Void)?
+    var onResize: (() -> Void)?
+    var adjustment: HSBA? {
+        didSet { adjustButton?.isEnabled = adjustment != nil }
+    }
+
+    private weak var adjustButton: UIButton?
+    private let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialLight))
     private let content = UIView()
 
     init(pasteOnly: Bool) {
         super.init(frame: .zero)
         overrideUserInterfaceStyle = .light
-        let blur = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialLight))
         blur.layer.cornerRadius = 22
         blur.clipsToBounds = true
         addSubview(blur)
@@ -200,14 +248,15 @@ final class LassoPopupView: UIView {
 
     private func showButtons(pasteOnly: Bool) {
         content.subviews.forEach { $0.removeFromSuperview() }
+        let clipboard = "doc.on.clipboard"
         let items: [(String, String, Action)] = pasteOnly
             ? [
-                ("doc.on.doc.fill", "Paste", .paste),
+                (clipboard, "Paste", .paste),
                 ("return", "Return to Original Position", .returnToOrigin),
             ]
             : [
                 ("plus.square.on.square", "Duplicate", .duplicate),
-                ("doc.on.doc.fill", "Copy", .copy),
+                (clipboard, "Copy", .copy),
                 ("scissors", "Cut", .cut),
                 ("slider.horizontal.3", "Adjust", .adjust),
                 ("xmark", "Clear", .clear),
@@ -221,6 +270,10 @@ final class LassoPopupView: UIView {
             button.tintColor = .label
             button.accessibilityLabel = label
             button.accessibilityIdentifier = "annotation.lasso.\(label.lowercased())"
+            if action == .adjust {
+                adjustButton = button
+                button.isEnabled = adjustment != nil
+            }
             button.addAction(UIAction { [weak self, weak button] _ in
                 if action == .returnToOrigin { button?.isEnabled = false }
                 if action == .adjust { self?.showAdjust() }
@@ -230,32 +283,102 @@ final class LassoPopupView: UIView {
         }
         let width = CGFloat(items.count) * 48 + (pasteOnly ? 12 : 4)
         resize(to: CGSize(width: width, height: 48))
-        stack.frame = content.bounds.insetBy(dx: 4, dy: 0)
+        stack.frame = content.bounds.insetBy(dx: 2, dy: 0)
         content.addSubview(stack)
     }
 
     private func showAdjust() {
+        guard let adjustment else { return }
         content.subviews.forEach { $0.removeFromSuperview() }
-        let rows: [(String, WritableKeyPath<SelectionAdjustment, Double>)] = [
+        let rows: [(String, WritableKeyPath<HSBA, Double>)] = [
             ("Hue", \.hue), ("Saturation", \.saturation), ("Brightness", \.brightness), ("Opacity", \.opacity),
         ]
-        resize(to: CGSize(width: 250, height: 20 + CGFloat(rows.count) * 36))
+        let rowHeight: CGFloat = 44
+        resize(to: CGSize(width: 292, height: 18 + CGFloat(rows.count) * rowHeight))
+        blur.layer.cornerRadius = 28
+        blur.layer.cornerCurve = .continuous
         for (index, row) in rows.enumerated() {
-            let y = 10 + CGFloat(index) * 36
-            let label = UILabel(frame: CGRect(x: 14, y: y, width: 220, height: 14))
-            label.text = row.0
-            label.font = .systemFont(ofSize: 11, weight: .semibold)
-            let slider = UISlider(frame: CGRect(x: 12, y: y + 14, width: 226, height: 18))
-            slider.value = Float(adjustment[keyPath: row.1])
-            slider.accessibilityLabel = row.0
-            slider.accessibilityIdentifier = "annotation.lasso.adjust.\(row.0.lowercased())"
-            slider.addAction(UIAction { [weak self, weak slider] _ in
-                guard let self, let slider else { return }
-                adjustment[keyPath: row.1] = Double(slider.value)
-                onAdjust?(adjustment)
-            }, for: .valueChanged)
-            content.addSubview(label)
+            let frame = CGRect(x: 10, y: 9 + CGFloat(index) * rowHeight, width: bounds.width - 20, height: rowHeight)
+            let slider = AdjustmentRow(frame: frame, title: row.0, value: adjustment[keyPath: row.1])
+            slider.onChange = { [weak self] value in
+                guard let self, var current = self.adjustment else { return }
+                current[keyPath: row.1] = value
+                self.adjustment = current
+                onAdjust?(current)
+            }
             content.addSubview(slider)
+        }
+        onResize?()
+        onAdjust?(adjustment)
+        UIAccessibility.post(notification: .layoutChanged, argument: content.subviews.first)
+    }
+
+    /// The whole row tracks relative motion. Touching the rail alone leaves the value unchanged.
+    private final class AdjustmentRow: UIView {
+        var onChange: ((Double) -> Void)?
+        private let fill = UIView()
+        private var value: Double
+        private var startValue: Double = 0
+
+        init(frame: CGRect, title: String, value: Double) {
+            self.value = value
+            super.init(frame: frame)
+            isAccessibilityElement = true
+            accessibilityTraits = .adjustable
+            accessibilityLabel = title
+            accessibilityIdentifier = "annotation.lasso.adjust.\(title.lowercased())"
+
+            let label = UILabel(frame: CGRect(x: 0, y: 1, width: bounds.width, height: 16))
+            label.text = title
+            label.font = .systemFont(ofSize: 12, weight: .semibold)
+            addSubview(label)
+
+            let rail = UIView(frame: CGRect(x: 0, y: 24.5, width: bounds.width, height: 7))
+            rail.backgroundColor = UIColor.black.withAlphaComponent(0.10)
+            rail.layer.cornerRadius = rail.bounds.height / 2
+            rail.clipsToBounds = true
+            addSubview(rail)
+            fill.frame = rail.bounds
+            fill.layer.cornerRadius = rail.layer.cornerRadius
+            fill.backgroundColor = UIColor(Theme.panel.accent).resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+            rail.addSubview(fill)
+            updateDisplay()
+
+            let pan = AnnotationPan(target: self, action: #selector(drag(_:)))
+            pan.maximumNumberOfTouches = 1
+            addGestureRecognizer(pan)
+        }
+
+        required init?(coder: NSCoder) { fatalError() }
+
+        @objc private func drag(_ pan: AnnotationPan) {
+            switch pan.state {
+            case .began: startValue = value
+            case .changed, .ended: break
+            case .cancelled:
+                setValue(startValue)
+                return
+            default: return
+            }
+            guard let origin = pan.origin else { return }
+            let distance = pan.location(in: self).x - origin.x
+            setValue(HSBA.dragged(from: startValue, by: distance, width: bounds.width))
+        }
+
+        override func accessibilityIncrement() { setValue(value + 0.01) }
+        override func accessibilityDecrement() { setValue(value - 0.01) }
+
+        private func setValue(_ proposed: Double) {
+            let next = min(1, max(0, proposed))
+            guard next != value else { return }
+            value = next
+            updateDisplay()
+            onChange?(next)
+        }
+
+        private func updateDisplay() {
+            fill.frame.size.width = HSBA.fillWidth(for: value, width: bounds.width)
+            accessibilityValue = value.formatted(.percent.precision(.fractionLength(0)))
         }
     }
 }

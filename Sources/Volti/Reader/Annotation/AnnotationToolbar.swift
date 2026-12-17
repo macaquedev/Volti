@@ -200,14 +200,24 @@ struct AnnotationToolbar: View {
                 annotations.isRulerActive.toggle()
             }
             ToolOptionsButton(annotations: annotations, tool: .lasso, symbol: annotations.lassoShape.symbol,
-                              label: "Select", identifier: "annotation.lasso") { choosing in
-                LassoShapePicker(annotations: annotations, choosing: choosing)
+                              label: "Select", identifier: "annotation.lasso") {
+                Section("Lasso") {
+                    ForEach(LassoShape.allCases) { shape in
+                        // Re-selecting the checked shape also drops the current selection.
+                        Toggle(isOn: Binding(get: { annotations.lassoShape == shape },
+                                             set: { _ in annotations.lassoShape = shape })) {
+                            Label(shape.title, systemImage: shape.symbol)
+                        }
+                        .menuActionDismissBehavior(.enabled)
+                        .accessibilityIdentifier("annotation.lasso.\(shape.rawValue)")
+                    }
+                }
             }
             toolButton("character.cursor.ibeam", label: "Text", identifier: "annotation.text", isSelected: annotations.tool == .text) {
                 annotations.tool = .text
             }
             ToolOptionsButton(annotations: annotations, tool: .eraser, symbol: "eraser",
-                              label: "Eraser", identifier: "annotation.eraser") { _ in
+                              label: "Eraser", identifier: "annotation.eraser") {
                 EraserSizePopover(annotations: annotations)
             }
             ClearLayerButton(annotations: annotations)
@@ -327,60 +337,34 @@ private struct ToolOptionsButton<Options: View>: View {
     let symbol: String
     let label: String
     let identifier: String
-    @ViewBuilder let options: (Binding<Bool>) -> Options
+    @ViewBuilder let options: () -> Options
     @State private var showingOptions = false
 
     var body: some View {
         let selected = annotations.tool == tool
-        Button {
-            if selected { showingOptions = true } else { annotations.tool = tool }
-        } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 22, weight: .regular))
-                .foregroundStyle(Theme.annotationBar.accent)
-                .frame(width: AnnotationToolbarMetrics.toolWidth, height: AnnotationToolbarMetrics.toolRowHeight)
-                .annotationToolSelection(selected)
+        let icon = Image(systemName: symbol)
+            .font(.system(size: 22, weight: .regular))
+            .foregroundStyle(Theme.annotationBar.accent)
+            .frame(width: AnnotationToolbarMetrics.toolWidth, height: AnnotationToolbarMetrics.toolRowHeight)
+            .annotationToolSelection(selected)
+
+        Group {
+            if selected && tool == .lasso {
+                Menu { options() } label: { icon }
+                    .tint(.primary)
+                    .menuOrder(.fixed)
+                    .menuIndicator(.hidden)
+            } else {
+                Button {
+                    if selected { showingOptions = true } else { annotations.tool = tool }
+                } label: { icon }
+                .popover(isPresented: $showingOptions) { options() }
+            }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(identifier)
-        .popover(isPresented: $showingOptions) { options($showingOptions) }
-    }
-}
-
-private struct LassoShapePicker: View {
-    let annotations: AnnotationModel
-    @Binding var choosing: Bool
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("Lasso")
-                .font(.system(size: 13))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-            ForEach(LassoShape.allCases) { shape in
-                Button {
-                    annotations.lassoShape = shape
-                    choosing = false
-                } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "checkmark").opacity(annotations.lassoShape == shape ? 1 : 0).frame(width: 18)
-                        Image(systemName: shape.symbol).frame(width: 24)
-                        Text(shape.title)
-                        Spacer(minLength: 0)
-                    }
-                    .padding(.horizontal, 16)
-                    .frame(height: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("annotation.lasso.\(shape.rawValue)")
-            }
-        }
-        .frame(width: 200)
-        .presentationCompactAdaptation(.popover)
     }
 }
 

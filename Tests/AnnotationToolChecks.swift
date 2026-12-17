@@ -2,6 +2,44 @@ import Foundation
 
 @main
 struct AnnotationToolChecks {
+    private static func checkSelectionAdjustments() {
+        let blank = SelectionPalette()
+        let halfway = HSBA(hue: 0.5, saturation: 0.5, brightness: 0.5, opacity: 0.5)
+        precondition(blank.initial == halfway && blank.adjustment(for: halfway) == nil)
+        let red = HSBA(hue: 0, saturation: 0.75, brightness: 0.8)
+        let blue = HSBA(hue: 0.665, saturation: 0.76, brightness: 0.8)
+        var single = SelectionPalette()
+        single.add(red, area: 112)
+        precondition(single.initial == red && single.adjustment(for: red) == nil)
+        var changed = red
+        changed.opacity = HSBA.dragged(from: red.opacity, by: -66, width: 272)
+        precondition(single.adjustment(for: changed)?.opacity == 0.75)
+        precondition(HSBA.dragged(from: 0.72, by: 0, width: 272) == 0.72)
+        precondition(HSBA.dragged(from: 0, by: 263, width: 272) == 263.0 / 264)
+        precondition(HSBA.dragged(from: 0, by: 264, width: 272) == 1)
+        precondition(HSBA.dragged(from: 0.25, by: 132, width: 272) == 0.75)
+        precondition(HSBA.dragged(from: 0.25, by: -132, width: 272) == 0)
+        precondition(HSBA.dragged(from: 0.625, by: 132, width: 272) == 1)
+        precondition(HSBA.dragged(from: 0.5, by: 16, width: 8) == 0.5)
+        precondition(HSBA.dragged(from: 0.5, by: .nan, width: 272) == 0.5)
+        for (value, expected) in [(0.0, 0.0), (0.01, 0), (0.5, 134.5), (0.75, 203.25),
+                                  (0.8, 217), (1, 272), (1.1, 272)] {
+            precondition(HSBA.fillWidth(for: value, width: 272) == expected)
+        }
+        precondition(single.adjustment(for: red) == nil)
+        for colours in [[blue, red], [red, blue]] {
+            var mixed = SelectionPalette()
+            for colour in colours { mixed.add(colour, area: 120) }
+            precondition(mixed.initial == blue && mixed.adjustment(for: mixed.initial) == blue)
+            mixed.add(red, area: 90)
+            precondition(mixed.initial == red && mixed.adjustment(for: changed) == changed)
+        }
+        var raster = SelectionPalette()
+        raster.includePixels(red)
+        precondition(raster.adjustment(for: red) == nil && raster.adjustment(for: blue) == blue)
+        print("Lasso uses absolute colour, relative drags and a stable dominant ink")
+    }
+
     private static func checkDrawingReset(_ defaults: UserDefaults) {
         let oldPen = UUID(), newPen = UUID()
         defaults.set(Data([1, 2, 3]), forKey: "annotation.presets")
@@ -23,6 +61,7 @@ struct AnnotationToolChecks {
     }
 
     static func main() {
+        checkSelectionAdjustments()
         let suite = UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }

@@ -47,23 +47,17 @@ struct RGBA: Codable, Hashable, Sendable {
     }
 }
 
-struct HSBA: Hashable, Sendable {
-    var hue: Double
-    var saturation: Double
-    var brightness: Double
-}
-
 extension RGBA {
     var hsb: HSBA {
         var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         uiColor.getHue(&h, saturation: &s, brightness: &b, alpha: &a)
-        return HSBA(hue: h, saturation: s, brightness: b)
+        return HSBA(hue: h, saturation: s, brightness: b, opacity: alpha)
     }
 
     init(hsb: HSBA) {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         UIColor(hue: hsb.hue, saturation: hsb.saturation, brightness: hsb.brightness, alpha: 1).getRed(&r, green: &g, blue: &b, alpha: &a)
-        self.init(red: r, green: g, blue: b)
+        self.init(red: r, green: g, blue: b, alpha: hsb.opacity)
     }
 }
 

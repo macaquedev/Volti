@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -f "$tmp/check-annotation" "$tmp/check-stamp" "$tmp/check-pencil" "$tmp/check-clear" "$tmp/Clear.swift"; rmdir "$tmp"' EXIT
-swiftc -whole-module-optimization Sources/Volti/Reader/Annotation/{AnnotationTool,BrushSize,AnnotationSpace,AnnotationShape}.swift \
+swiftc -whole-module-optimization Sources/Volti/Reader/Annotation/{AnnotationTool,BrushSize,AnnotationSpace,AnnotationShape,InkColour}.swift \
     Sources/Volti/Settings/SettingsReset.swift Tests/AnnotationToolChecks.swift -o "$tmp/check-annotation"
 "$tmp/check-annotation"
 swiftc -whole-module-optimization Sources/Volti/Reader/Annotation/Stamps/{CustomStamps,StampDrawing}.swift Tests/StampDrawingChecks.swift -o "$tmp/check-stamp"
@@ -21,7 +21,11 @@ annotations=Sources/Volti/Reader/Annotation
     sed -n '/^struct LayerContent:/,/^}/p' "$annotations/AnnotationRenderer.swift"
     echo 'extension AnnotationModel {'
     sed -nE '
-        /^    (private )?func (orderedLayers|hasContent|marks|deleteMark|restoreMark|registerUndo|marksChanged|touch|cache|invalidateImage|storeImage|currentContents)\(/,/^    }/p
+        /^    (private )?func (orderedLayers|hasContent|marks|draftID|placeStamps|deleteMark|restoreMark|registerUndo|marksChanged|touch|cache|invalidateImage|storeImage|currentContents)\(/,/^    }/p
+        /^    private func replaceMark\(/,/^    }/ { /private func replaceMark/i\
+    @discardableResult
+            p
+        }
         /^    private func decodedImage\(/,/^    }/p
         /^    private func hasImage\(|^    var activeLayer:/p
         /^    var hasMultipleClearLayers:/,/^    func duplicate\(_ layer:/ { /func duplicate/d; p; }

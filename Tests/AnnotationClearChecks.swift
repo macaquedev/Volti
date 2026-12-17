@@ -79,7 +79,8 @@ struct AnnotationLayer {
 }
 struct AnnotationMark: Equatable {
     enum Kind { case text, stamp }
-    let id: Int, layerID: Int64, page: Int, kind: Kind
+    var id: Int64, layerID: Int64, page: Int, kind: Kind
+    var x = 0.0, y = 0.0, colour = "black"
 }
 struct PKDrawing: Equatable { var strokes: [Int] = [] }
 typealias CGImage = UInt8
@@ -109,6 +110,7 @@ final class AnnotationModel {
     var unsavedImages: Set<DrawingKey> = []
     static let decodedImageLimit = 1
     var contentRevision = 0, reloads = 0, errors = 0
+    var nextDraftID: Int64 = -1
     var liveEditsAreSettled = { true }
     var commitLiveEdits = { true }
     func onContentChange() {}
@@ -118,7 +120,34 @@ final class AnnotationModel {
 
 @main
 enum AnnotationClearChecks {
+    @MainActor static func checkStamps() {
+        let model = AnnotationModel()
+        let history = model.undoManager!
+        let original = model.marks
+        var green = original[2]
+        green.colour = "green"
+        model.placeStamps([green, original[0]], delta: CGPoint(x: 9, y: 11), copying: false, layerID: 2, page: 0)
+        history.finishEvent()
+        let moved = model.marks
+        precondition(moved[2].x == 9 && moved[2].y == 11 && moved[2].colour == "green")
+        precondition(moved[0] == original[0] && moved[2].id == original[2].id)
+        history.undo()
+        precondition(model.marks == original)
+        history.redo()
+        precondition(model.marks == moved)
+        model.placeStamps([moved[2]], delta: CGPoint(x: 2, y: 3), copying: true, layerID: 4, page: 1)
+        history.finishEvent()
+        let copy = model.marks.last!
+        precondition(copy.id != moved[2].id && copy.page == 1 && copy.layerID == 4)
+        precondition(copy.x == 11 && copy.y == 14 && copy.colour == "green")
+        history.undo()
+        precondition(model.marks == moved)
+        history.redo()
+        precondition(model.marks == moved + [copy])
+    }
+
     @MainActor static func main() {
+        checkStamps()
         let blank = AnnotationModel()
         blank.marks = []
         blank.clearActiveLayer()

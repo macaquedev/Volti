@@ -1,6 +1,22 @@
 import UIKit
 import UIKit.UIGestureRecognizerSubclass
 
+/// UIKit can reset translation after crossing the pan recognition threshold.
+/// A lasso starts at touch-down, including the distance before recognition.
+final class AnnotationPan: UIPanGestureRecognizer {
+    private(set) var origin: CGPoint?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+        if origin == nil { origin = touches.first?.location(in: view) }
+        super.touchesBegan(touches, with: event)
+    }
+
+    override func reset() {
+        origin = nil
+        super.reset()
+    }
+}
+
 /// Follows a single touch alongside other recognizers without claiming it, so PencilKit still
 /// receives the same stroke.
 @MainActor

@@ -63,6 +63,28 @@ enum RasterImage {
         }
     }
 
+    /// Use a small alpha-weighted sample for raster-only lasso selections.
+    /// Opacity is a multiplier on the original coverage, including soft edges.
+    static func selectionColour(_ image: CGImage) -> HSBA? {
+        let width = min(96, image.width), height = min(96, image.height)
+        guard let context = context(width: width, height: height), let data = context.data else { return nil }
+        context.interpolationQuality = .medium
+        context.drawUpright(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        var red = 0, green = 0, blue = 0, alpha = 0
+        for row in 0..<height {
+            let bytes = (data + row * context.bytesPerRow).assumingMemoryBound(to: UInt8.self)
+            for x in stride(from: 0, to: width * 4, by: 4) {
+                red += Int(bytes[x])
+                green += Int(bytes[x + 1])
+                blue += Int(bytes[x + 2])
+                alpha += Int(bytes[x + 3])
+            }
+        }
+        guard alpha > 0 else { return nil }
+        let weight = Double(alpha)
+        return RGBA(red: Double(red) / weight, green: Double(green) / weight, blue: Double(blue) / weight).hsb
+    }
+
     /// Premultiplied pixels are all-zero exactly when transparent, so rows compare against zeros.
     static func isTransparent(_ image: CGImage) -> Bool {
         guard let context = context(width: image.width, height: image.height), let data = context.data else { return false }

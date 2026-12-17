@@ -420,8 +420,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         let scale = min(screenScale * zoom, screenScale * 3)
         for (index, page) in target.pages.enumerated() {
             let overlay = target.annotationSlots[index]
-            let images = annotations.overlayImages(frame: renderer.frame(of: page), size: overlay.bounds.size,
-                                                    scale: scale, editorShown: page == position.page)
+            let images = annotations.overlayImages(
+                frame: renderer.frame(of: page), size: overlay.bounds.size, scale: scale, editorShown: page == position.page,
+                liftedStampIDs: editor?.liftedStampIDs ?? [])
             overlay.image = images.annotation
             target.highlightSlots[index].image = images.highlight
         }
