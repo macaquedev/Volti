@@ -34,6 +34,23 @@ enum TextDocumentChecks {
         }
         precondition(wordLayout.number == 1)
         print("PASS: staged DOCX document, regular and bold Times, letter margins and baselines")
+        // 54 lines of 12-point leading fill the 648-point body exactly.
+        var exact = TextPageLayout(style: .word)
+        var tenPoint = TextPageLayout.Line()
+        tenPoint.include(size: 10, ascender: 8.91, descender: -2.16, family: "Times New Roman", style: .word)
+        for page in 1...512 {
+            for index in 0..<54 {
+                let y = try exact.baseline(for: tenPoint)
+                precondition(exact.number == page && abs(y - (72.8 + CGFloat(index) * 9.6)) < 0.001)
+            }
+        }
+        do {
+            _ = try exact.baseline(for: tenPoint)
+            preconditionFailure("Expected a page limit error")
+        } catch let error as CocoaError {
+            precondition(error.code == .fileReadTooLarge)
+        }
+        print("PASS: exact-fit Word pages through the 512-page limit")
         let plain = "Volti test 4731\nDolce\n\nAllegro con brio"
         for encoded in [Data(plain.utf8), Data(("\u{feff}" + plain).utf8),
                         plain.replacingOccurrences(of: "\n", with: "\r\n").data(using: .utf16)!] {

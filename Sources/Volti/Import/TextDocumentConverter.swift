@@ -108,8 +108,11 @@ struct TextPageLayout {
     private static let wordBody = page.insetBy(dx: 72, dy: 72)
     var left: CGFloat { Self.clip.minX + (style == .word ? Self.wordBody.minX : 8) * Self.scale }
     var lineWidth: CGFloat { style == .word ? Self.wordBody.width : (Self.page.width - 2 * left) / Self.scale }
+
+    // Paginate in unscaled units from the clip top. Scaling each line before
+    // adding it can round a page that fits exactly past the bottom margin.
     private var bottom: CGFloat {
-        style == .word ? Self.clip.minY + Self.wordBody.maxY * Self.scale : Self.clip.maxY
+        style == .word ? Self.wordBody.maxY : Self.clip.height / Self.scale
     }
 
     private(set) var number = 0
@@ -145,26 +148,22 @@ struct TextPageLayout {
     mutating func baseline(for line: Line = Line()) throws -> CGFloat {
         let height: CGFloat, ascent: CGFloat
         switch style {
-        case .plain: (height, ascent) = (11.2, 8)
-        case .fontlessRTF: (height, ascent) = (16, 12.4)
+        case .plain: (height, ascent) = (14, 10)
+        case .fontlessRTF: (height, ascent) = (20, 15.5)
         case .styledRTF, .word:
-            height = (line.above + line.below) * Self.scale
-            ascent = line.above * Self.scale
-            guard height > 0, height <= Self.clip.height else { throw CocoaError(.fileReadCorruptFile) }
+            height = line.above + line.below
+            ascent = line.above
+            guard height > 0, height <= Self.clip.height / Self.scale else { throw CocoaError(.fileReadCorruptFile) }
         }
         if number == 0 || nextTop + height > bottom {
             guard number < 512 else { throw CocoaError(.fileReadTooLarge) }
             number += 1
-            nextTop = Self.clip.minY
-            if style == .word {
-                nextTop += Self.wordBody.minY * Self.scale
-            } else if number == 1 {
-                nextTop += (style == .plain ? 13 : 8) * Self.scale
-            }
+            nextTop = style == .word ? Self.wordBody.minY : 0
+            if style != .word && number == 1 { nextTop = style == .plain ? 13 : 8 }
         }
         guard nextTop + height <= bottom else { throw CocoaError(.fileReadCorruptFile) }
         defer { nextTop += height }
-        return nextTop + ascent
+        return Self.clip.minY + (nextTop + ascent) * Self.scale
     }
 }
 
