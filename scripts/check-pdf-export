@@ -11,6 +11,7 @@ import pymupdf as pdf
 ROOT = Path(__file__).resolve().parents[1]
 SWIFT = ROOT / "Sources/Volti"
 SPLIT_ID = "volti:7:3:split"
+PIECES = ("piece-0", "piece-1", "tap")
 SHORT_ID = "volti:7:1:short"
 EDGE_ID = "volti:7:1:edge"
 SHAPES = {"Square": 400, "Circle": 640}
@@ -84,7 +85,7 @@ def export(binary, source, output):
     validate(output)
     with pdf.open(source) as before, pdf.open(output) as after:
         old, new = objects(before), objects(after)
-        assert len(new) == len(old) + 15 + 4 * len(SHAPES)
+        assert len(new) == len(old) + 18 + 4 * len(SHAPES)
         assert old.items() <= new.items(), "An existing annotation changed"
         # A preserved dictionary alone does not prove the imported note still paints.
         original_page = before[0]
@@ -117,7 +118,7 @@ def check_geometry(doc):
         scale = page.rect.width / 1000
         ink = [a for a in page.annots() if a.type[1] == "Ink" and layers[a.get_oc()]["name"] == "Fresh ink"]
         if i == 1:
-            ink = [a for a in ink if a.info["id"] not in (SHORT_ID, EDGE_ID)]
+            ink = [a for a in ink if a.info["id"] not in (SHORT_ID, EDGE_ID, *PIECES)]
         if i == 2:
             ink = [a for a in ink if a.info["id"] not in BLEND_IDS]
         if i == 3:
@@ -275,6 +276,32 @@ def edit_short_fragment(path):
             if not edited:
                 fragment.set_colors(stroke=(0, 1, 0))
                 fragment.update()
+                doc.saveIncr()
+
+
+def edit_pieces(path):
+    """Rebuilding Ink must preserve the cuts, long stroke width and full tap."""
+    white = (255, 255, 255)
+    for edited in (False, True):
+        with pdf.open(path) as doc:
+            page = doc[1]
+            scale = page.rect.width / 1000
+            pixels = page.get_pixmap(matrix=pdf.Matrix(4, 4))
+            ink = (0, 255, 0) if edited else (255, 0, 0)
+
+            def sample(x, y):
+                return pixels.pixel(round(x * scale * 4), round(y * scale * 4))
+
+            assert [sample(x, 480) for x in (497, 506, 515, 530, 600)] == [white, ink, white, white, ink]
+            assert [sample(600, y) for y in (471, 489)] == [ink, ink]
+            assert [sample(x, 600) for x in (490, 497, 506, 515, 522)] == [white, ink, ink, ink, white]
+            for name, width in zip(PIECES, (12, 24, 24), strict=True):
+                piece = page.load_annot(name)
+                assert abs(piece.border["width"] - width * scale) < .01, (name, piece.border)
+                if not edited:
+                    piece.set_colors(stroke=(0, 1, 0))
+                    piece.update()
+            if not edited:
                 doc.saveIncr()
 
 
@@ -474,6 +501,7 @@ def main():
             edit_blends(editable)
             edit_edge(editable)
             edit_short_fragment(editable)
+            edit_pieces(editable)
             rewritten = edit(editable)
             export(binary, rewritten, root / f"reopened-{compressed}.pdf")
             edit_like_okular(output)

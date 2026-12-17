@@ -193,6 +193,37 @@ struct PDFExportChecks {
         ]
     }
 
+    /// One 24-unit stroke, clipped into a short piece and a long one, plus a true tap.
+    static func fragmentDrafts() -> [PDFAnnotationDraft] {
+        let spans: [[PDFInkEdge.Sample]] = [500...512, 550...650].map { range in
+            range.map { (CGPoint(x: $0, y: 480), 24) }
+        }
+        let masks = [CGRect(x: 550, y: 460, width: 100, height: 40), CGRect(x: 500, y: 460, width: 12, height: 40)]
+        let paths = spans.map { PDFAnnotationDraft.editablePath($0.map(\.location), trimStart: true, trimEnd: true, width: 24) }
+        let widths = paths.map(\.width)
+        let order = PDFInkEdge.separateMasks(spans, widths: widths, masks: masks)
+        precondition(widths == [12, 24] && order == [1, 0])
+        precondition(PDFInkEdge.separateMasks(spans, widths: [24, 24], masks: masks) == nil)
+        let close = [masks[0].offsetBy(dx: -30, dy: 0), masks[1]]
+        precondition(PDFInkEdge.separateMasks(spans, widths: widths, masks: close) == nil)
+
+        var drafts = order!.enumerated().map { i, index in
+            let mask = masks[index]
+            let clip = "\(mask.minX) 460 \(mask.width) 40 re W n"
+            let line = "1 0 0 RG 24 w 1 J \(mask.minX) 480 m \(mask.maxX) 480 l S"
+            return PDFAnnotationDraft(
+                subtype: .ink, name: "piece-\(i)", layerID: 7, page: 1, bounds: mask,
+                appearance: PDFAppearanceDraft(content: Data("\(clip) \(line)".utf8)),
+                colour: [1, 0, 0], inkList: [paths[i].points], lineWidth: Double(widths[i]))
+        }
+        let tap = PDFAnnotationDraft.editablePath([CGPoint(x: 506, y: 600)], trimStart: false, trimEnd: false, width: 24)
+        drafts.append(PDFAnnotationDraft(
+            subtype: .ink, name: "tap", layerID: 7, page: 1, bounds: CGRect(x: 493, y: 587, width: 26, height: 26),
+            appearance: PDFAppearanceDraft(content: Data("1 0 0 RG 24 w 1 J 506 600 m 506 600 l S".utf8)),
+            colour: [1, 0, 0], inkList: [tap.points], lineWidth: Double(tap.width)))
+        return drafts
+    }
+
     static func main() throws {
         try checkFlate()
         checkEditablePaths()
@@ -221,6 +252,7 @@ struct PDFExportChecks {
             export.annotations.append(stroke)
         }
         export.annotations.append(edgeDraft())
+        export.annotations += fragmentDrafts()
         // A narrow lasso lifted twelve units from the middle of a thick
         // horizontal stroke. The AP clips it exactly until an editor rebuilds it.
         let span = (500...512).map { CGPoint(x: $0, y: 300) }

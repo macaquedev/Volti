@@ -53,10 +53,10 @@ enum AnnotationAppearance {
         if !edges.isEmpty {
             let retained = CGMutablePath()
             for (i, part) in parts.enumerated() {
-                if edges.contains(i), let draft = inkDraft(
+                if edges.contains(i), let draft = inkDrafts(
                     stroke, layerID: layerID, page: page, id: "\(id):edge:\(i)",
                     scale: scale, clip: part, ranges: [], edgeSamples: samples
-                ) {
+                ).first {
                     drafts.append(draft)
                 } else {
                     retained.addPath(part)
@@ -71,13 +71,10 @@ enum AnnotationAppearance {
                 rule = .winding
             }
         }
-        if let primary = inkDraft(stroke, layerID: layerID, page: page, id: id, scale: scale,
-                                  clip: clip, rule: rule, components: edges.isEmpty ? parts : [],
-                                  ranges: ranges,
-                                  edgeSamples: ranges.isEmpty ? samples : nil) {
-            drafts.insert(primary, at: 0)
-        }
-        return drafts
+        let primary = inkDrafts(stroke, layerID: layerID, page: page, id: id, scale: scale,
+                                clip: clip, rule: rule, components: edges.isEmpty ? parts : [],
+                                ranges: ranges, edgeSamples: ranges.isEmpty ? samples : nil)
+        return primary + drafts
     }
 
     /// Round caps would fill erased corners when another editor regenerates
@@ -114,11 +111,11 @@ enum AnnotationAppearance {
         return draft
     }
 
-    private static func inkDraft(
+    private static func inkDrafts(
         _ stroke: PKStroke, layerID: Int64, page: Int, id: String, scale: CGFloat,
         clip: CGPath?, rule: CGPathFillRule = .winding, components: [CGPath] = [],
         ranges: [ClosedRange<CGFloat>], edgeSamples: [InkSample]?
-    ) -> PDFAnnotationDraft? {
+    ) -> [PDFAnnotationDraft] {
         let full = CGFloat.zero...CGFloat(stroke.path.count - 1)
         let transform = stroke.transform
         let colour = RGBA(stroke.ink.color)
@@ -127,7 +124,7 @@ enum AnnotationAppearance {
         if let clip {
             if let edgeSamples {
                 edge = inkEdge(edgeSamples, in: clip.normalized(using: rule))
-                guard edge != nil else { return nil }
+                guard edge != nil else { return [] }
             }
             content += operators(clip) + (rule == .evenOdd ? "\nW* n\n" : "\nW n\n")
         }
@@ -162,7 +159,7 @@ enum AnnotationAppearance {
             }
             count += samples.count
         }
-        guard count > 0 else { return nil }
+        guard count > 0 else { return [] }
 
         // PDF editors regenerate the appearance using one width and round caps.
         // Each erased gap must also exist in InkList, independently of the AP clip.
@@ -170,7 +167,7 @@ enum AnnotationAppearance {
         let paths: [(points: [CGPoint], width: CGFloat)]
         if let edge, let clip {
             bounds = bounds.intersection(clip.boundingBoxOfPath)
-            guard !bounds.isEmpty else { return nil }
+            guard !bounds.isEmpty else { return [] }
             width = edge.width
             paths = edge.paths.map {
                 PDFAnnotationDraft.editablePath($0, trimStart: true, trimEnd: true, width: width)
@@ -203,15 +200,28 @@ enum AnnotationAppearance {
                                                 width: lines?.width ?? width)
             }
         }
-        // All subpaths in an InkList share one border. A short tail must
-        // not thin a longer surviving stroke during a colour edit.
         let editableWidth = paths.lazy.map { $0.width }.max() ?? width
+        // A shared border can grow a short fragment back across an erased gap.
+        // Each child has a single clip and no further components to split.
+        if !components.isEmpty, let indices = PDFInkEdge.separateMasks(
+            spans.map(\.samples), widths: paths.map(\.width), masks: components.map(\.boundingBoxOfPath)
+        ) {
+            var separate: [PDFAnnotationDraft] = []
+            for (i, index) in indices.enumerated() {
+                let name = i == 0 ? id : "\(id):fragment:\(i)"
+                guard let part = inkDrafts(stroke, layerID: layerID, page: page, id: name, scale: scale,
+                                           clip: components[index], ranges: [spans[i].range], edgeSamples: nil).first
+                else { break }
+                separate.append(part)
+            }
+            if separate.count == spans.count { return separate }
+        }
         let marker = stroke.ink.inkType == .marker || stroke.ink.inkType == .monoline
-        return PDFAnnotationDraft(
+        return [PDFAnnotationDraft(
             subtype: .ink, name: id, layerID: layerID, page: page,
             bounds: bounds,
             appearance: PDFAppearanceDraft(content: Data(content.utf8), opacity: min(1, colour.alpha), multiply: marker),
-            colour: [colour.red, colour.green, colour.blue], inkList: paths.map { $0.points }, lineWidth: Double(editableWidth))
+            colour: [colour.red, colour.green, colour.blue], inkList: paths.map { $0.points }, lineWidth: Double(editableWidth))]
     }
 
     private static func aligned(_ mask: CGPath, normal: CGPoint) -> CGPath? {

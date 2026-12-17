@@ -23,6 +23,24 @@ struct PDFInkEdge {
         return edges
     }
 
+    /// Pair incompatible editable widths with independent mask components.
+    /// If any round cap could reach another mask, keep the original combined AP.
+    static func separateMasks(_ spans: [[Sample]], widths: [CGFloat], masks: [CGRect]) -> [Int]? {
+        guard (2...8).contains(masks.count), masks.count == spans.count, widths.count == spans.count,
+              let widest = widths.max(), widths.contains(where: { $0 < widest - 0.001 }) else { return nil }
+        var indices: [Int] = []
+        for span in spans {
+            guard let width = span.lazy.map(\.width).max() else { return nil }
+            let radius = width / 2 + 1
+            let box = span.reduce(CGRect.null) { $0.union(CGRect(origin: $1.location, size: .zero)) }
+                .insetBy(dx: -radius, dy: -radius)
+            let matches = masks.indices.filter { masks[$0].intersects(box) }
+            guard matches.count == 1, let index = matches.first, !indices.contains(index) else { return nil }
+            indices.append(index)
+        }
+        return indices
+    }
+
     /// Core Graphics may return only the first segment of a long polyline
     /// that is wholly inside the mask. Clip one segment at a time so a
     /// sub-sample gap can still split the ink without losing the rest.
