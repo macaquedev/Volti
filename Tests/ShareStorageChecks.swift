@@ -28,6 +28,7 @@ func checkShareStorage() async throws {
     for path in CommandLine.arguments.dropFirst() {
         try await fixture.checkReference(URL(fileURLWithPath: path))
     }
+    try await fixture.checkPauseFirstReference()
 }
 
 private func checkStagedDrawingPDF(in folder: URL, data: Data) throws {
@@ -556,36 +557,75 @@ private struct ShareFixture {
         print("PASS: My Version reuses verified local edits while absent files and Trash are excluded")
     }
 
+    func checkPauseFirstReference() async throws {
+        let list = SetlistExport(title: "Pause first", entries: [
+            pause, scoreEntry(1, "First"), scoreEntry(2, "Second"), scoreEntry(1, "First")
+        ])
+        let archive = try list.data(for: .includeScores, filesByID: [
+            1: .init(pdf: data), 2: .init(pdf: fixturePDF("Other", pages: 2), metadata: metadata)
+        ])
+        let file = folder.appendingPathComponent("PauseFirst.4ss")
+        try archive.write(to: file, options: .withoutOverwriting)
+        defer { try? files.removeItem(at: file) }
+        try await checkReference(file)
+    }
+
     func checkReference(_ file: URL) async throws {
         let share = try ForScoreShare.parse(Data(contentsOf: file))
         let loaded = try await store.importShare(share, setlistTitle: "Reference", collision: .keepBoth)
-        if let payload = share.entries.first?.pdfData {
-            let score = loaded.scores[0]
-            let bytes = try store.pdfSource(for: score).data()
-            let pdf = try PDFFile(bytes: Array(bytes))
-            let pages = try pdf.pages()
-            precondition(bytes == payload && score.pageCount == pages.count)
-            if let extras = share.entries.first?.metadata { precondition(ForScoreMetadata(score) == extras) }
-            if file.lastPathComponent.hasSuffix("Native.4sc") {
-                let snapshot = try annotations.loadCurrent(scoreID: score.id!)
-                precondition(snapshot.layers.count == 1 && snapshot.layers[0].page == 0 && snapshot.drawings.isEmpty)
-                precondition(snapshot.images.count == 1 && snapshot.images.values.first == share.entries[0].annotations.images[1])
-                precondition(snapshot.marks.count == 1 && snapshot.marks[0].content == "Allegro marcato")
-                precondition(snapshot.marks[0].kind == .text && snapshot.marks[0].layerID == snapshot.layers[0].id)
-            }
-            if let count = pdf.catalog["VoltiAnnotations"]?.integer {
-                let marks = pages.reduce(0) { $0 + (pdf.resolve($1.dictionary["Annots"]).array?.count ?? 0) }
-                precondition(marks >= count)
-            }
-        }
-        if let list = loaded.setlist {
-            let rows = try await items(list)
-            precondition(rows.count == share.entries.count)
-            for (row, source) in zip(rows, share.entries) {
-                if source.filename == nil { precondition(row.placeholderTitle == source.title) }
-            }
+        if share.format == .score {
+            precondition(loaded.setlist == nil && loaded.scores.count == 1)
+            try checkReferencePDF(share.entries[0], score: loaded.scores[0],
+                                  native: file.lastPathComponent.hasSuffix("Native.4sc"))
+        } else {
+            try await checkReferenceSetlist(share, loaded: loaded)
         }
         print("PASS: reference import", file.lastPathComponent)
+    }
+
+    private func checkReferenceSetlist(_ share: ForScoreShare, loaded: ShareImportResult) async throws {
+        guard let list = loaded.setlist else { preconditionFailure("Missing reference setlist") }
+        let rows = try await items(list)
+        precondition(rows.count == share.entries.count)
+        // keepBoth can rename files. Scores follow first appearance, while rows retain every occurrence.
+        var ids: [String: Int64] = [:]
+        for (row, source) in zip(rows, share.entries) {
+            guard let name = source.filename else {
+                precondition(row.scoreID == nil && row.placeholderTitle == source.title)
+                continue
+            }
+            guard share.format == .includeScores else { continue }
+            if ids[name] == nil {
+                precondition(ids.count < loaded.scores.count, "Missing embedded score")
+                let score = loaded.scores[ids.count]
+                try checkReferencePDF(source, score: score)
+                guard let id = score.id else { preconditionFailure("Missing score ID") }
+                ids[name] = id
+            }
+            precondition(row.scoreID == ids[name])
+        }
+        if share.format == .includeScores {
+            precondition(loaded.missing.isEmpty && ids.count == loaded.scores.count && Set(ids.values).count == ids.count)
+        }
+    }
+
+    private func checkReferencePDF(_ source: ForScoreShare.Entry, score: Score, native: Bool = false) throws {
+        let bytes = try store.pdfSource(for: score).data()
+        let pdf = try PDFFile(bytes: Array(bytes))
+        let pages = try pdf.pages()
+        precondition(bytes == source.pdfData && score.pageCount == pages.count)
+        if let extras = source.metadata { precondition(ForScoreMetadata(score) == extras) }
+        if native {
+            let snapshot = try annotations.loadCurrent(scoreID: score.id!)
+            precondition(snapshot.layers.count == 1 && snapshot.layers[0].page == 0 && snapshot.drawings.isEmpty)
+            precondition(snapshot.images.count == 1 && snapshot.images.values.first == source.annotations.images[1])
+            precondition(snapshot.marks.count == 1 && snapshot.marks[0].content == "Allegro marcato")
+            precondition(snapshot.marks[0].kind == .text && snapshot.marks[0].layerID == snapshot.layers[0].id)
+        }
+        if let count = pdf.catalog["VoltiAnnotations"]?.integer {
+            let marks = pages.reduce(0) { $0 + (pdf.resolve($1.dictionary["Annots"]).array?.count ?? 0) }
+            precondition(marks >= count)
+        }
     }
 }
 
