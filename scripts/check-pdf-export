@@ -13,6 +13,7 @@ SWIFT = ROOT / "Sources/Volti"
 SPLIT_ID = "volti:7:3:split"
 PIECES = ("piece-0", "piece-1", "tap")
 SHORT_ID = "volti:7:1:short"
+NOTCH_ID = "volti:7:2:notch"
 EDGE_ID = "volti:7:1:edge"
 SHAPES = {"Square": 400, "Circle": 640}
 BLEND_IDS = ("volti:7:2:multiply", "volti:7:2:normal")
@@ -85,7 +86,7 @@ def export(binary, source, output):
     validate(output)
     with pdf.open(source) as before, pdf.open(output) as after:
         old, new = objects(before), objects(after)
-        assert len(new) == len(old) + 18 + 4 * len(SHAPES)
+        assert len(new) == len(old) + 19 + 4 * len(SHAPES)
         assert old.items() <= new.items(), "An existing annotation changed"
         # A preserved dictionary alone does not prove the imported note still paints.
         original_page = before[0]
@@ -120,7 +121,7 @@ def check_geometry(doc):
         if i == 1:
             ink = [a for a in ink if a.info["id"] not in (SHORT_ID, EDGE_ID, *PIECES)]
         if i == 2:
-            ink = [a for a in ink if a.info["id"] not in BLEND_IDS]
+            ink = [a for a in ink if a.info["id"] not in (*BLEND_IDS, NOTCH_ID)]
         if i == 3:
             check_split(page, (255, 0, 255))
             ink = [a for a in ink if a.info["id"] != SPLIT_ID]
@@ -231,6 +232,34 @@ def edit_blends(path):
                     ink.set_colors(stroke=(0, 1, 0))
                     ink.update(opacity=ink.opacity, blend_mode=None if mode == "null" else mode[1:])
             if not edited:
+                doc.saveIncr()
+
+
+def edit_notch(path):
+    """After an editor regenerates the appearance, overlapping shoulders must share opacity."""
+    for edited in (False, True):
+        with pdf.open(path) as doc:
+            page = doc[2]
+            inks = [a for a in page.annots() if a.info["id"] == NOTCH_ID]
+            assert len(inks) == 1
+            ink = inks[0]
+            scale = page.rect.width / 1000
+            assert ink.type[1] == "Ink" and ink.opacity == 0.5
+            assert [len(line) for line in ink.vertices] == [2, 2, 2]
+            assert abs(ink.border["width"] - 12 * scale) < .01
+            zoom = 8
+            clip = pdf.Rect(80, 760, 420, 840) * pdf.Matrix(scale, scale)
+            pixels = page.get_pixmap(matrix=pdf.Matrix(zoom, zoom), clip=clip)
+            colour = (128, 255, 128) if edited else (255, 255, 128)
+            # Sample the shoulders, both adjacent gaps, the overlap and the single band.
+            for x, y, expected in ((130, 794, colour), (162, 794, (255, 255, 255)),
+                                   (318, 794, (255, 255, 255)), (350, 794, colour),
+                                   (130, 800, colour), (240, 800, colour)):
+                rgb = pixels.pixel(round(x * scale * zoom) - pixels.x, round(y * scale * zoom) - pixels.y)
+                assert max(abs(a - b) for a, b in zip(rgb, expected)) <= 2, (edited, x, y, rgb)
+            if not edited:
+                ink.set_colors(stroke=(0, 1, 0))
+                ink.update(opacity=ink.opacity)
                 doc.saveIncr()
 
 
@@ -499,6 +528,7 @@ def main():
             for kind, x in SHAPES.items():
                 edit_shape(editable, kind, x)
             edit_blends(editable)
+            edit_notch(editable)
             edit_edge(editable)
             edit_short_fragment(editable)
             edit_pieces(editable)
@@ -507,7 +537,7 @@ def main():
             edit_like_okular(output)
             assert source.read_bytes() == original, "Source PDF changed during editing or re-export"
             print("PASS", "object streams" if compressed else "xref table",
-                  "additive exports, cropped rotations, split diagonal ink, translucent ink blends, layer reassignment, Ink, FreeText, Stamp, Square and Circle edits, source preservation")
+                  "additive exports, cropped rotations, split diagonal ink, translucent ink blends and notches, layer reassignment, Ink, FreeText, Stamp, Square and Circle edits, source preservation")
 
 
 if __name__ == "__main__":

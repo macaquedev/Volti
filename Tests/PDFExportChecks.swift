@@ -111,6 +111,22 @@ struct PDFExportChecks {
             colour: [1, 1, 0], inkList: lines, lineWidth: Double(edge.width))
     }
 
+    /// Supply the analytic cut in stroke space. The appearance clips the full nib,
+    /// while an editor must reconstruct the notch with three overlapping paths.
+    static func notchedDraft() -> PDFAnnotationDraft {
+        let samples: [PDFInkEdge.Sample] = [(CGPoint(x: 100, y: 800), 16), (CGPoint(x: 400, y: 800), 16)]
+        let line = PDFInkEdge.notchedLine(samples) { _, _ in
+            [CGPoint(x: 160, y: 792), CGPoint(x: 320, y: 792),
+             CGPoint(x: 320, y: 796), CGPoint(x: 160, y: 796)]
+        }!
+        let content = "92 792 316 16 re 160 792 160 4 re W* n 1 1 0 RG 16 w 1 J 100 800 m 400 800 l S"
+        return PDFAnnotationDraft(
+            subtype: .ink, name: "volti:7:2:notch", layerID: 7, page: 2,
+            bounds: CGRect(x: 92, y: 792, width: 316, height: 16),
+            appearance: PDFAppearanceDraft(content: Data(content.utf8), opacity: 0.5),
+            colour: [1, 1, 0], inkList: line.paths, lineWidth: Double(line.width))
+    }
+
     static func checkFlate() throws {
         let digits = Array("123456789".utf8)
         // zlib with big-endian Adler-32 0x091e01de, plus legacy raw DEFLATE.
@@ -251,6 +267,7 @@ struct PDFExportChecks {
             stroke.appearance.multiply = blend == "multiply"
             export.annotations.append(stroke)
         }
+        export.annotations.append(notchedDraft())
         export.annotations.append(edgeDraft())
         export.annotations += fragmentDrafts()
         // A narrow lasso lifted twelve units from the middle of a thick

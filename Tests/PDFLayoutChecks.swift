@@ -10,6 +10,7 @@ struct PDFLayoutChecks {
         let pages = try file.pages()
         precondition(pages.count == 9)
         try checkLinks(file, pages: pages)
+        try checkTextAppearance(file, page: pages[4])
         var export = PDFAnnotationExport(layers: [
             PDFLayerDraft(id: 42, name: "Layout ink", isVisible: true)
         ])
@@ -97,6 +98,28 @@ struct PDFLayoutChecks {
             let reopened = try PDFFile(url: output)
             let result = try reopened.pages()
             precondition(result.count == pages.count)
+        }
+    }
+
+    private static func checkTextAppearance(_ file: PDFFile, page: PDFPageEntry) throws {
+        let annotations = file.resolve(page.dictionary["Annots"]).array!
+        let text = annotations.first { file.resolve($0).dictionary?["Subtype"] == .name("FreeText") }!
+        let original = Data("/Cour 12 Tf % /Fake 90 Tf\n0 0 1 rg /Helv 19 Tf".utf8)
+        var seed = PDFUpdate(file: file)
+        var fields = file.resolve(text).dictionary!
+        fields["DA"] = .string(original)
+        seed.replace(text.reference!, with: .dictionary(fields))
+        let bytes = file.bytes + seed.serialized(file: file, baseLength: file.bytes.count, trailer: PDFDictionary())
+        let input = try PDFFile(bytes: Array(bytes))
+
+        // The 400 × 950 sheet scales by 800/950. Preserve the comment and colour byte for byte.
+        let expected = Data("/Cour 10.1053 Tf % /Fake 90 Tf\n0 0 1 rg /Helv 16 Tf".utf8)
+        for mode in [PDFExportAspect.standard, .original] {
+            let delta = try PDFAnnotationWriter.update(for: input, export: PDFAnnotationExport(aspect: mode), compress: { _ in nil })
+            let output = try PDFFile(bytes: Array(bytes + delta))
+            let result = output.resolve(text).dictionary!
+            precondition(output.resolve(result["DA"]).stringData == expected)
+            precondition(input.resolve(text).dictionary?["DA"] == .string(original))
         }
     }
 
