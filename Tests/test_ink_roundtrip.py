@@ -91,6 +91,37 @@ class InkRoundtripTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("Changed original annotation", result.stderr)
 
+    def test_detects_lost_nested_ink(self):
+        # Translucent ink can draw through a Form inside the normal appearance.
+        with pdf.open(self.source) as doc:
+            page = doc[0]
+            original = next(page.annots())
+            original.set_opacity(0.5)
+            original.update()
+            normal = int(doc.xref_get_key(original.xref, "AP/N")[1].split()[0])
+            form = doc.get_new_xref()
+            doc.update_object(form, "<<>>")
+            doc.xref_copy(normal, form)
+            doc.xref_set_key(normal, "Resources", f"<< /XObject << /Fm0 {form} 0 R >> >>")
+            doc.update_stream(normal, b"q /Fm0 Do Q")
+            doc.saveIncr()
+
+        self.export_ink()
+        clean = self.check()
+        self.assertEqual(clean.returncode, 0, clean.stderr)
+        with pdf.open(self.export) as doc:
+            page = doc[0]
+            original = next(page.annots())
+            self.assertTrue(any(original.get_pixmap(alpha=True).samples[3::4]))
+            doc.update_stream(form, b"q Q")
+            doc.saveIncr()
+        with pdf.open(self.export) as doc:
+            page = doc[0]
+            self.assertFalse(any(next(page.annots()).get_pixmap(alpha=True).samples[3::4]))
+        result = self.check()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Changed original annotation", result.stderr)
+
     def test_detects_original_replaced_in_increment(self):
         self.export_ink(modify=True)
         result = self.check()

@@ -52,6 +52,19 @@ def original_annotation(doc, ref):
     return doc.xref_object(ref), appearance
 
 
+def original_pixels(page, existing):
+    # A normal appearance may call a nested Form or image. Its own stream
+    # can stay identical even when the visible ink disappears.
+    pixels = {}
+    for mark in page.annots():
+        if mark.xref not in existing or mark.rect.is_empty:
+            continue
+        scale = min(4, 4096 / max(mark.rect.width, mark.rect.height))
+        image = mark.get_pixmap(matrix=pdf.Matrix(scale, scale), colorspace=pdf.csRGB, alpha=True)
+        pixels[mark.xref] = image.irect, image.digest
+    return pixels
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
@@ -81,10 +94,13 @@ def main():
         existing = {ref for ref, *_ in original[number].annot_xrefs()}
         page = edited[number]
         present = {ref for ref, *_ in page.annot_xrefs()}
+        pixels = original_pixels(original[number], existing)
+        exported = original_pixels(page, existing)
         for ref in sorted(existing):
             if ref not in present:
                 errors.append(f"Missing original annotation {ref}")
-            elif original_annotation(original, ref) != original_annotation(edited, ref):
+            elif (original_annotation(original, ref) != original_annotation(edited, ref)
+                  or pixels.get(ref) != exported.get(ref)):
                 errors.append(f"Changed original annotation {ref}")
         inks = [a for a in page.annots(types=[pdf.PDF_ANNOT_INK]) if a.xref not in existing]
         if len(inks) != args.expect_ink:
@@ -104,6 +120,11 @@ def main():
 
     with pdf.open(stream=data, filetype="pdf") as before, pdf.open(stream=regenerated, filetype="pdf") as after:
         first, second = before[number], after[number]
+        # The editor may rewrite objects. Check the rendered originals only.
+        recolored = original_pixels(second, existing)
+        for ref, appearance in exported.items():
+            if recolored.get(ref) != appearance:
+                errors.append(f"Changed original annotation {ref} on recolor")
         for ref in refs:
             ink = first.load_annot(ref)
             # One pixel of rounding is material on sub-point slivers. Use
