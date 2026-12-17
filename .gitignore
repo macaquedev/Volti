@@ -11,4 +11,5 @@ DerivedData/
 /docs/forscore-ref/
 
 /scripts/__pycache__/
+/Tests/__pycache__/
 /.claude/worktrees/
