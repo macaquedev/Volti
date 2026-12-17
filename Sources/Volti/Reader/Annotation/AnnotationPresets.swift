@@ -95,7 +95,7 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
         set { stampPercentages[stamp] = BrushSize.clamped(newValue) }
     }
 
-    var stampWidth: Double { max(1, stampSize * 2) }
+    var stampWidth: Double { BrushSize.stampWidth(stampSize) }
 
     mutating func scaleAllStamps(to value: Double) {
         stampPercentages.removeAll()

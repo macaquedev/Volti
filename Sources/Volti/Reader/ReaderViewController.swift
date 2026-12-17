@@ -32,6 +32,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private var draggedCurl: (direction: TurnDirection, returnTo: ReadingPosition)?
     private lazy var curlPan = UIPanGestureRecognizer(target: self, action: #selector(handleCurlPan(_:)))
     private var editor: AnnotationEditorView?
+    private var ruler: AnnotationRuler?
     private var annotations: AnnotationModel? { model.annotations }
 
     init(model: ReaderModel, renderer: PageRenderer, options: ViewingOptions) {
@@ -94,6 +95,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         annotations?.onContentChange = { [weak self] in self?.refreshAnnotations() }
         annotations?.onSessionChange = { [weak self] in self?.syncAnnotationSession() }
         annotations?.onToolChange = { [weak self] in
+            self?.updateRuler()
             self?.editor?.applyTool()
             self?.updateMarkerTool()
         }
@@ -469,6 +471,23 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         (editor?.superview as? EditingClip)?.removeFromSuperview()
         editor?.removeFromSuperview()
         editor = nil
+        updateRuler()
+    }
+
+    private func updateRuler() {
+        guard let editor, annotations?.isEditing == true, annotations?.isRulerActive == true else {
+            self.editor?.ruler = nil
+            ruler?.removeFromSuperview()
+            ruler = nil
+            return
+        }
+        if ruler == nil {
+            let guide = AnnotationRuler(frame: view.bounds)
+            view.addSubview(guide)
+            guide.layoutIfNeeded()
+            ruler = guide
+        }
+        editor.ruler = ruler
     }
 
     private func rebuildEditor() {
@@ -503,6 +522,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         updateMarkerTool()
         canvas.addEditingOverlay(editor, onSlot: slot)
         self.editor = editor
+        updateRuler()
         if annotations.isEditingPDFLayer {
             Task { [weak editor, renderer] in
                 if let image = await renderer.originalPageImage(physical: frame.physical, width: 2700) {

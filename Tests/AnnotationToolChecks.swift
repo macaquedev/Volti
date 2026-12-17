@@ -2,6 +2,16 @@ import Foundation
 
 @main
 struct AnnotationToolChecks {
+    private static func checkStampScale() {
+        // Half-note ink heights on the 2048 pixel reference sheet.
+        for (dial, measured) in [(1.0, 37.0), (10, 53), (20, 67), (40, 94), (50, 108), (80, 153), (100, 180)] {
+            let box = BrushSize.stampWidth(dial) * 2048 / AnnotationSpace.width
+            precondition(abs(box * 0.9232 - measured) < 2.5)
+        }
+        precondition(BrushSize.stampWidth(-1) == 20 && BrushSize.stampWidth(101) == 95)
+        precondition(BrushSize.stampWidth(20) == 35)
+    }
+
     private static func checkSelectionAdjustments() {
         let blank = SelectionPalette()
         let halfway = HSBA(hue: 0.5, saturation: 0.5, brightness: 0.5, opacity: 0.5)
@@ -61,6 +71,8 @@ struct AnnotationToolChecks {
     }
 
     static func main() {
+        RulerGeometryChecks.run()
+        checkStampScale()
         checkSelectionAdjustments()
         let suite = UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!

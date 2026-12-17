@@ -19,6 +19,12 @@ enum BrushSize {
         1 + clamped(value) * 0.19
     }
 
+    /// The percentage dial spans a nonzero range of stamp boxes in page
+    /// units. Previously placed stamps already have an absolute size.
+    static func stampWidth(_ percentage: Double) -> Double {
+        20 + 0.75 * clamped(percentage)
+    }
+
     // The two quadratic arcs span 140 pt. Their peaks are halfway to
     // the control points, moving inward as the preview stroke thickens.
     struct Preview {

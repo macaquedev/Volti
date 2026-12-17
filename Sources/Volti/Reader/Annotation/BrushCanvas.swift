@@ -1,7 +1,7 @@
 import PencilKit
 import UIKit
 
-/// Keep fixed-width strokes on PencilKit's own path so the ruler, eraser,
+/// Keep freehand strokes on PencilKit's own path so the eraser,
 /// selection and undo all see the same drawing as the PDF writer.
 final class BrushCanvas: PKCanvasView {
     /// A modal stamp drawing must never add undo steps to the open score.
