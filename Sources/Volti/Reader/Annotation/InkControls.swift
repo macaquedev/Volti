@@ -73,12 +73,10 @@ struct InkControls: View {
     var isErasing = false
     @State private var components: HSBA
 
-    init(colour: Binding<RGBA>, isErasing: Bool = false, saturatedBlack: Bool = false) {
+    init(colour: Binding<RGBA>, isErasing: Bool = false) {
         _colour = colour
         self.isErasing = isErasing
-        var hsb = colour.wrappedValue.hsb
-        if saturatedBlack && hsb.brightness == 0 { hsb.saturation = 1 }
-        _components = State(initialValue: hsb)
+        _components = State(initialValue: colour.wrappedValue.hsb)
     }
 
     private func component(_ keyPath: WritableKeyPath<HSBA, Double>) -> Binding<Double> {

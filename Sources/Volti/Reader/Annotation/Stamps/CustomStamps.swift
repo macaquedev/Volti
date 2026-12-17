@@ -10,7 +10,9 @@ final class CustomStamps {
         .appendingPathComponent("CustomStamps", isDirectory: true))
 
     private struct Order: Codable {
-        var version = 1
+        private struct Header: Decodable { let version: Int }
+        static let currentVersion = 1
+        var version = currentVersion
         var ids: [String] = []
         var hidden: Set<String> = []
 
@@ -18,7 +20,12 @@ final class CustomStamps {
             guard let data else { return Self() }
             let decoder = JSONDecoder()
             if let legacy = try? decoder.decode([String].self, from: data) { return Self(ids: legacy) }
-            guard let value = try? decoder.decode(Self.self, from: data), value.version == 1,
+            // A newer layout may have different fields. Display the default
+            // order but retain its version so no mutation overwrites it.
+            if let header = try? decoder.decode(Header.self, from: data), header.version != currentVersion {
+                return Self(version: header.version)
+            }
+            guard let value = try? decoder.decode(Self.self, from: data),
                   value.hidden.isDisjoint(with: value.ids) else { return Self() }
             return value
         }
@@ -143,7 +150,9 @@ final class CustomStamps {
         catch { return false }
     }
 
-    private var isCurrent: Bool { matches(indexURL, indexData) && matches(orderURL, orderData) }
+    private var isCurrent: Bool {
+        order.version == Order.currentVersion && matches(indexURL, indexData) && matches(orderURL, orderData)
+    }
 
     // Commit membership first so an interrupted stock edit cannot hide the
     // source before publishing its replacement. Never roll back a newer index.

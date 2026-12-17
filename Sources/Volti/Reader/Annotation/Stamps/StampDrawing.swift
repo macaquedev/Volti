@@ -3,8 +3,30 @@ import Foundation
 struct StampBrush {
     static let range = 1.0...102.0
     var isErasing = false
-    private var pen = 14.0
+    var showsPreview = true
+    private var pen = 51.0
     private var eraser = 38.0
+
+    private static let penKey = "annotation.stampDraw.pen"
+    private static let eraserKey = "annotation.stampDraw.eraser"
+    private static let previewKey = "annotation.stampDraw.preview"
+
+    init(defaults: UserDefaults? = nil) {
+        guard let defaults else { return }
+        let penSize = defaults.double(forKey: Self.penKey)
+        let eraserSize = defaults.double(forKey: Self.eraserKey)
+        if Self.range.contains(penSize) { pen = penSize }
+        if Self.range.contains(eraserSize) { eraser = eraserSize }
+        if let preview = defaults.object(forKey: Self.previewKey) as? Bool { showsPreview = preview }
+    }
+
+    // Add and Edit share preferences even if the artwork is discarded. Only
+    // write changed fields so another window's settings aren't overwritten.
+    func saveChanges(since old: StampBrush, in defaults: UserDefaults) {
+        if pen != old.pen { defaults.set(pen, forKey: Self.penKey) }
+        if eraser != old.eraser { defaults.set(eraser, forKey: Self.eraserKey) }
+        if showsPreview != old.showsPreview { defaults.set(showsPreview, forKey: Self.previewKey) }
+    }
 
     var diameter: Double {
         get { isErasing ? eraser : pen }
@@ -34,9 +56,23 @@ import UniformTypeIdentifiers
 @Observable
 private final class StampDrawingModel: NSObject, PKCanvasViewDelegate {
     let canvas = BrushCanvas()
-    var brush = StampBrush() { didSet { applyTool() } }
-    var colour = RGBA.black { didSet { applyTool() } }
-    var showsPreview = false { didSet { updatePreview() } }
+    var brush = StampBrush(defaults: .standard) {
+        didSet {
+            brush.saveChanges(since: oldValue, in: .standard)
+            if brush.showsPreview != oldValue.showsPreview { updatePreview() }
+            else { applyTool() }
+        }
+    }
+    private static let colourKey = "annotation.stampDraw.colour"
+    var colour: RGBA = UserDefaults.standard.data(forKey: StampDrawingModel.colourKey)
+        .flatMap { try? JSONDecoder().decode(RGBA.self, from: $0) } ?? RGBA.black {
+        didSet {
+            if colour != oldValue, let data = try? JSONEncoder().encode(colour) {
+                UserDefaults.standard.set(data, forKey: Self.colourKey)
+            }
+            applyTool()
+        }
+    }
     var sampling = false
     private(set) var preview: UIImage?
     private(set) var underlay: UIImage?
@@ -49,11 +85,7 @@ private final class StampDrawingModel: NSObject, PKCanvasViewDelegate {
         self.original = original
         super.init()
         underlay = original
-        if let original {
-            brush.diameter = 52
-            showsPreview = true
-            preview = original
-        }
+        if brush.showsPreview { preview = original }
         canvas.localHistory = UndoManager()
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
@@ -158,7 +190,7 @@ private final class StampDrawingModel: NSObject, PKCanvasViewDelegate {
 
     private func updatePreview() {
         // The largest tile is only 48 pt. Avoid redrawing at full quality on every stroke.
-        preview = showsPreview ? artwork(scale: 0.25) : nil
+        preview = brush.showsPreview ? artwork(scale: 0.25) : nil
     }
 
     func sample(at point: CGPoint) {
@@ -382,7 +414,7 @@ struct StampDrawingSheet: View {
                     return true
                 }
             }
-            if model.showsPreview {
+            if model.brush.showsPreview {
                 HStack(alignment: .top, spacing: 10) {
                     ForEach([24, 32, 48], id: \.self) { side in
                         background.overlay {
@@ -424,7 +456,7 @@ struct StampDrawingSheet: View {
                 .accessibilityLabel("Sample Colour")
                 .accessibilityIdentifier("stampDraw.sample")
                 Menu {
-                    Toggle(isOn: $model.showsPreview.animation(Motion.editToggle)) {
+                    Toggle(isOn: $model.brush.showsPreview.animation(Motion.editToggle)) {
                         Label("Preview", systemImage: "plus.square")
                     }
                     Divider()
@@ -456,8 +488,7 @@ struct StampDrawingSheet: View {
             }
             .frame(height: 47)
             .padding(.top, 10)
-            InkControls(colour: $model.colour, isErasing: model.brush.isErasing, saturatedBlack: true)
-                .disabled(model.brush.isErasing)
+            InkControls(colour: $model.colour, isErasing: model.brush.isErasing)
             Spacer(minLength: 0)
         }
         .font(.system(size: 13, weight: .medium))

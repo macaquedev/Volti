@@ -3,9 +3,38 @@ import Foundation
 /// Run with scripts/check-annotation.
 @main
 struct StampDrawingChecks {
+    private static func checkBrushPreferences() {
+        let suite = UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let initial = StampBrush(defaults: defaults)
+        precondition(initial.showsPreview && !initial.isErasing && initial.diameter == 51)
+        var edit = initial
+        edit.diameter = 12
+        edit.showsPreview = false
+        edit.isErasing = true
+        edit.diameter = 70
+        edit.saveChanges(since: initial, in: defaults)
+        var draw = StampBrush(defaults: defaults)
+        precondition(!draw.isErasing && draw.diameter == 12 && !draw.showsPreview)
+        draw.isErasing = true
+        precondition(draw.diameter == 70)
+
+        // A size change in an older window must not reset preview or eraser.
+        var other = initial
+        other.diameter = 51.5
+        other.saveChanges(since: initial, in: defaults)
+        var latest = StampBrush(defaults: defaults)
+        precondition(latest.diameter == 51.5 && !latest.showsPreview)
+        latest.isErasing = true
+        precondition(latest.diameter == 70)
+        print("PASS: stamp drawing and editing share sizes and preview, always reopening on pen")
+    }
+
     @MainActor static func main() throws {
+        checkBrushPreferences()
         var brush = StampBrush()
-        precondition(!brush.isErasing && brush.diameter == 14)
+        precondition(!brush.isErasing && brush.diameter == 51)
         brush.diameter = 200
         precondition(brush.diameter == 102)
         brush.isErasing = true
@@ -107,6 +136,7 @@ struct StampDrawingChecks {
 
         try checkPublication(in: folder.appendingPathComponent("edits"), stock: builtIns)
         try checkConflicts(in: folder.appendingPathComponent("stale"), stock: builtIns)
+        try checkFutureOrder(in: folder.appendingPathComponent("future"), stock: builtIns)
     }
 
     @MainActor private static func checkPublication(in folder: URL, stock: [String]) throws {
@@ -159,6 +189,32 @@ struct StampDrawingChecks {
             precondition(CustomStamps(directory: folder).orderedIDs(including: stock) == stock + [image])
         }
         print("PASS: stamp edits, duplication, mixed removal, archived artwork, stock reset and order recovery")
+    }
+
+    @MainActor private static func checkFutureOrder(in folder: URL, stock: [String]) throws {
+        let first = CustomStamps(directory: folder).storePNG(Data([17]))!
+        let order = folder.appendingPathComponent("order.json")
+        func snapshot() throws -> [String: Data] {
+            let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            return try Dictionary(uniqueKeysWithValues: files.map { ($0.lastPathComponent, try Data(contentsOf: $0)) })
+        }
+        for future in [#"{"version":9,"ids":[],"hidden":["music.flat"]}"#,
+                       #"{"version":9,"layout":{"slots":[]}}"#] {
+            try Data(future.utf8).write(to: order)
+            let palette = CustomStamps(directory: folder)
+            let before = try snapshot()
+            precondition(palette.orderedIDs(including: stock) == stock + [first])
+            precondition(!palette.place(first, relativeTo: stock[0], including: stock),
+                         "A move replaced an unsupported stamp order")
+            precondition(!palette.remove([first], including: stock))
+            precondition(palette.publish(Data([18]), source: first, replacing: true, including: stock) == nil)
+            precondition(palette.publish(Data([19]), source: stock[0], replacing: false, including: stock) == nil)
+            precondition(palette.storePNG(Data([20])) == nil)
+            precondition(!palette.resetOrder())
+            let after = try snapshot()
+            precondition(before == after && palette.ids == [first])
+        }
+        print("PASS: future stamp order versions preserve membership, layout and artwork")
     }
 
     @MainActor private static func checkConflicts(in folder: URL, stock: [String]) throws {

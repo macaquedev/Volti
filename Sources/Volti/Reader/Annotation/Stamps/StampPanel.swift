@@ -250,6 +250,7 @@ struct StampPanel: View {
             } else if editMode == .none && selected {
                 Menu { actions(stamp, index: index) } label: { tile }
                     .menuOrder(.fixed)
+                    .tint(.primary)
                     .buttonStyle(.plain)
             } else {
                 // iPadOS expands tap targets inside nested scroll views. Even
@@ -262,6 +263,7 @@ struct StampPanel: View {
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { tap(stamp) }
                 .contextMenu { if editMode == .none { actions(stamp, index: index) } }
+                .tint(.primary)
             }
         }
         .frame(height: 58)

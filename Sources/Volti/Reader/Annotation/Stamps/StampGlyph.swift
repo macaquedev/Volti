@@ -20,7 +20,7 @@ struct StampGlyph: View {
                 .foregroundStyle(colour)
         case .image(let url):
             if let image = UIImage(contentsOfFile: url.path) {
-                let side: CGFloat = inPicker ? 44 : 30
+                let side: CGFloat = inPicker ? 38 : 34
                 Image(uiImage: image).resizable().scaledToFit().frame(width: side, height: side)
             }
         }
