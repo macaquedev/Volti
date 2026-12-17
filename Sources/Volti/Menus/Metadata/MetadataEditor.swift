@@ -286,14 +286,7 @@ final class MetadataEditor {
         audioTracks = first?.audioTracks ?? []
         originalMIDI = scores.count == 1 ? scores[0].midi : ScoreMIDI()
         midi = originalMIDI
-        batchMIDI = MIDIBatchDraft(scores.count > 1 ? scores.map { score -> ScoreMIDI? in
-            let value = score.midi
-            // Invalid stored data can also project to an empty draft.
-            if value == ScoreMIDI(), score.midiData != nil || score.midiChannel != nil || score.midiProgram != nil {
-                return nil
-            }
-            return value
-        } : [])
+        batchMIDI = MIDIBatchDraft(scores.count > 1 ? scores.map(\.midiDraft) : [])
         let ids = Set(scores.compactMap(\.id))
         // A bookmark inherits its parent's libraries. A mixed selection must
         // not change just the physical subset while editing shared fields.

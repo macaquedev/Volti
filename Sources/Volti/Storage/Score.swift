@@ -129,26 +129,30 @@ extension Score {
         midiData == other.midiData && midiProgram == other.midiProgram && midiChannel == other.midiChannel
     }
 
-    /// Old libraries used the same program change to open and send. Project
-    /// those columns lazily so unrelated edits never migrate or erase them.
-    var midi: ScoreMIDI {
-        get {
-            if let midiData {
-                guard let decoded = try? JSONDecoder().decode(ScoreMIDI.self, from: midiData),
-                      Set(decoded.send.map(\.id)).count == decoded.send.count else { return ScoreMIDI() }
-                return decoded
-            }
-            guard let midiChannel, (1...16).contains(midiChannel),
-                  let midiProgram, (0...127).contains(midiProgram) else { return ScoreMIDI() }
-            var open = MIDICommand(kind: .program)
-            open.channel = midiChannel
-            open.program = midiProgram
-            // Fixed row identities keep repeated reads of a legacy score equal.
-            open.id = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
-            var send = open
-            send.id = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
-            return ScoreMIDI(open: open, send: [send])
+    /// Only absent storage is an editable empty draft. Preserve the batch
+    /// guard for noncanonical empty payloads as well as unreadable commands.
+    var midiDraft: ScoreMIDI? {
+        if let midiData {
+            guard let decoded = try? JSONDecoder().decode(ScoreMIDI.self, from: midiData),
+                  decoded != ScoreMIDI(), Set(decoded.send.map(\.id)).count == decoded.send.count else { return nil }
+            return decoded
         }
+        if midiChannel == nil && midiProgram == nil { return ScoreMIDI() }
+        // Legacy libraries used the same program change to open and send.
+        guard let midiChannel, (1...16).contains(midiChannel),
+              let midiProgram, (0...127).contains(midiProgram) else { return nil }
+        var open = MIDICommand(kind: .program)
+        open.channel = midiChannel
+        open.program = midiProgram
+        // Fixed row identities keep repeated reads of a legacy score equal.
+        open.id = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+        var send = open
+        send.id = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+        return ScoreMIDI(open: open, send: [send])
+    }
+
+    var midi: ScoreMIDI {
+        get { midiDraft ?? ScoreMIDI() }
         set {
             if newValue == ScoreMIDI() {
                 midiData = nil

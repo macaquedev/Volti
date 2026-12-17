@@ -434,6 +434,7 @@ enum MetadataChecks {
         var channelOnly = score
         channelOnly.midiChannel = 2
         precondition(!channelOnly.hasSameStoredMIDI(as: score))
+        let programOnly = legacy
         legacy.midiChannel = 16
         let editor = MetadataEditor(scores: [legacy], library: LibraryModel())
         let original = legacy.midi
@@ -464,7 +465,30 @@ enum MetadataChecks {
         let batch = MetadataEditor(scores: [legacy, saved], library: LibraryModel())
         batch.midi = ScoreMIDI(send: [delay])
         precondition(batch.updatedScores() == [legacy, saved])
+        var absent = score
+        absent.id = 2
+        let mixed = MetadataEditor(scores: [legacy, absent], library: LibraryModel())
+        precondition(mixed.batchMIDI.isEditable && !mixed.hasUnsavedChanges)
+        mixed.batchMIDI.draft.send = [delay]
+        let appended = mixed.updatedScores()
+        precondition(appended[0].midi.open == original.open && appended[0].midi.send == original.send + [delay])
+        precondition(appended[1].midi == ScoreMIDI(send: [delay]))
+
+        var outOfRange = legacy
+        outOfRange.midiProgram = 128
+        var duplicate = score
+        duplicate.midi = ScoreMIDI(send: [delay, delay])
+        var encodedEmpty = score
+        encodedEmpty.midiData = Data(#"{"send":[]}"#.utf8)
         legacy.midiData = Data([0xFF])
+        for invalid in [programOnly, channelOnly, outOfRange, duplicate, encodedEmpty, legacy] {
+            precondition(invalid.midi == ScoreMIDI() && invalid.midiDraft == nil)
+            let blocked = MetadataEditor(scores: [invalid, absent], library: LibraryModel())
+            blocked.batchMIDI.mode = .replace
+            blocked.batchMIDI.draft.send = [delay]
+            precondition(!blocked.batchMIDI.isEditable && !blocked.hasUnsavedChanges)
+            precondition(blocked.updatedScores() == [invalid, absent])
+        }
         let damaged = MetadataEditor(scores: [legacy], library: LibraryModel())
         precondition(damaged.midi == ScoreMIDI() && damaged.updatedScores() == [legacy])
         var otherDamage = legacy

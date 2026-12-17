@@ -51,5 +51,22 @@ func checkMIDIStorage() async throws {
     let remaining = try await store.midiPresets()
     let current = try await queue.read { db in try Score.fetchOne(db, key: 1)! }
     precondition(remaining.isEmpty && current.midi == saved.midi)
+
+    // Different malformed bytes project to the same single-score draft.
+    try await queue.write { db in
+        try db.execute(sql: "UPDATE score SET midiData = X'FF' WHERE id = 1")
+    }
+    let damaged = try await queue.read { db in try Score.fetchOne(db, key: 1)! }
+    try await queue.write { db in
+        try db.execute(sql: "UPDATE score SET midiData = X'FE' WHERE id = 1")
+    }
+    var repair = damaged
+    repair.midi = edited.midi
+    do {
+        _ = try await store.save([repair], originals: [damaged])
+        preconditionFailure("Overwrote a different unreadable MIDI payload")
+    } catch MIDIStorage.Conflict.score {}
+    let live = try await queue.read { db in try Score.fetchOne(db, key: 1)! }
+    precondition(live.midi == damaged.midi && live.midiData == Data([0xFE]))
     print("PASS: MIDI migration, preset order and identity, metadata isolation and stale writes")
 }
