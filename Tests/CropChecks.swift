@@ -6,6 +6,7 @@ struct CropChecks {
         let manual = CGRect(x: 0.1, y: 0.2, width: 0.7, height: 0.6)
         checkMarginZoom(manual: manual)
         checkViewport()
+        checkPinch()
         checkOffPage()
         checkFit()
         var staged = PageAdjustments(crops: [0: manual, 2: PageCrop.full], angles: [1: 2.5], splits: [1: 0.6])
@@ -41,6 +42,23 @@ struct CropChecks {
     private static let letter: CGFloat = 612.0 / 792
     private static let layout = CropViewport(screen: CGSize(width: 1024, height: 1366))
 
+    private static func checkPinch() {
+        // Initial and final separation in iPad points, scale fitted to staff lines.
+        let samples: [(CGFloat, CGFloat, CGFloat)] = [
+            (380, 600, 1.54668), (520, 828, 1.56859), (828, 380, 0.46377), (380, 828, 2.13429)
+        ]
+        for (start, end, expected) in samples {
+            var pinch = CropPinch(start: start)
+            precondition(pinch.scale(at: start + 7) == nil && pinch.scale(at: start - 7) == nil)
+            let threshold = start + (end > start ? 8 : -8)
+            close(pinch.scale(at: threshold)!, 1)
+            close(pinch.scale(at: end)!, expected, within: 0.0005)
+            close(pinch.scale(at: start)!, start / threshold)
+            var coarse = CropPinch(start: start)
+            close(coarse.scale(at: end)!, expected, within: 0.0005)
+        }
+    }
+
     private static func checkViewport() {
         let window = layout.window
         close(window.minX, 71, within: 0.5)
@@ -70,6 +88,24 @@ struct CropChecks {
         let scaled = state.crops[0]!
         close(scaled.minX + scaled.width * anchor.x, after.minX + after.width * anchor.x)
         close(scaled.minY + scaled.height * anchor.y, after.minY + after.height * anchor.y)
+        // A prior pan survives a pinch at any finger location, including
+        // after automatic fitting. Measure the same paper point in both frames.
+        let fit = layout.automatic(content: CGRect(x: 0.06, y: 0.11, width: 0.86, height: 0.79), aspect: letter)
+        let pan = CGSize(width: 108, height: 108)
+        let movedFit = PageCrop.moved(fit, by: pan, in: window.size)
+        close(layout.pinchAnchor(in: reset, aspect: letter).y, 0.5)
+        for (page, start) in [fit, movedFit].enumerated() {
+            let anchor = layout.pinchAnchor(in: start, aspect: letter)
+            var pinch = CropPinch(start: 380)
+            state.zoom(page: page, from: start, factor: pinch.scale(at: 828)!, anchor: anchor)
+            let result = layout.pinchAnchor(in: state.crops[page]!, aspect: letter)
+            close(result.x, anchor.x)
+            close(result.y, anchor.y)
+        }
+        let zoomed = PageCrop.paper(in: window, showing: state.crops[0]!)
+        let panned = PageCrop.paper(in: window, showing: state.crops[1]!)
+        close(panned.minX - zoomed.minX, pan.width)
+        close(panned.minY - zoomed.minY, pan.height)
         close(CropViewport.rulerAngle(from: 0, translation: 171, settled: false), -1.71)
         close(CropViewport.rulerAngle(from: -4.5, translation: 91, settled: true), -5.4)
         close(CropViewport.rulerAngle(from: -5.4, translation: -182, settled: true), -3.6)

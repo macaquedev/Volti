@@ -1,419 +1,591 @@
 import SwiftUI
 
-/// Arrows commit the outgoing page. Closing discards only uncommitted adjustments.
 struct CropScreen: View {
-    @Environment(AppModel.self) private var app
     @Environment(TabsModel.self) private var tabs
-    @Environment(ShellModel.self) private var shell
-    @Environment(\.displayScale) private var displayScale
-    @State private var page = 0
-    @State private var staged = PageAdjustments()
-    @State private var image: UIImage?
-    @State private var sensitivity = 0.5
-    @State private var dragStart: (rect: CGRect, handle: CropHandle)?
-    @State private var draggingSplit = false
-
-    @State private var zoomStart: CGRect?
-    @State private var showGuides = false
-    @State private var showRotation = false
-    @State private var turning = false
-    @State private var batchRunning = false
-    @State private var locked = false
-    @FocusState private var keyboardFocus: Bool
 
     var body: some View {
-        if let reader = tabs.active {
-            VStack(spacing: 0) {
-                header(reader)
-                GeometryReader { proxy in
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 24, style: .continuous).fill(Color(white: 0.2))
-                            .padding(.horizontal, 27).allowsHitTesting(false)
-                        pageArea(reader, in: proxy.size)
-                        sensitivitySlider.frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 8)
-                    }
-                }
-                if showRotation {
-                    HStack {
-                        Slider(value: Binding(get: { angle(page) }, set: { staged.setAngle($0, page: page) }),
-                               in: -PageAdjustments.maximumAngle...PageAdjustments.maximumAngle,
-                               onEditingChanged: { turning = $0 })
-                        Text("\(angle(page), specifier: "%.2f")°").monospacedDigit()
-                        Button("Auto") { deskew() }
-                    }
-                    .padding(.horizontal, 60)
-                    .disabled(locked)
-                }
-                footer(reader)
-            }
-            .background(Theme.panel.card.ignoresSafeArea())
-            .disabled(batchRunning)
-            .overlay { if batchRunning { ProgressView("Cropping Pages") } }
-            .focusable().focused($keyboardFocus)
-            .onKeyPress(phases: [.down, .repeat]) { key in handleKey(key) }
-            .onAppear {
-                keyboardFocus = true
-                page = reader.physicalPage
-                staged = reader.adjustments
-                locked = staged.isCropped(page)
-            }
-            .task(id: page) { await loadImage(reader) }
+        if let reader = tabs.active, let renderer = reader.renderer {
+            CropEditor(reader: reader, renderer: renderer)
+                .id(reader.id)
         }
     }
+}
 
-    private func crop(_ page: Int) -> CGRect { staged.crops[page] ?? PageCrop.full }
-    private func angle(_ page: Int) -> Double { staged.angles[page] ?? 0 }
+/// Arrows commit the outgoing page. X discards just the current draft.
+/// Split positions are independent of crops and are never edited here.
+private struct CropEditor: View {
+    let reader: ReaderModel
+    let renderer: PageRenderer
+    @Environment(ShellModel.self) private var shell
+    @Environment(LibraryModel.self) private var library
+    @State private var page: Int
+    @State private var baseline: PageAdjustments
+    @State private var staged: PageAdjustments
+    @State private var locked: Bool
+    @State private var image: UIImage?
+    @State private var speed: CGFloat = 1
+    @State private var showGuides = false
+    @AppStorage("crop.showRotation") private var showRotation = false
+    @State private var turning = false
+    @State private var pending: Batch?
+    @State private var batchRunning = false
 
-    private func header(_ reader: ReaderModel) -> some View {
-        HStack(spacing: 14) {
-            CircleIconButton(symbol: "xmark", label: "Cancel", action: shell.dismissPanel)
-                .accessibilityIdentifier("menu.tool.close")
-            Text("\(reader.title), p. \(page + 1) of \(reader.physicalPageCount)")
-                .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.panel.primaryText)
-                .lineLimit(1)
-            Spacer()
-            CircleIconButton(symbol: "chevron.left", label: "Previous page", tint: .white, fill: Theme.panel.accent) { move(-1, reader) }
-                .opacity(page > 0 ? 1 : 0.4).disabled(page == 0)
-            CircleIconButton(symbol: "chevron.right", label: "Next page", tint: .white, fill: Theme.panel.accent) { move(1, reader) }
-                .opacity(page + 1 < reader.physicalPageCount ? 1 : 0.4).disabled(page + 1 >= reader.physicalPageCount)
-            if locked {
-                Button("Uncrop") {
-                    staged.crops[page] = nil
-                    staged.angles[page] = nil
-                    reader.setAdjustments(staged)
-                    locked = false
+    private enum Batch: String {
+        case automatic = "Crop All Pages Automatically"
+        case copy = "Crop All Pages Like This"
+        case clear = "Uncrop All Pages"
+    }
+
+    init(reader: ReaderModel, renderer: PageRenderer) {
+        self.reader = reader
+        self.renderer = renderer
+        let index = reader.physicalPage
+        let adjustments = reader.adjustments
+        _page = State(initialValue: index)
+        _baseline = State(initialValue: adjustments)
+        _staged = State(initialValue: adjustments)
+        _locked = State(initialValue: adjustments.isCropped(index))
+    }
+
+    private let automaticSymbol = "arrow.up.left.and.arrow.down.right"
+    private var angle: Double { staged.angles[page] ?? 0 }
+    private var aspect: CGFloat { renderer.pageAspect(of: page) }
+
+    var body: some View {
+        GeometryReader { proxy in
+            let layout = CropViewport(screen: proxy.size)
+            let region = staged.crops[page] ?? layout.reset(aspect: aspect)
+            ZStack {
+                Theme.panel.editorBackground
+                if let image {
+                    paper(image, layout: layout, region: region)
+                    if showGuides {
+                        CropGuides(divider: layout.landscapeHeight)
+                            .frame(width: layout.window.width, height: layout.window.height)
+                            .position(x: layout.window.midX, y: layout.window.midY)
+                            .allowsHitTesting(false)
+                    }
+                    if showRotation && !locked {
+                        CropRuler(angle: angle, guides: showGuides, turning: $turning) { staged.setAngle($0, page: page) }
+                            .frame(width: max(1, layout.window.width - 40), height: 44)
+                            .position(x: layout.window.midX, y: layout.window.maxY - 42)
+                    }
                 }
-                .buttonStyle(.borderedProminent).tint(Theme.status.destructive)
-                .accessibilityIdentifier("menu.tool.crop.uncrop")
-            } else {
-                PillTextButton(title: "Crop", isEnabled: image != nil, isProminent: true) {
-                    reader.setAdjustments(staged)
+                CropSpeedSlider(speed: $speed)
+                    .frame(width: 44, height: min(400, layout.window.height))
+                    .position(x: 22, y: layout.window.midY)
+                VStack(spacing: 0) {
+                    header.padding(.top, 32)
+                    Spacer()
+                    footer(layout).padding(.bottom, 25)
+                }
+                if batchRunning { ProgressView("Cropping Pages").padding().background(.regularMaterial, in: Capsule()) }
+            }
+            .disabled(batchRunning)
+            .background {
+                KeyCaptureView(isActive: true, commands: Self.cropCommands) { key in
+                    let current = staged.crops[page] ?? layout.reset(aspect: aspect)
+                    handleKey(key, region: current, window: layout.window.size)
+                }
+                .frame(width: 0, height: 0)
+            }
+            .task(id: page) { [page] in await load(page, layout: layout) }
+            .task(id: batchRunning) { if batchRunning { await autoCropAll(layout) } }
+        }
+        .ignoresSafeArea()
+    }
+
+    private var documentTitle: String {
+        library.score(id: reader.score.documentID)?.title ?? reader.title
+    }
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            CircleIconButton(symbol: "xmark", label: "Cancel", fill: .white.opacity(0.12), action: shell.dismissPanel)
+                .accessibilityIdentifier("menu.tool.close")
+            Text("\(documentTitle), p. \(page + 1) of \(renderer.physicalCount)")
+                .font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            arrow(-1)
+            arrow(1)
+            Button {
+                if locked {
+                    staged.uncrop(page)
+                    commit()
+                } else if commit() {
                     shell.dismissPanel()
                 }
-                .accessibilityIdentifier("menu.tool.crop.apply")
+            } label: {
+                Text(locked ? "Uncrop" : "Crop")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: locked ? 90 : 70, height: 44)
+                    .background(locked ? Theme.status.destructive : Theme.accent.utility, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Theme.panel.controlOutline))
             }
+            .buttonStyle(.plain)
+            .disabled(image == nil)
+            .accessibilityIdentifier(locked ? "menu.tool.crop.uncrop" : "menu.tool.crop.apply")
         }
-        .padding(.horizontal, 16).padding(.top, 1).padding(.bottom, 8)
+        .padding(.horizontal, 10)
     }
 
-    private func footer(_ reader: ReaderModel) -> some View {
-        HStack {
+    private func arrow(_ delta: Int) -> some View {
+        let enabled = (0..<renderer.physicalCount).contains(page + delta)
+        return CircleIconButton(symbol: delta < 0 ? "chevron.left" : "chevron.right",
+                                label: delta < 0 ? "Previous page" : "Next page",
+                                tint: enabled ? .white : .white.opacity(0.4),
+                                fill: enabled ? Theme.accent.utility : .white.opacity(0.25)) {
+            guard (0..<renderer.physicalCount).contains(page + delta) else { return }
+            guard commit() else { return }
+            image = nil
+            page += delta
+            locked = staged.isCropped(page)
+            turning = false
+        }
+        .disabled(!enabled)
+    }
+
+    private func footer(_ layout: CropViewport) -> some View {
+        HStack(spacing: 0) {
             Menu {
-                Button("Crop All Pages Automatically\u{2026}", systemImage: "wand.and.stars") { Task { await autoCropAll(reader) } }
-                Button("Crop All Pages Like This\u{2026}", systemImage: "crop") {
-                    staged.copyCrop(from: page, count: reader.physicalPageCount)
-                    reader.setAdjustments(staged)
-                    locked = staged.isCropped(page)
+                if locked {
+                    Button(Batch.clear.rawValue + "…", role: .destructive) { pending = .clear }
                 }
-                Button("Uncrop All Pages", systemImage: "crop", role: .destructive) {
-                    staged.uncropAll()
-                    reader.setAdjustments(staged)
-                    locked = false
+                Button(Batch.automatic.rawValue + "…", systemImage: automaticSymbol) { pending = .automatic }
+                if !locked {
+                    Button(Batch.copy.rawValue + "…", systemImage: "crop") { pending = .copy }
                 }
             } label: {
-                circle("square.grid.2x2")
+                Image(systemName: "square.grid.2x2")
+                    .font(.system(size: 22)).foregroundStyle(.white)
+                    .frame(width: 44, height: 44)
+                    .background(.white.opacity(0.12), in: Circle())
+                    .overlay(Circle().strokeBorder(Theme.panel.controlOutline))
             }
+            .menuOrder(.fixed)
             .accessibilityLabel("All pages")
-            Spacer()
-            Button { showRotation.toggle() } label: { circle("rotate.right") }
-                .disabled(locked)
-                .accessibilityLabel("Rotate")
-                .accessibilityIdentifier("menu.tool.crop.rotate")
-            Spacer()
-            Button { showGuides.toggle() } label: { circle("rectangle.split.1x2", tint: showGuides ? Theme.panel.accent : Theme.panel.primaryText) }
-                .accessibilityLabel("Crop Guides")
-            Spacer()
-            Button { autoCrop() } label: { circle("crop.rotate") }
-                .disabled(locked)
-                .accessibilityLabel("Auto crop")
-                .accessibilityIdentifier("menu.tool.crop.auto")
-            Spacer()
-            Button { toggleSplit() } label: { circle("scissors", tint: staged.splits[page] == nil ? Theme.panel.primaryText : Theme.panel.accent) }
-                .disabled(locked)
-                .accessibilityLabel("Split")
-                .accessibilityIdentifier("menu.tool.crop.split")
-            Spacer()
-            Button { staged.reset(page: page) } label: { circle("xmark.circle", tint: Theme.status.destructive) }
-                .disabled(locked)
-                .accessibilityLabel("Reset")
-                .accessibilityIdentifier("menu.tool.crop.reset")
+            .background {
+                let request = pending ?? .automatic
+                PanelPrompt(isPresented: Binding(get: { pending != nil }, set: { if !$0 { pending = nil } }),
+                            title: request.rawValue, message: "Are you sure? This action cannot be undone.",
+                            action: request == .clear ? "Uncrop" : "Crop", destructive: true) { _ in
+                    switch request {
+                    case .automatic: batchRunning = true
+                    case .copy:
+                        staged.copyCrop(from: page, count: renderer.physicalCount)
+                        commit()
+                    case .clear:
+                        staged.uncropAll()
+                        commit()
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            control("arrow.up.left.and.arrow.down.right.rectangle", "Auto crop", "auto", iconSize: 20) {
+                if let image { fit(image, page: page, layout: layout, adjustments: &staged) }
+            }
+            .rotationEffect(.degrees(90))
+            control("crop.rotate", "Rotate", "rotate") { showRotation.toggle() }
+            control("square.split.1x2", "Crop Guides", "guides", availableWhenLocked: true) { showGuides.toggle() }
+            control("xmark.circle", "Reset", "reset", tint: Theme.status.destructive) { staged.uncrop(page) }
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 20).padding(.vertical, 14)
+        .padding(.horizontal, min(65, layout.window.width * 0.08))
+        .disabled(image == nil)
     }
 
-    private func circle(_ symbol: String, tint: Color = Theme.panel.primaryText) -> some View {
-        Image(systemName: symbol).font(.system(size: 20)).foregroundStyle(tint)
-            .frame(width: 44, height: 44).background(Theme.panel.control, in: Circle())
+    private func control(_ symbol: String, _ label: String, _ id: String, tint: Color = .white,
+                         iconSize: CGFloat = 22, availableWhenLocked: Bool = false,
+                         action: @escaping () -> Void) -> some View {
+        let active = !locked || availableWhenLocked
+        return CircleIconButton(symbol: symbol, label: label, iconSize: iconSize, tint: active ? tint : .white.opacity(0.25),
+                                fill: .white.opacity(0.12), action: action)
+            .disabled(!active)
+            .accessibilityIdentifier("menu.tool.crop.\(id)")
+            .frame(maxWidth: .infinity)
     }
 
-    private var sensitivitySlider: some View {
-        Slider(value: $sensitivity, in: 0.05...1)
-            .frame(width: 260)
-            .rotationEffect(.degrees(-90))
-            .frame(width: 44, height: 260)
-            .accessibilityLabel("Sensitivity")
-    }
-
-    @ViewBuilder
-    private func pageArea(_ reader: ReaderModel, in size: CGSize) -> some View {
-        let aspect = reader.renderer?.pageAspect(of: page) ?? 0.77
-        let available = CGSize(width: max(1, size.width - 80), height: max(1, size.height - 16))
-        let fit = available.fittingPage(aspect: aspect)
-        ZStack {
-            Rectangle().fill(Theme.page.paper)
-            if let image { Image(uiImage: image).resizable().rotationEffect(.degrees(angle(page))) }
-            CropOverlay(rect: crop(page)).allowsHitTesting(false)
-            if showGuides || turning {
-                CropGuides(rect: crop(page), canvas: size, grid: turning).allowsHitTesting(false)
+    private func paper(_ image: UIImage, layout: CropViewport, region: CGRect) -> some View {
+        let frame = PageFrame(physical: page, region: region, angle: angle, aspect: aspect, isSplit: false)
+        let window = layout.window
+        return CropPaper(reader: reader, renderer: renderer, image: image, window: window, frame: frame, locked: locked, grid: turning)
+            .overlay {
+                if !locked && !batchRunning {
+                    CropSurface(staged: $staged, page: page, layout: layout, aspect: frame.aspect, speed: speed)
+                        .id(page)
+                }
             }
-            if let split = staged.splits[page] { SplitOverlay(split: split).allowsHitTesting(false) }
-        }
-        .frame(width: fit.width, height: fit.height)
-        .clipped()
-        .contentShape(Rectangle())
-        .allowsHitTesting(!locked && image != nil)
-        .gesture(MagnifyGesture().onChanged { value in
-            let original = zoomStart ?? crop(page)
-            zoomStart = original
-            staged.zoom(page: page, from: original, factor: 1 + (value.magnification - 1) * sensitivity)
-        }.onEnded { _ in zoomStart = nil })
-        .gesture(DragGesture(minimumDistance: 0).onChanged { value in drag(value, in: fit) }.onEnded { _ in dragStart = nil; draggingSplit = false })
-        .position(x: size.width / 2, y: size.height / 2)
     }
 
-    private func drag(_ value: DragGesture.Value, in size: CGSize) {
-        if dragStart == nil, !draggingSplit, let split = staged.splits[page],
-           abs(value.startLocation.y - split * size.height) < CropHandle.grab {
-            draggingSplit = true
+    private static let cropCommands: [KeyBinding] = {
+        let arrows = [KeyBinding.arrowLeft, .arrowRight, .arrowUp, .arrowDown].map(\.input)
+        let modifiers: [UIKeyModifierFlags] = [[], .shift, .alternate, [.alternate, .shift]]
+        return modifiers.flatMap { flags in
+            (arrows + ["[", "]"]).map { KeyBinding($0, flags: flags) }
         }
-        if draggingSplit {
-            let range = PageAdjustments.splitRange
-            staged.splits[page] = min(range.upperBound, max(range.lowerBound, (value.startLocation.y + value.translation.height * sensitivity) / size.height))
-            return
-        }
-        if dragStart == nil {
-            let rect = crop(page)
-            let frame = CGRect(x: rect.minX * size.width, y: rect.minY * size.height, width: rect.width * size.width, height: rect.height * size.height)
-            guard let handle = CropHandle.hit(value.startLocation, in: frame) else { return }
-            dragStart = (rect, handle)
-        }
-        guard let start = dragStart else { return }
-        let delta = CGSize(width: value.translation.width * sensitivity / size.width, height: value.translation.height * sensitivity / size.height)
-        staged.crops[page] = start.handle.apply(delta, to: start.rect)
-    }
+    }()
 
-    private func loadImage(_ reader: ReaderModel) async {
-        guard let score = reader.score as Score?, let renderer = reader.renderer else { return }
-        let pixels = CGSize(width: 1500, height: (1500 / renderer.pageAspect(of: page)).rounded())
-        let requested = page
-        let loaded = await ThumbnailCache.shared.thumbnail(
-            for: app.store.pdfSource(for: score), key: score.pdfPageKey(page), size: pixels, page: page)
-        guard requested == page, !Task.isCancelled else { return }
-        image = loaded
-        if !locked { autoCrop() }
-    }
-
-    private func move(_ delta: Int, _ reader: ReaderModel) {
-        reader.setAdjustments(staged)
-        image = nil
-        page += delta
-        locked = staged.isCropped(page)
-        showRotation = false
-        turning = false
-        zoomStart = nil
-        dragStart = nil
-        draggingSplit = false
-    }
-
-    private func handleKey(_ key: KeyPress) -> KeyPress.Result {
-        guard !locked, !batchRunning, image != nil, !key.modifiers.contains(.command) else { return .ignored }
-        let speed = key.modifiers.contains(.shift) ? 5.0 : 1.0
-        let rect = crop(page)
-        switch key.key {
-        case .leftArrow, .rightArrow, .upArrow, .downArrow:
-            let dx = key.key == .leftArrow ? 1 : key.key == .rightArrow ? -1 : 0
-            let dy = key.key == .upArrow ? 1 : key.key == .downArrow ? -1 : 0
-            staged.crops[page] = PageCrop.normalised(rect.offsetBy(dx: Double(dx) * speed / 1000, dy: Double(dy) * speed / 1000))
+    private func handleKey(_ key: KeyBinding, region: CGRect, window: CGSize) {
+        guard !locked, !batchRunning, image != nil, pending == nil else { return }
+        let fast = key.modifierFlags.contains(.shift)
+        switch key.input {
+        case KeyBinding.arrowLeft.input, KeyBinding.arrowRight.input, KeyBinding.arrowUp.input, KeyBinding.arrowDown.input:
+            let distance: CGFloat = fast ? 8 : 1.5
+            let offset = CGSize(width: key.input == KeyBinding.arrowLeft.input ? -distance : key.input == KeyBinding.arrowRight.input ? distance : 0,
+                                height: key.input == KeyBinding.arrowUp.input ? -distance : key.input == KeyBinding.arrowDown.input ? distance : 0)
+            staged.crops[page] = PageCrop.moved(region, by: offset, in: window)
         case "[", "]", "{", "}":
-            let step = (key.key == "[" || key.key == "{") ? -speed : speed
-            if key.modifiers.contains(.option) {
-                staged.setAngle(angle(page) + step * 0.05, page: page)
+            let forward = key.input == "]" || key.input == "}"
+            if key.modifierFlags.contains(.alternate) {
+                staged.setAngle(angle + (forward ? 0.14 : -0.14), page: page)
             } else {
-                staged.zoom(page: page, from: rect, factor: 1 + step * 0.01)
+                let factor: CGFloat = fast ? 1.03 : 1.005
+                staged.zoom(page: page, from: region, factor: forward ? factor : 1 / factor)
             }
-        default: return .ignored
+        default: break
         }
-        return .handled
     }
 
-    private func autoCrop() {
-        guard let image, let found = CropDetector.contentRect(of: image.turned(degrees: angle(page)), sensitivity: 0.5) else { return }
-        staged.crops[page] = found
+    private func load(_ requested: Int, layout: CropViewport) async {
+        guard !Task.isCancelled, let loaded = await renderer.originalPageImage(physical: requested, width: 1800, scope: .document),
+              requested == page, !Task.isCancelled else { return }
+        image = loaded
+        if !locked { fit(loaded, page: requested, layout: layout, adjustments: &staged) }
     }
 
-    private func deskew() {
-        guard let image, let correction = SkewDetector.correction(for: image) else { return }
-        staged.angles[page] = abs(correction) < 0.001 ? nil : correction
+    private func fit(_ image: UIImage, page: Int, layout: CropViewport, adjustments: inout PageAdjustments) {
+        let rotated = image.turned(degrees: adjustments.angles[page] ?? 0)
+        guard let content = CropDetector.contentRect(of: rotated) else { return }
+        adjustments.crops[page] = layout.automatic(content: content, aspect: renderer.pageAspect(of: page))
     }
 
-    private func toggleSplit() {
-        staged.splits[page] = staged.splits[page] == nil ? 0.5 : nil
-    }
-
-    private func autoCropAll(_ reader: ReaderModel) async {
-        guard let renderer = reader.renderer else { return }
-        batchRunning = true
-        defer { batchRunning = false }
-        let score = reader.score, source = app.store.pdfSource(for: score)
-        for index in 0..<reader.physicalPageCount where !staged.isCropped(index) {
-            let pixels = CGSize(width: 1500, height: (1500 / renderer.pageAspect(of: index)).rounded())
-            guard let rendered = await ThumbnailCache.shared.thumbnail(
-                for: source, key: score.pdfPageKey(index), size: pixels, page: index),
-                let found = CropDetector.contentRect(of: rendered, sensitivity: 0.5) else { continue }
-            staged.crops[index] = found
-        }
-        reader.setAdjustments(staged)
+    @discardableResult
+    private func commit() -> Bool {
+        guard staged == baseline || reader.commit(.crop(from: baseline, to: staged, scope: .document)) else { return false }
+        baseline = reader.adjustments
+        staged = baseline
         locked = staged.isCropped(page)
-    }
-}
-
-enum CropHandle {
-    case move
-    case edges(left: Bool, right: Bool, top: Bool, bottom: Bool)
-
-    static let grab: CGFloat = 36
-
-    static func hit(_ point: CGPoint, in frame: CGRect) -> CropHandle? {
-        let reach = frame.insetBy(dx: -grab, dy: -grab)
-        guard reach.contains(point) else { return nil }
-        let left = abs(point.x - frame.minX) < grab, right = abs(point.x - frame.maxX) < grab
-        let top = abs(point.y - frame.minY) < grab, bottom = abs(point.y - frame.maxY) < grab
-        if left || right || top || bottom {
-            return .edges(left: left && !right || (left && right && point.x < frame.midX),
-                          right: right && !left || (left && right && point.x >= frame.midX),
-                          top: top && !bottom || (top && bottom && point.y < frame.midY),
-                          bottom: bottom && !top || (top && bottom && point.y >= frame.midY))
-        }
-        return frame.contains(point) ? .move : nil
+        return true
     }
 
-    func apply(_ delta: CGSize, to rect: CGRect) -> CGRect {
-        switch self {
-        case .move:
-            return PageCrop.normalised(rect.offsetBy(dx: delta.width, dy: delta.height))
-        case .edges(let left, let right, let top, let bottom):
-            var minX = rect.minX, maxX = rect.maxX, minY = rect.minY, maxY = rect.maxY
-            let side = PageCrop.minimumSide
-            if left { minX = min(max(0, minX + delta.width), maxX - side) }
-            if right { maxX = max(min(1, maxX + delta.width), minX + side) }
-            if top { minY = min(max(0, minY + delta.height), maxY - side) }
-            if bottom { maxY = max(min(1, maxY + delta.height), minY + side) }
-            return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)
-        }
-    }
-}
-
-private struct CropOverlay: View {
-    let rect: CGRect
-
-    var body: some View {
-        GeometryReader { proxy in
-            let frame = CGRect(
-                x: rect.minX * proxy.size.width, y: rect.minY * proxy.size.height,
-                width: rect.width * proxy.size.width, height: rect.height * proxy.size.height)
-            ZStack {
-                Path { path in
-                    path.addRect(CGRect(origin: .zero, size: proxy.size))
-                    path.addRect(frame)
-                }
-                .fill(Color.black.opacity(0.55), style: FillStyle(eoFill: true))
-                Rectangle().strokeBorder(Theme.panel.accent, lineWidth: 2)
-                    .frame(width: frame.width, height: frame.height)
-                    .position(x: frame.midX, y: frame.midY)
-                ForEach(Array(corners(frame).enumerated()), id: \.offset) { _, point in
-                    Circle().fill(Theme.panel.accent).frame(width: 18, height: 18).position(point)
-                }
+    private func autoCropAll(_ layout: CropViewport) async {
+        defer { batchRunning = false }
+        // Start with committed pages so a draft on the current page is not mistaken for a lock.
+        var result = baseline
+        for index in 0..<renderer.physicalCount where !result.isCropped(index) {
+            guard !Task.isCancelled else { return }
+            if let rendered = await renderer.originalPageImage(physical: index, width: 1800, scope: .document) {
+                fit(rendered, page: index, layout: layout, adjustments: &result)
             }
         }
-    }
-
-    private func corners(_ frame: CGRect) -> [CGPoint] {
-        [CGPoint(x: frame.minX, y: frame.minY), CGPoint(x: frame.maxX, y: frame.minY),
-         CGPoint(x: frame.minX, y: frame.maxY), CGPoint(x: frame.maxX, y: frame.maxY)]
+        guard !Task.isCancelled else { return }
+        staged = result
+        commit()
     }
 }
 
-private struct SplitOverlay: View {
-    let split: Double
+/// Direct pinches need the distance between fingers, which MagnifyGesture
+/// doesn't report. Trackpad pinches already provide a relative scale.
+private struct CropSurface: UIViewRepresentable {
+    @Binding var staged: PageAdjustments
+    let page: Int
+    let layout: CropViewport
+    let aspect: CGFloat
+    let speed: CGFloat
 
-    var body: some View {
-        GeometryReader { proxy in
-            let y = split * proxy.size.height
-            ZStack {
-                Path { path in
-                    path.move(to: CGPoint(x: 0, y: y))
-                    path.addLine(to: CGPoint(x: proxy.size.width, y: y))
-                }
-                .stroke(Theme.panel.accent, style: StrokeStyle(lineWidth: 3, dash: [10, 8]))
-                label("Landscape").position(x: proxy.size.width / 2, y: y / 2)
-                label("Portrait").position(x: proxy.size.width / 2, y: (y + proxy.size.height) / 2)
-            }
+    func makeUIView(context: Context) -> Surface {
+        let view = Surface(owner: self)
+        view.isMultipleTouchEnabled = true
+        let pinch = UIPinchGestureRecognizer(target: view, action: #selector(Surface.trackpadPinched(_:)))
+        pinch.allowedTouchTypes = [UITouch.TouchType.indirect, .indirectPointer].map { NSNumber(value: $0.rawValue) }
+        view.addGestureRecognizer(pinch)
+        return view
+    }
+
+    func updateUIView(_ view: Surface, context: Context) { view.owner = self }
+
+    final class Surface: UIView {
+        var owner: CropSurface
+
+        init(owner: CropSurface) {
+            self.owner = owner
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        private var active: Set<UITouch> = []
+        private var start = CGRect.zero
+        private var pan: CGPoint?
+        private var pinch: CropPinch?
+
+        private var region: CGRect { owner.staged.crops[owner.page] ?? owner.layout.reset(aspect: owner.aspect) }
+
+        private var span: CGFloat {
+            let points = active.map { $0.location(in: self) }
+            return hypot(points[0].x - points[1].x, points[0].y - points[1].y)
+        }
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            active.formUnion(touches)
+            start = region
+            pan = active.count == 1 ? active.first?.location(in: self) : nil
+            pinch = active.count == 2 ? CropPinch(start: span) : nil
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+            if let pan, let point = active.first?.location(in: self) {
+                let dx = point.x - pan.x, dy = point.y - pan.y
+                guard hypot(dx, dy) >= 1 else { return }
+                let offset = CGSize(width: dx * owner.speed, height: dy * owner.speed)
+                owner.staged.crops[owner.page] = PageCrop.moved(start, by: offset, in: owner.layout.window.size)
+            } else { updatePinch() }
+        }
+
+        override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+            updatePinch()
+            release(touches)
+        }
+
+        override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { release(touches) }
+
+        private func release(_ touches: Set<UITouch>) {
+            // Never reinterpret a remaining pinch finger as an ongoing pan.
+            active.subtract(touches)
+            pan = nil
+            pinch = nil
+        }
+
+        private func updatePinch() {
+            if active.count == 2, let scale = pinch?.scale(at: span) { zoom(scale) }
+        }
+
+        @objc func trackpadPinched(_ gesture: UIPinchGestureRecognizer) {
+            guard active.isEmpty else { return }
+            if gesture.state == .began { start = region }
+            if [.began, .changed, .ended].contains(gesture.state) { zoom(gesture.scale) }
+        }
+
+        private func zoom(_ factor: CGFloat) {
+            let anchor = owner.layout.pinchAnchor(in: start, aspect: owner.aspect)
+            owner.staged.zoom(page: owner.page, from: start, factor: 1 + (factor - 1) * owner.speed, anchor: anchor)
         }
     }
-
-    private func label(_ text: String) -> some View {
-        Text(text).font(.system(size: 22, weight: .semibold)).foregroundStyle(Theme.panel.accent)
-            .padding(.horizontal, 12).padding(.vertical, 4)
-            .background(Theme.panel.card.opacity(0.75), in: Capsule())
-    }
 }
 
-extension UIImage {
-    /// The image turned about its centre on white, same size.
-    func turned(degrees: Double) -> UIImage {
-        guard degrees != 0 else { return self }
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = scale
-        return UIGraphicsImageRenderer(size: size, format: format).image { context in
-            UIColor.white.setFill()
-            context.fill(CGRect(origin: .zero, size: size))
-            context.cgContext.translateBy(x: size.width / 2, y: size.height / 2)
-            context.cgContext.rotate(by: degrees * .pi / 180)
-            draw(at: CGPoint(x: -size.width / 2, y: -size.height / 2))
+/// Draw in screen space so a large drag or zoom never creates a page-sized backing store.
+private struct CropPaper: View {
+    let reader: ReaderModel
+    let renderer: PageRenderer
+    let image: UIImage
+    let window: CGRect
+    let frame: PageFrame
+    let locked: Bool
+    let grid: Bool
+    @Environment(\.displayScale) private var displayScale
+    @State private var detail: (Request, UIImage)?
+    private var linkSize = LinkSizePreference()
+
+    private var markers: [CGPoint] {
+        reader.linkSources(on: frame.physical) + reader.buttonCenters(on: frame.physical)
+    }
+
+    private struct Request: Equatable {
+        let frame: PageFrame
+        let size: CGSize
+    }
+
+    var body: some View {
+        let size = CGSize(width: window.width * displayScale, height: window.height * displayScale)
+        let request = Request(frame: frame, size: size)
+        let paper = PageCrop.paper(in: window, showing: frame.region)
+        Canvas { context, screen in
+            let viewport = Path(roundedRect: window, cornerRadius: 4)
+            context.fill(viewport, with: .color(locked ? .white : Color(white: 0.925)))
+            var sheet = context
+            if locked { sheet.clip(to: viewport) }
+            let transform = CGAffineTransform(translationX: paper.midX, y: paper.midY)
+                .rotated(by: frame.angle * .pi / 180).translatedBy(x: -paper.midX, y: -paper.midY)
+            sheet.concatenate(transform)
+            // A letter page leaves a narrow blank strip at the foot of the portrait window.
+            var backing = paper
+            let gap = paper.width / window.width * window.height - paper.height
+            if gap > 0, gap < paper.height * 0.02 { backing.size.height += gap }
+            var shadow = sheet
+            shadow.addFilter(.shadow(color: .black.opacity(0.13), radius: 16))
+            shadow.fill(Path(roundedRect: backing, cornerRadius: 4), with: .color(.white))
+            sheet.draw(Image(uiImage: image), in: paper)
+            if let detail, detail.0 == request {
+                var sharp = context
+                sharp.clip(to: viewport)
+                sharp.clip(to: Path(paper).applying(transform))
+                sharp.draw(Image(uiImage: detail.1), in: window)
+            }
+            if let marks = context.resolveSymbol(id: frame.physical) {
+                sheet.draw(marks, in: paper)
+            }
+            if !locked {
+                var outside = context
+                outside.clip(to: viewport, options: .inverse)
+                outside.fill(Path(CGRect(origin: .zero, size: screen)), with: .color(Theme.panel.editorBackground.opacity(0.748)))
+            }
+            if grid {
+                let pitch = window.width / 30
+                var path = Path()
+                for x in stride(from: window.minX + pitch, to: window.maxX, by: pitch) {
+                    path.move(to: CGPoint(x: x, y: window.minY))
+                    path.addLine(to: CGPoint(x: x, y: window.maxY))
+                }
+                for y in stride(from: window.minY + pitch, to: window.maxY, by: pitch) {
+                    path.move(to: CGPoint(x: window.minX, y: y))
+                    path.addLine(to: CGPoint(x: window.maxX, y: y))
+                }
+                context.stroke(path, with: .color(.black.opacity(0.10)), lineWidth: 1)
+            }
+        } symbols: {
+            // Render ink at viewport resolution, independent of pinch zoom.
+            // Draw it with the same rotation, clipping and outside dim as the PDF.
+            if let storage = reader.storage, let id = reader.annotations?.document.scoreID,
+               reader.documentHash == reader.score.sha256 {
+                let size = window.size.fittingPage(aspect: frame.aspect)
+                SavedPageAnnotations(store: AnnotationStore(dbQueue: storage.dbQueue), scoreID: id,
+                                     page: frame.physical, size: size)
+                    .frame(width: size.width, height: size.height)
+                    .overlay(alignment: .topLeading) {
+                        // Locked crops preview the reader's fixed-size markers.
+                        PlacementMarkers(points: markers, size: size,
+                                         diameter: linkSize.selection.diameter(forPageWidth: size.width),
+                                         scale: locked ? size.width / paper.width : 1)
+                    }
+                    .id(frame.physical)
+                    .tag(frame.physical)
+            }
+        }
+        .task(id: request) {
+            guard paper.width * displayScale > image.size.width * image.scale else { return }
+            // Debounce motion. Show a detailed tile only for this exact page, crop and angle.
+            try? await Task.sleep(for: .milliseconds(100))
+            guard !Task.isCancelled,
+                  let rendered = await renderer.cropPreview(frame: frame, size: size, scope: .document),
+                  !Task.isCancelled else { return }
+            detail = (request, rendered)
         }
     }
 }
 
 private struct CropGuides: View {
-    let rect: CGRect
-    let canvas: CGSize
-    let grid: Bool
+    let divider: CGFloat
+    @State private var labels = true
+
+    var body: some View {
+        GeometryReader { proxy in
+            Color.black.opacity(0.23).padding(.top, divider)
+            Path { path in
+                path.move(to: CGPoint(x: 0, y: divider))
+                path.addLine(to: CGPoint(x: proxy.size.width, y: divider))
+            }
+            .stroke(Color(white: 0.1), style: StrokeStyle(lineWidth: 1, dash: [6, 4], dashPhase: 3))
+            if labels {
+                label("Landscape").offset(y: divider - 37)
+                label("Portrait").offset(y: proxy.size.height - 37)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .task {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            withAnimation { labels = false }
+        }
+    }
+
+    private func label(_ text: String) -> some View {
+        Text(text).font(.system(size: 14, weight: .medium)).foregroundStyle(.white)
+            .padding(.horizontal, 10).frame(height: 27)
+            .background(.black.opacity(0.65), in: Capsule())
+            .shadow(color: .black.opacity(0.3), radius: 6)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.trailing, 10)
+    }
+}
+
+private struct CropRuler: View {
+    let angle: Double
+    let guides: Bool
+    @Binding var turning: Bool
+    let setAngle: (Double) -> Void
+    @State private var start: (angle: Double, x: CGFloat)?
+    @GestureState private var dragging = false
 
     var body: some View {
         Canvas { context, size in
-            let frame = CGRect(x: rect.minX * size.width, y: rect.minY * size.height,
-                               width: rect.width * size.width, height: rect.height * size.height)
-            if grid {
-                var lines = Path()
-                for fraction in 1..<12 {
-                    let x = size.width * CGFloat(fraction) / 12
-                    let y = size.height * CGFloat(fraction) / 12
-                    lines.move(to: CGPoint(x: x, y: 0))
-                    lines.addLine(to: CGPoint(x: x, y: size.height))
-                    lines.move(to: CGPoint(x: 0, y: y))
-                    lines.addLine(to: CGPoint(x: size.width, y: y))
-                }
-                context.stroke(lines, with: .color(.gray), lineWidth: 1)
-            } else {
-                let ratio = min(canvas.width, canvas.height) / max(1, max(canvas.width, canvas.height))
-                for aspect in [ratio, 1 / max(0.01, ratio)] {
-                    let guide = frame.size.fittingPage(aspect: aspect)
-                    let bounds = CGRect(x: frame.midX - guide.width / 2, y: frame.midY - guide.height / 2,
-                                        width: guide.width, height: guide.height)
-                    context.stroke(Path(bounds), with: .color(Theme.panel.accent), style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
-                }
+            let marker = CropViewport.rulerMarker(angle: angle, width: size.width)
+            let spacing = CropViewport.rulerScale / 10
+            let limit = Int(PageAdjustments.maximumAngle * 10)
+            for tick in -limit...limit {
+                let x = marker + CGFloat(tick) * spacing
+                guard x >= 0, x <= size.width else { continue }
+                let line = CGRect(x: x - 0.5, y: 4, width: 1, height: size.height - 8)
+                context.fill(Path(line), with: .color(.black.opacity(tick.isMultiple(of: 10) ? 0.62 : 0.125)))
             }
+            let dot = Path(ellipseIn: CGRect(x: marker - 3, y: size.height / 2 - 3, width: 6, height: 6))
+            context.fill(dot, with: .color(.white))
+            context.stroke(dot, with: .color(.black), lineWidth: 1)
+            context.fill(Path(CGRect(x: size.width / 2 - 1, y: 0, width: 2, height: size.height)), with: .color(.black))
         }
+        .background(Color(white: guides ? 0.875 : 0.925), in: RoundedRectangle(cornerRadius: 4))
+        .clipped()
+        .contentShape(Rectangle())
+        .gesture(DragGesture()
+            .updating($dragging) { _, active, _ in active = true }
+            .onChanged { value in
+                if start == nil { start = (angle, value.location.x) }
+                update(at: value.location.x, settled: false)
+            }
+            .onEnded { update(at: $0.location.x, settled: true) })
+        .onChange(of: dragging) { _, active in
+            turning = active
+            if !active { start = nil }
+        }
+        .onDisappear { turning = false }
+        .accessibilityElement()
+        .accessibilityLabel("Rotation")
+        .accessibilityValue("\(angle, specifier: "%.2f")°")
+        .accessibilityAdjustableAction { direction in setAngle(angle + (direction == .increment ? 0.14 : -0.14)) }
+    }
+
+    private func update(at x: CGFloat, settled: Bool) {
+        guard let start else { return }
+        setAngle(CropViewport.rulerAngle(from: start.angle, translation: x - start.x, settled: settled))
+    }
+}
+
+private struct CropSpeedSlider: View {
+    @Binding var speed: CGFloat
+
+    var body: some View {
+        GeometryReader { proxy in
+            let travel = max(1, proxy.size.height - 52)
+            VStack(spacing: 4) {
+                Image(systemName: "hare.fill").frame(height: 16)
+                Capsule().fill(.white.opacity(0.32)).frame(width: 12)
+                    .overlay(alignment: .top) {
+                        Circle().fill(.white).frame(width: 12, height: 12).offset(y: (1 - speed) * travel)
+                    }
+                Image(systemName: "tortoise.fill").frame(height: 16)
+            }
+            .font(.system(size: 13)).foregroundStyle(.white)
+            .frame(width: 22)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                speed = min(1, max(0.05, 1 - (value.location.y - 26) / travel))
+            })
+        }
+        .accessibilityElement()
+        .accessibilityLabel("Speed Adjustment")
+        .accessibilityValue("\(Int(speed * 100))%")
+        .accessibilityAdjustableAction { direction in speed = min(1, max(0.05, speed + (direction == .increment ? 0.05 : -0.05))) }
     }
 }

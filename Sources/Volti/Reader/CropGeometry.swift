@@ -37,6 +37,25 @@ extension PageCrop {
     }
 }
 
+/// Measure scale from the end of the initial 8-point recognition threshold.
+/// Keep that origin fixed even if the fingers subsequently reverse direction.
+struct CropPinch {
+    let start: CGFloat
+    private var origin: CGFloat?
+
+    init(start: CGFloat) { self.start = start }
+
+    mutating func scale(at span: CGFloat) -> CGFloat? {
+        guard start > 0, span > 0 else { return nil }
+        if origin == nil {
+            let threshold: CGFloat = 8
+            guard abs(span - start) >= threshold else { return nil }
+            origin = start + (span > start ? threshold : -threshold)
+        }
+        return origin.map { span / $0 }
+    }
+}
+
 /// Crop uses a fixed portrait window. The paper, not the window, moves and scales.
 /// Store the result in the same fractional coordinates used by the reader and ink.
 struct CropViewport {
@@ -58,6 +77,14 @@ struct CropViewport {
         let paper = window.size.fittingPage(aspect: aspect)
         let width = window.width / paper.width
         return CGRect(x: (1 - width) / 2, y: 0, width: width, height: window.height / paper.height)
+    }
+
+    /// A pinch scales around the full sheet's reset center, including its
+    /// bottom padding. This point moves with the sheet when it is panned.
+    func pinchAnchor(in region: CGRect, aspect: CGFloat) -> CGPoint {
+        let base = reset(aspect: aspect)
+        return CGPoint(x: (base.midX - region.minX) / region.width,
+                       y: (base.midY - region.minY) / region.height)
     }
 
     /// Bounds in normalized top-left coordinates of the dark pixels in a gray sample.
@@ -200,7 +227,7 @@ extension PageAdjustments {
 
     mutating func zoom(page: Int, from rect: CGRect, factor: CGFloat, anchor: CGPoint = CGPoint(x: 0.5, y: 0.5)) {
         guard factor.isFinite, factor > 0 else { return }
-        // Keep the point under the fingers fixed, even when it lies over blank paper.
+        // Keep the anchor fixed, even when it lies over blank paper.
         let side = min(rect.width, rect.height)
         let scale = max(PageCrop.minimumSide / side, min(2 / side, 1 / factor))
         let width = rect.width * scale, height = rect.height * scale
@@ -218,5 +245,39 @@ extension PageAdjustments {
     mutating func uncropAll() {
         crops.removeAll()
         angles.removeAll()
+    }
+}
+
+/// What one reader page shows: a region of a physical page, in that page's rotated space.
+struct PageFrame: Equatable {
+    var physical: Int
+    var region: CGRect
+    var angle: Double
+    var aspect: CGFloat
+    var isSplit: Bool
+
+    /// Maps a point in page-space fractions to fractions of `region`.
+    func viewPoint(x: Double, y: Double) -> CGPoint {
+        let rotated = Self.rotate(CGPoint(x: x, y: y), degrees: angle, aspect: aspect)
+        return CGPoint(x: (rotated.x - region.minX) / region.width, y: (rotated.y - region.minY) / region.height)
+    }
+
+    /// Whether a marker stored against a physical page belongs on this reader page.
+    func shows(page: Int, x: Double, y: Double) -> Bool {
+        page == physical && (!isSplit || contains(x: x, y: y))
+    }
+
+    func contains(x: Double, y: Double) -> Bool {
+        let rotated = Self.rotate(CGPoint(x: x, y: y), degrees: angle, aspect: aspect)
+        return region.contains(rotated)
+    }
+
+    /// Rotates a fractional page point about the page centre, in pixel space so the turn is rigid.
+    static func rotate(_ point: CGPoint, degrees: Double, aspect: CGFloat) -> CGPoint {
+        guard degrees != 0 else { return point }
+        let radians = degrees * .pi / 180
+        let dx = (point.x - 0.5) * aspect, dy = point.y - 0.5
+        let x = dx * cos(radians) - dy * sin(radians), y = dx * sin(radians) + dy * cos(radians)
+        return CGPoint(x: x / aspect + 0.5, y: y + 0.5)
     }
 }
