@@ -8,6 +8,6 @@ sed '1s/SwiftUI/Foundation/; /^enum FlipScope:/,$d' Sources/Volti/Settings/Setti
 cp Sources/Volti/Menus/Search/AnnotationSearch.swift "$src/"
 cp Sources/Volti/Reader/Annotation/AnnotationRecovery.swift Tests/{Layer,PDFMigration,ReaderStorage}Checks.swift "$src/"
 sed '/^import SwiftUI/d; /^struct BookmarkCard:/,$d' Sources/Volti/Menus/Bookmarks/BookmarkCard.swift > "$src/BookmarkDraft.swift"
-cp Tests/BookmarkChecks.swift "$src/"
+cp Tests/{Bookmark,Usage}Checks.swift "$src/"
 cp Tests/CollectionChecks.swift "$src/main.swift"
 run_storage_checks Checks

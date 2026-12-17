@@ -110,6 +110,7 @@ try usageDB.write { try $0.execute(sql: "CREATE TABLE score(id INTEGER PRIMARY K
 var usageMigrations = DatabaseMigrator()
 UsageMigrations.register(in: &usageMigrations)
 try usageMigrations.migrate(usageDB)
+checkUsageRows()
 let usage = UsageStore(dbQueue: usageDB)
 let now = Date(timeIntervalSince1970: 1_710_000_000)
 let old = try await usage.begin(scoreID: 1, at: now.addingTimeInterval(-400 * 86400))

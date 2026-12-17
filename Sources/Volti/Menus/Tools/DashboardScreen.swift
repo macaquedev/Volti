@@ -414,7 +414,10 @@ private struct UsageReport: Transferable {
         let start = Calendar.current.date(byAdding: .day, value: -days, to: .now) ?? .now
         return entries.filter { $0.session.startedAt >= start }
     }
-    var totalSeconds: Double { recent.reduce(0) { $0 + $1.session.seconds } }
+    private func duration(_ entries: [(session: UsageSession, title: String, setlists: [String])]) -> Double {
+        entries.reduce(0) { $0 + $1.session.seconds }
+    }
+    var totalSeconds: Double { duration(recent) }
     var totalViews: Int { recent.count }
 
     static var transferRepresentation: some TransferRepresentation {
@@ -422,18 +425,12 @@ private struct UsageReport: Transferable {
     }
 
     private func pdf() -> Data {
-        var perScore: [String: (seconds: Double, views: Int, pages: Int)] = [:]
-        for entry in recent {
-            var total = perScore[entry.title, default: (0, 0, 0)]
-            total.seconds += entry.session.seconds
-            total.views += 1
-            total.pages += entry.session.pagesTurned
-            perScore[entry.title] = total
-        }
+        let window = recent
+        let perScore = UsageAggregate.rows(window, grouping: .items)
         let lines = ["Volti usage report: \(title)",
-                     "Total time \(UsageAggregate.formatted(totalSeconds, metric: .time)), \(totalViews) views", ""]
-            + perScore.sorted { $0.value.seconds > $1.value.seconds }.map {
-                "\($0.key)  \(UsageAggregate.formatted($0.value.seconds, metric: .time))  \($0.value.views) views  \($0.value.pages) pages turned"
+                     "Total time \(UsageAggregate.formatted(duration(window), metric: .time)), \(window.count) views", ""]
+            + perScore.map {
+                "\($0.name)  \(UsageAggregate.formatted($0.seconds, metric: .time))  \($0.views) views  \($0.pages) pages turned"
             }
         let page = CGRect(x: 0, y: 0, width: 612, height: 792)
         return UIGraphicsPDFRenderer(bounds: page).pdfData { context in

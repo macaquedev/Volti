@@ -155,10 +155,11 @@ enum UsageAggregate {
         return totals
     }
 
-    static func rows(_ entries: [(session: UsageSession, title: String, setlists: [String])], on day: Date,
+    static func rows(_ entries: [(session: UsageSession, title: String, setlists: [String])], on day: Date? = nil,
                      grouping: UsageGrouping, calendar: Calendar = .current) -> [UsageRow] {
         var grouped: [String: (seconds: Double, views: Int, pages: Int)] = [:]
-        for entry in entries where calendar.isDate(entry.session.startedAt, inSameDayAs: day) {
+        for entry in entries {
+            if let day, !calendar.isDate(entry.session.startedAt, inSameDayAs: day) { continue }
             let names = grouping == .items ? [entry.title] : entry.setlists
             for name in names {
                 var total = grouped[name, default: (0, 0, 0)]
