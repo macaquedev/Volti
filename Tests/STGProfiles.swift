@@ -119,6 +119,7 @@ enum STGProfiles {
         precondition(SettingsProfiles.names == ["Custom", "Initial"])
         precondition(prefs.bool(forKey: "restriction.deleting") && prefs.integer(forKey: "library.example") == 7)
         checkShortcutRouting()
+        checkAnnotationShortcuts()
         checkThemeProfiles(settings)
         print("PASS: profile defaults, live settings, search order, turn direction, shortcut overrides and reset boundaries")
     }
@@ -149,6 +150,37 @@ private func checkThemeProfiles(_ settings: ViewingSettings) {
     precondition(ThemeTints.light == ThemeTints.defaultLight && ThemeTints.dark == ThemeTints.defaultDark)
     precondition(ThemeTints.seek == ThemeTints.defaultSeek)
     print("PASS: theme presets, sRGB bounds, seek alpha, live profile restoration and reset")
+}
+
+@MainActor
+private func checkAnnotationShortcuts() {
+    let store = ShortcutStore.shared
+    store.reset()
+    defer { store.reset() }
+    func map(_ count: Int) -> [KeyBinding: AnnotationShortcut] {
+        Dictionary(uniqueKeysWithValues: AnnotationShortcut.bindings(presetCount: count, store: store)
+            .map { ($0.key, $0.action) })
+    }
+
+    let tools: [KeyBinding: AnnotationShortcut] = [
+        .command("r"): .ruler, .command("l"): .lasso, .command("t"): .text, .command("e"): .eraser,
+        .command("z"): .undo, .command("z", shift: true): .redo,
+    ]
+    precondition(map(0) == tools)
+    precondition(map(1)[.command("1")] == .preset(0) && map(1)[.command("2")] == nil)
+    let full = map(9)
+    precondition(full.count == tools.count + 9 && full == map(10))
+    for index in 0..<9 { precondition(full[.command(String(index + 1))] == .preset(index)) }
+    precondition(full[.command("0")] == nil && full[.command("x")] == nil)
+    precondition(full[.command("r", shift: true)] == nil && full[KeyBinding("1")] == nil)
+    precondition(store.action(for: .command("r")) == .refresh)
+    store.removeAll(from: .refresh)
+    precondition(store.add(.command("r"), to: .nextPage) == nil)
+    precondition(map(9) == full)
+    store.allowsTurnsWhileEditing = true
+    precondition(map(9)[.command("r")] == nil && map(9).count == full.count - 1)
+    precondition(store.action(for: .command("r")) == .nextPage)
+    print("PASS: annotation tools, live preset slots and enabled page-turn overrides")
 }
 
 @MainActor

@@ -1231,14 +1231,52 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     @objc private func reclaimFocus() { becomeFirstResponder() }
 
+    private var annotationCommands: [AnnotationShortcut.Binding] {
+        guard let annotations, annotations.isEditing, editor?.isEditingText == false,
+              !annotations.showsDiscardPrompt, !annotations.hiddenLayerWarning, !annotations.showsLayers,
+              annotations.brushEditorID == nil, !cropHasKeyboard, !options.performanceMode,
+              let app, !app.restoringLibrary, app.tabs.active === model, app.shell.sheet == nil,
+              !app.shell.showingImporter, !app.shell.panels.isPresented,
+              app.shell.menus.overlay == nil else { return [] }
+        return AnnotationShortcut.bindings(presetCount: annotations.presets.count, store: .shared)
+    }
+
     override var keyCommands: [UIKeyCommand]? {
         guard !cropHasKeyboard, editor?.isEditingText != true else { return nil }
-        return ShortcutStore.shared.allBindings.compactMap { binding in
-            guard let action = ShortcutStore.shared.action(for: binding), action.isAvailable,
-                  !options.performanceMode || action.allowedDuringPerformance else { return nil }
+        let tools = annotationCommands
+        let reserved = Set(tools.map { $0.key })
+        var commands = tools.map { tool in
+            let command = tool.key.keyCommand(action: #selector(handleAnnotationShortcut(_:)))
+            command.discoverabilityTitle = tool.action.title
+            return command
+        }
+        let store = ShortcutStore.shared
+        for binding in store.allBindings where !reserved.contains(binding) {
+            guard let action = store.action(for: binding), action.isAvailable,
+                  !options.performanceMode || action.allowedDuringPerformance else { continue }
+            // Cards handle Escape with their own Cancel action.
+            if action == .closeScore, let panels = app?.shell.panels,
+               panels.panel != nil, panels.sharing == nil { continue }
             let command = binding.keyCommand(action: #selector(handleShortcut(_:)))
             command.discoverabilityTitle = action.title
-            return command
+            commands.append(command)
+        }
+        return commands
+    }
+
+    @objc private func handleAnnotationShortcut(_ command: UIKeyCommand) {
+        let binding = KeyBinding(command.input ?? "", flags: command.modifierFlags)
+        guard viewIfLoaded?.window?.isKeyWindow == true, let annotations, let app,
+              let tool = annotationCommands.first(where: { $0.key == binding })?.action else { return }
+        switch tool {
+        case .preset(let index):
+            annotations.selectPreset(annotations.presets[index], in: app.shell, fromKeyboard: true)
+        case .ruler: annotations.isRulerActive.toggle()
+        case .lasso: annotations.tool = .lasso
+        case .text: annotations.tool = .text
+        case .eraser: annotations.tool = .eraser
+        case .undo: if annotations.canUndo { annotations.undoManager?.undo() }
+        case .redo: if annotations.canRedo { annotations.undoManager?.redo() }
         }
     }
 

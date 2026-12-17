@@ -555,6 +555,21 @@ private enum StrokeSizes {
     }
 }
 
+extension AnnotationModel {
+    /// Repeating a number key opens Stamps only. Tapping the selected tool
+    /// can also edit a brush or display the Shapes palette.
+    func selectPreset(_ preset: AnnotationPreset, in shell: ShellModel, fromKeyboard: Bool) {
+        if tool != .preset(preset.id) {
+            tool = .preset(preset.id)
+        } else if preset.kind == .stamp || (preset.kind == .arc && !fromKeyboard) {
+            if shell.dockedWidth > 0 { shell.annotationPaletteID = preset.id }
+            else { showsToolPanel.toggle() }
+        } else if !fromKeyboard {
+            brushEditorID = preset.id
+        }
+    }
+}
+
 private struct PresetButton: View {
     let preset: AnnotationPreset
     let annotations: AnnotationModel
@@ -588,14 +603,7 @@ private struct PresetButton: View {
     private var offersSizes: Bool { preset.kind == .stamp || preset.kind == .arc }
 
     private func select() {
-        if !isSelected {
-            annotations.tool = .preset(preset.id)
-        } else if offersSizes {
-            if shell.dockedWidth > 0 { shell.annotationPaletteID = preset.id }
-            else { annotations.showsToolPanel.toggle() }
-        } else {
-            annotations.brushEditorID = preset.id
-        }
+        annotations.selectPreset(preset, in: shell, fromKeyboard: false)
     }
 
     private var presetButton: some View {

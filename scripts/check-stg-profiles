@@ -15,6 +15,7 @@ src=Sources/Volti
     sed -n '/^enum DoubleTapAction:/,/^}/p; /^enum GestureAction:/,/^}/p; /^enum ReaderGesture:/,/^}/p' "$src/Settings/SettingsPages.swift"
     # Keep production binding equality, display and persistence. Omit UIKit dispatch only.
     sed '/^import UIKit/d; /@MainActor func keyCommand(/,/^    }/d' "$src/Input/ShortcutStore.swift"
+    cat "$src/Input/AnnotationShortcut.swift"
 } | sed 's/UserDefaults\.standard/TestPreferences.standard/g' > "$tmp/Preferences.swift"
 tests=(Tests/STGProfiles.swift)
 if [[ ${1-} == --profiles ]]; then

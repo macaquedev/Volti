@@ -71,11 +71,8 @@ struct MenuFindFocus: ViewModifier {
                     pending.wrappedValue = false
                     focused = true
                 }
-                .onKeyPress(.escape) {
-                    guard focused else { return .ignored }
-                    focused = false
-                    return .handled
-                }
+                // A focused Find field keeps accepting text across Escape.
+                .onKeyPress(.escape) { focused ? .handled : .ignored }
         } else {
             content
         }

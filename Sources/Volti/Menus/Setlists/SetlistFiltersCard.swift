@@ -52,6 +52,7 @@ struct SetlistFiltersCard: View {
         VStack(spacing: 0) {
             CardHeader(title: "Filters") {
                 CircleIconButton(symbol: "xmark", label: "Cancel", fill: Theme.panel.floatingControl, action: close)
+                    .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("menu.setlistFilters.cancel")
             } trailing: {
                 FilledCheckButton(label: "Apply", action: apply)

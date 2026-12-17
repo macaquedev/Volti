@@ -25,6 +25,7 @@ struct LibrariesPanel: View {
                 CircleIconButton(symbol: "xmark", label: "Close", fill: Theme.panel.selectedRow) {
                     shell.dismissPanel()
                 }
+                .keyboardShortcut(.cancelAction)
                 .accessibilityIdentifier("menu.libraries.close")
             }
             .padding(.trailing, 10)
