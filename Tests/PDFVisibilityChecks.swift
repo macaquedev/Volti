@@ -25,6 +25,7 @@ struct PDFVisibilityChecks {
         }
         checkLink()
         checkHalfTurnLinks()
+        checkDividerEdge()
         checkMarkerDrag()
         checkAnnotationTurn()
         print("All 64 PDF annotation masks and internal link geometry passed")
@@ -115,6 +116,35 @@ struct PDFVisibilityChecks {
         precondition(target(at: 0.25, linkedSlots: [1]) == nil)
         let full = SpreadLayout(container: size, options: .init(), isHalfStep: false).geometry(aspects: [0.75])
         precondition(full.visibleUnitPoint(.zero, on: 0) == .zero)
+    }
+
+    private static func checkDividerEdge() {
+        let slot = CGRect(x: 40, y: 25, width: 920, height: 1200)
+        var spread = SpreadGeometry(content: CGSize(width: 1000, height: 1400),
+                                    frames: [slot, slot], offset: .zero, scrollsVertically: false, divider: 625)
+        let frame = PageFrame(physical: 2, region: PageCrop.full, angle: 0, aspect: 920.0 / 1200, isSplit: false)
+        let link = PDFInternalLink(bounds: CGRect(x: 742, y: 580, width: 80, height: 40),
+                                   paper: CGRect(origin: .zero, size: slot.size), target: 3)!
+        func target(at y: CGFloat, on index: Int) -> Int? {
+            guard let unit = spread.visibleUnitPoint(CGPoint(x: 782, y: y), on: index) else { return nil }
+            return PDFInternalLink.target(in: [link], frame: frame, at: unit)
+        }
+
+        // One PDF link rectangle crosses the divider. Both halves would hit
+        // the raw link, but only each slot's own visible portion can route it.
+        precondition(target(at: 590, on: 0) == nil && target(at: 590, on: 1) == 3)
+        precondition(target(at: 600, on: 0) == 3 && target(at: 600, on: 1) == nil)
+        precondition(target(at: 610, on: 0) == 3 && target(at: 610, on: 1) == nil)
+
+        // Marker masks use local rectangles, including when the centre belongs
+        // to the hidden half. Moving the divider hides or reveals the same marker.
+        let marker = CGRect(x: 806, y: 601, width: 32, height: 32)
+        precondition(spread.visibleBounds(of: marker, on: 0) == CGRect(x: 0, y: 24, width: 32, height: 8))
+        precondition(spread.visibleBounds(of: marker, on: 1) == CGRect(x: 0, y: 0, width: 32, height: 24))
+        spread.divider = 645
+        precondition(spread.visibleBounds(of: marker, on: 0).isEmpty)
+        precondition(spread.visibleBounds(of: marker, on: 1) == CGRect(origin: .zero, size: marker.size))
+        precondition(target(at: 610, on: 0) == nil && target(at: 610, on: 1) == 3)
     }
 
     private static func checkLink() {
