@@ -9,6 +9,7 @@ struct PDFLayoutChecks {
         let file = try PDFFile(bytes: Array(bytes))
         let pages = try file.pages()
         precondition(pages.count == 9)
+        try checkLinks(file, pages: pages)
         var export = PDFAnnotationExport(layers: [
             PDFLayerDraft(id: 42, name: "Layout ink", isVisible: true)
         ])
@@ -68,6 +69,66 @@ struct PDFLayoutChecks {
             let reopened = try PDFFile(url: output)
             let result = try reopened.pages()
             precondition(result.count == pages.count)
+        }
+    }
+
+    private static func checkLinks(_ file: PDFFile, pages: [PDFPageEntry]) throws {
+        // Page 6 remains at the same origin. Only the target changes position.
+        let source = pages[6]
+        var seed = PDFUpdate(file: file)
+        let target = PDFValue.reference(pages[4].reference)
+        let rotated = PDFValue.reference(pages[7].reference)
+        let xyz = PDFValue.name("XYZ")
+        let zoom = PDFValue.real(1.75)
+        let shared = PDFValue.reference(seed.add(.array([rotated, xyz, .integer(115), .integer(507), zoom])))
+        let action = PDFValue.reference(seed.add(.dictionary(PDFDictionary(["S": .name("GoTo"), "D": shared]))))
+        let links: [PDFDictionary] = [
+            PDFDictionary(["Dest": .array([target, xyz, .integer(100), .integer(850), .null])]),
+            PDFDictionary(["A": action]),
+            PDFDictionary(["Dest": .array([target, xyz, .integer(0), .null, .integer(0)])]),
+            PDFDictionary(["A": .dictionary(PDFDictionary([
+                "S": .name("GoTo"), "D": .array([target, xyz, .null, .integer(850), zoom])
+            ]))]),
+            PDFDictionary(["A": .dictionary(PDFDictionary([
+                "S": .name("GoToR"), "F": .text("other.pdf"), "D": .array([.integer(0), xyz, .integer(0), .null, zoom])
+            ]))]),
+            PDFDictionary(["Dest": .text("Chorus")]),
+            PDFDictionary(["Dest": .array([target, xyz, .integer(100), .integer(850)])]),
+            PDFDictionary(["Dest": .array([target, .name("Fit")])]),
+            PDFDictionary(["Dest": .array([target, xyz, .integer(0), .integer(1), .integer(-1)])]),
+        ]
+        let annotations = links.map { fields -> PDFValue in
+            var link = fields
+            link["Subtype"] = .name("Link")
+            link["Rect"] = .rect(CGRect(x: 20, y: 100, width: 30, height: 10))
+            return .reference(seed.add(.dictionary(link)))
+        }
+        var page = source.dictionary
+        page["Annots"] = .array(annotations)
+        seed.replace(source.reference, with: .dictionary(page))
+        let bytes = file.bytes + seed.serialized(file: file, baseLength: file.bytes.count, trailer: PDFDictionary())
+        let input = try PDFFile(bytes: Array(bytes))
+        for mode in [PDFExportAspect.standard, .original] {
+            let delta = try PDFAnnotationWriter.update(for: input, export: PDFAnnotationExport(aspect: mode), compress: { _ in nil })
+            let output = try PDFFile(bytes: Array(bytes + delta))
+            let result = annotations.map { output.resolve($0).dictionary! }
+            let standard = mode == .standard
+            func check(_ entry: PDFValue?, _ page: PDFValue, _ x: Double?, _ y: Double?, _ zoom: PDFValue) {
+                let values = output.resolve(entry).array!
+                precondition(values.count == 5 && values[0] == page && values[1] == xyz && values[4] == zoom)
+                for (v, expected) in zip(values[2...3], [x, y]) {
+                    if let expected { precondition(abs(v.double! - expected) < 0.001) }
+                    else { precondition(v == .null) }
+                }
+            }
+            check(result[0]["Dest"], target, standard ? 222.2105 : 84.2105, 715.7895, .null)
+            let changed = output.resolve(result[1]["A"]).dictionary!["D"]
+            check(changed, rotated, standard ? 109.9798 : 88.9545, standard ? 512.1212 : 391.7727, zoom)
+            check(result[2]["Dest"], target, standard ? 138 : 0, nil, .integer(0))
+            check(result[3]["A"]?.dictionary?["D"], target, nil, 715.7895, zoom)
+            precondition(result[1]["A"]?.reference != nil && changed?.reference != nil)
+            precondition(output.resolve(shared) == input.resolve(shared) && output.resolve(action) == input.resolve(action))
+            for i in 4..<links.count { precondition(output.resolve(annotations[i]) == input.resolve(annotations[i])) }
         }
     }
 }

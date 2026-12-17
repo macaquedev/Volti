@@ -49,7 +49,8 @@ struct PDFExportLayout {
     }
 
     /// Wrap the existing content streams without decoding or rasterizing any of them.
-    func place(_ page: PDFPageEntry, in file: PDFFile, update: inout PDFUpdate) -> PDFPageEntry {
+    func place(_ page: PDFPageEntry, in file: PDFFile, layouts: [PDFReference: PDFExportLayout],
+               update: inout PDFUpdate) -> PDFPageEntry {
         var dictionary = page.dictionary
         dictionary["MediaBox"] = .rect(sheet)
         dictionary["CropBox"] = .rect(sheet)
@@ -67,13 +68,63 @@ struct PDFExportLayout {
         if let annotations = file.resolve(dictionary["Annots"]).array {
             dictionary["Annots"] = .array(annotations.map { annotation in
                 guard let source = file.resolve(annotation).dictionary else { return annotation }
-                let result = placeAnnotation(source, in: file)
+                var result = placeAnnotation(source, in: file)
+                if file.resolve(source["Subtype"]).name == "Link" {
+                    Self.placeDestination(in: &result, file: file, layouts: layouts, update: &update)
+                }
                 guard let reference = annotation.reference else { return .dictionary(result) }
                 if result != source { update.replace(reference, with: .dictionary(result)) }
                 return annotation
             })
         }
         return PDFPageEntry(reference: page.reference, dictionary: dictionary, geometry: drawing)
+    }
+
+    /// Explicit local XYZ coordinates use the target's default user space.
+    /// The content matrix already accounts for the retained page rotation.
+    private static func placeDestination(
+        in link: inout PDFDictionary, file: PDFFile, layouts: [PDFReference: PDFExportLayout], update: inout PDFUpdate
+    ) {
+        // The action and its destination may each be shared with other consumers.
+        func copy(_ original: PDFValue, replacing value: PDFValue) -> PDFValue {
+            original.reference == nil ? value : .reference(update.add(value))
+        }
+        func placed(_ destination: PDFValue) -> PDFValue? {
+            guard var values = file.resolve(destination).array, values.count == 5,
+                  let page = values[0].reference, let target = layouts[page],
+                  file.resolve(values[1]).name == "XYZ" else { return nil }
+            // Never reinterpret a missing reference as an explicit null.
+            func operand(_ value: PDFValue) -> PDFValue? {
+                guard let ref = value.reference else { return value }
+                return try? file.fetch(ref).value
+            }
+            guard let zoom = operand(values[4]) else { return nil }
+            if zoom != .null {
+                guard let value = zoom.double, value.isFinite, value >= 0 else { return nil }
+            }
+            var changed = false
+            for index in 2...3 {
+                guard let coordinate = operand(values[index]) else { return nil }
+                if coordinate == .null { continue }
+                guard let number = coordinate.double else { return nil }
+                let moved = number * target.scale + (index == 2 ? target.dx : target.dy)
+                guard moved.isFinite else { return nil }
+                if moved != number {
+                    values[index] = .number(moved)
+                    changed = true
+                }
+            }
+            return changed ? copy(destination, replacing: .array(values)) : nil
+        }
+        if let destination = link["Dest"] {
+            guard link["A"] == nil, let adjusted = placed(destination) else { return }
+            link["Dest"] = adjusted
+        } else if let original = link["A"], var action = file.resolve(original).dictionary,
+                  file.resolve(action["S"]).name == "GoTo", let destination = action["D"],
+                  let adjusted = placed(destination) {
+            action["D"] = adjusted
+            link["A"] = copy(original, replacing: .dictionary(action))
+        }
     }
 
     private func placeAnnotation(_ source: PDFDictionary, in file: PDFFile) -> PDFDictionary {

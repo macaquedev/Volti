@@ -224,14 +224,20 @@ enum PDFAnnotationWriter {
         // Repeated stamps and repeated setlist pages may share immutable pixels.
         // Keep the cache local to this update. Each mark owns its form and layer.
         var imageReferences: [PDFImageDraft: PDFReference] = [:]
+        // A local link may target a later page with a different placement.
+        var layouts: [PDFReference: PDFExportLayout] = [:]
+        if let aspect = export.aspect {
+            for (index, page) in pages.enumerated() where !export.fixedSizePages.contains(index) {
+                layouts[page.reference] = try PDFExportLayout(page: page.geometry, aspect: aspect)
+            }
+        }
         for (index, source) in pages.enumerated() {
             let drafts = draftsByPage[index] ?? []
-            let aspect = export.fixedSizePages.contains(index) ? nil : export.aspect
-            guard !drafts.isEmpty || aspect != nil else { continue }
+            let layout = layouts[source.reference]
+            guard !drafts.isEmpty || layout != nil else { continue }
             let page: PDFPageEntry
-            if let aspect {
-                let layout = try PDFExportLayout(page: source.geometry, aspect: aspect)
-                page = layout.place(source, in: file, update: &update)
+            if let layout {
+                page = layout.place(source, in: file, layouts: layouts, update: &update)
             } else {
                 page = source
             }
