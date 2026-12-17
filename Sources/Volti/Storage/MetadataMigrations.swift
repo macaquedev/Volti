@@ -28,4 +28,17 @@ enum MetadataMigrations {
             }
         }
     }
+
+    static func registerAudio(in migrator: inout DatabaseMigrator) {
+        migrator.registerMigration("score-audio-tracks") { db in
+            try db.alter(table: "score") { $0.add(column: "audioData", .blob) }
+            let rows = try Row.fetchAll(db, sql: "SELECT id, audioFilename FROM score WHERE audioFilename IS NOT NULL")
+            for row in rows {
+                let id: Int64 = row["id"], name: String = row["audioFilename"]
+                let data = try ScoreTrack.encode([.file(name)])
+                try db.execute(sql: "UPDATE score SET audioData = ? WHERE id = ?", arguments: [data, id])
+            }
+            try db.alter(table: "score") { $0.drop(column: "audioFilename") }
+        }
+    }
 }

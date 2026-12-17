@@ -1,38 +1,38 @@
 #!/usr/bin/env bash
 # Run the production directory scanner and library migrations against disposable files.
+# Optional arguments: paths to additional .4sc or .4ss samples (read-only).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ ! -d .build/checkouts/GRDB.swift ]]; then swift package resolve; fi
-host=.build/rescan-checks
-src="$host/Sources/Checks"
-mkdir -p "$src"
-cat > "$host/Package.swift" <<'SWIFT'
-// swift-tools-version: 6.0
-import PackageDescription
-let package = Package(
-    name: "RescanChecks",
-    dependencies: [.package(path: "../checkouts/GRDB.swift")],
-    targets: [.executableTarget(name: "Checks", dependencies: [.product(name: "GRDB", package: "GRDB.swift")])]
-)
-SWIFT
-cp Sources/Volti/Collections/{Setlist,CollectionsMigrations}.swift "$src/"
-cp Sources/Volti/{Usage/UsageStore,Import/ImportMigrations,PDF/PDFExportMigrations,Library/SortKey}.swift "$src/"
-cp Sources/Volti/Reader/{PageNumbering,ReaderMigrations,Annotation/AnnotationRecords}.swift "$src/"
-cp Sources/Volti/Storage/{AppDatabase,MetadataMigrations,MusicalKey,Score,ScoreScanner,RearrangementPage,Rearrangement}.swift "$src/"
+source scripts/storage-checks.sh
+stage_storage_checks .build/rescan-checks RescanChecks
+cp Sources/Volti/Menus/Backups/BackupStore.swift Tests/BackupChecks.swift "$src/"
+cp Sources/Volti/Collections/{ForScoreFile,SetlistExport}.swift "$src/"
+cp Sources/Volti/Import/ImportMigrations.swift "$src/"
+cp Sources/Volti/Reader/{PlaybackQueue,ScorePlayback}.swift "$src/"
+cp Sources/Volti/Storage/{AppDatabase,MetadataMigrations,MusicalKey,ScoreScanner,RearrangementPage,Rearrangement}.swift "$src/"
 # Replace only PDFKit inspection. The store, directory reconciliation and Dropbox sync logic run unchanged.
 sed '/^@preconcurrency import PDFKit/d; /^extension ScannedFile {/,$d' Sources/Volti/Storage/ScoreStore.swift > "$src/ScoreStore.swift"
-cp Sources/Volti/Reader/PageSaver.swift "$src/"
+reader=Sources/Volti/Reader
+cp "$reader"/Reflow/{ReflowSnapshot,ReflowStorage}.swift Tests/ReflowStorageChecks.swift "$src/"
+cp "$reader/AppServices+CropRecovery.swift" Tests/CropRecoveryChecks.swift "$src/"
 cp Sources/Volti/Services/{DropboxModels,DropboxRecords,DropboxSyncEngine,DropboxTransferWorker,ScoreStore+Dropbox}.swift "$src/"
 cp Sources/Volti/Menus/Scores/ScoreMerge.swift "$src/"
 cp Sources/Volti/Storage/{ScoreStore+Library,ScoreStore+Copy}.swift "$src/"
-cp Sources/Volti/Reader/Annotation/{AnnotationCopy,AnnotationSpace,AnnotationRotation}.swift "$src/"
 cp Sources/Volti/PDF/{PDFFile,PDFLexer,PDFObject,PDFPageAssembly,PDFSecurity,PDFUpdate}.swift "$src/"
-cp Sources/Volti/Import/{Inflate,BinaryPlist,Gzip,ForScoreBackup,ForScoreMetadata,ForScoreMetadata+Library,ForScoreGeometry,ForScoreImportLayers}.swift "$src/"
-cp Sources/Volti/PDF/{PDFSource,PDFExportSnapshots,OriginalPDFBatch}.swift "$src/"
+cp Sources/Volti/Import/{Inflate,BinaryPlist,Gzip,Gzip+Encode,ForScoreButton,ForScoreButton+MIDI,ForScoreShare,ForScoreButton+Library,ForScoreShareImport,ForScoreBackup,ForScoreMetadata,ForScoreMetadata+Library,ForScoreGeometry,ForScoreImportLayers}.swift "$src/"
+cp Sources/Volti/PDF/{PDFSource,PDFExportSnapshots,OriginalPDFBatch,GeneratedPDF}.swift "$src/"
 if [[ "$(uname -s)" == Darwin ]]; then cp Sources/Volti/Storage/FileHash.swift "$src/"; fi
 cp Sources/Volti/Library/LibraryLink.swift Tests/LibraryLinkChecks.swift "$src/"
-cp Tests/{DropboxRescanChecks,ScoreCopyChecks,RearrangementChecks,TrashChecks,ImportLayerChecks}.swift "$src/"
+cp Sources/Volti/Library/{ReaderWindowRequest,LibraryAccess}.swift Tests/LibraryAccessChecks.swift "$src/"
+cp Tests/{DropboxRescanChecks,ScoreCopyChecks,RearrangementChecks,TrashChecks,ImportLayerChecks,ShareStorageChecks}.swift "$src/"
+cp Sources/Volti/Import/{ScoreImport,ScoreImportBatch,TextDocumentConverter,WordDocument}.swift Tests/ScoreImportChecks.swift "$src/"
+cp Sources/Volti/{Storage/ScoreStore+AudioFiles,Audio/LinkedTrackKey,Audio/PitchPipeSetting}.swift Tests/AudioFileChecks.swift "$src/"
+cp Sources/Volti/Storage/{ScoreTrack,ScoreStore+Audio}.swift Tests/ScoreTrackChecks.swift "$src/"
+cp Sources/Volti/Storage/ScoreNotes.swift Tests/{PageSaverChecks,ScoreNoteChecks}.swift "$src/"
+cp Sources/Volti/Storage/ScoreLibrary.swift Tests/ScoreLibraryChecks.swift "$src/"
+cp Sources/Volti/Storage/{BookmarkStorage,LibrarySidecar}.swift Tests/BookmarkStorageChecks.swift "$src/"
+cp Sources/Volti/{Storage/MIDIStorage,Reader/ButtonValue,Reader/MIDIButtonValue}.swift Tests/MIDIStorageChecks.swift "$src/"
 cp Tests/RescanChecks.swift "$src/main.swift"
 flags=()
 if [[ $(uname -s) == Linux ]]; then flags=(-Xswiftc -I -Xswiftc "$PWD/scripts/linux-zlib"); fi
-swift run --package-path "$host" -j 4 "${flags[@]}" Checks
+run_storage_checks "${flags[@]}" Checks "$@"

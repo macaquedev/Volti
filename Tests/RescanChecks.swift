@@ -124,10 +124,11 @@ private func checkRescans() async throws {
     let editing = try await queue.read { try Score.fetchOne($0, key: 1)! }
     try remove("Renamed")
     try await scanner.rescan()
-    try await queue.write { db in
-        var edited = editing
-        edited.rating = 4
-        try Score.saveMetadata([edited], originals: [editing], in: db)
+    var edited = editing
+    edited.rating = 4
+    let store = ScoreStore(dbQueue: queue, documentsURL: directory)
+    try await store.save([edited], originals: [editing])
+    try await queue.read { db in
         let hidden = try Score.fetchOne(db, key: 1)!
         precondition(hidden.rating == 4 && hidden.missingFilename == "Renamed.pdf")
     }
@@ -216,10 +217,389 @@ private func checkRescans() async throws {
     print("PASS: concurrent import, import order and metadata preservation")
 }
 
+try await checkBookmarkStorage()
+try await checkBackups()
 try await checkRescans()
 try await checkDropboxRescans()
 try await checkScoreCopies()
+try await checkCropRecovery()
+try await checkReflowStorage()
+try await checkMIDIStorage()
+try await checkScoreNotes()
+try await checkScoreLibraries()
+try await checkScoreTracks()
+try await checkAudioFiles()
+try await checkPageSavers()
 try await checkRearrangements()
 try await checkTrash()
 try await checkLibraryLinks()
 try checkImportLayers()
+try await checkShareStorage()
+try await checkScoreImport()
+try await checkLibraryAccess()
+
+try await checkTitleRenames()
+
+private func checkTitleRenames() async throws {
+    let manager = FileManager.default
+    let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let folder = root.appendingPathComponent("Documents")
+    try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? manager.removeItem(at: root) }
+    func path(_ name: String) -> URL { folder.appendingPathComponent(name) }
+    func openDatabase(replacing old: DatabaseQueue? = nil) throws -> DatabaseQueue {
+        try old?.close()
+        let queue = try DatabaseQueue(path: root.appendingPathComponent("library.sqlite").path)
+        try AppDatabase.migrator.migrate(queue)
+        return queue
+    }
+    let queue = try openDatabase()
+    let store = ScoreStore(dbQueue: queue, documentsURL: folder)
+    let bytes = fixturePDF("Source", pages: 3), occupied = fixturePDF("Other", pages: 1)
+    try bytes.write(to: path("Music.pdf"))
+    try occupied.write(to: path("J.pdf"))
+    try await store.rescan()
+    let original = try await queue.write { db in
+        try db.execute(sql: """
+            UPDATE score SET title = 'Music', pageCount = 3, lastPage = 2, tags = 'Practice',
+              dropboxAccountID = 'account', dropboxFileID = 'origin', dropboxRev = '1' WHERE filename = 'Music.pdf';
+            INSERT INTO annotationLayer(scoreID, name, createdAt)
+                SELECT id, 'Original', CURRENT_TIMESTAMP FROM score WHERE filename = 'Music.pdf';
+            INSERT INTO annotationDrawing(layerID, page, data) SELECT id, 1, X'ABCD' FROM annotationLayer;
+            INSERT INTO pageBookmark(scoreID, title, startPage, endPage, createdAt)
+                SELECT id, 'Excerpt', 0, 1, CURRENT_TIMESTAMP FROM score WHERE filename = 'Music.pdf';
+            INSERT INTO setlist(id, title, createdAt) VALUES (1, 'Program', CURRENT_TIMESTAMP);
+            INSERT INTO setlistItem(setlistID, scoreID, position)
+                SELECT 1, id, 0 FROM score WHERE filename = 'Music.pdf';
+            INSERT INTO setlistItem(setlistID, scoreID, position)
+                SELECT 1, id, 1 FROM score WHERE bookmarkID IS NOT NULL;
+            """)
+        return try Score.filter(Column("filename") == "Music.pdf").fetchOne(db)!
+    }
+    func save(_ score: Score, title: String, rename: Bool = true) async throws -> Score {
+        var edited = score
+        edited.title = title
+        return try await store.save([edited], originals: [score], renamePDFs: rename)[0]
+    }
+    let annotations = AnnotationStore(dbQueue: queue)
+    let baseline = try annotations.loadCurrent(scoreID: original.id!)
+    let unchanged = try await save(original, title: "Different", rename: false)
+    var rating = unchanged
+    rating.rating = 4
+    let rated = try await store.save([rating], originals: [unchanged])[0]
+    precondition(rated.filename == original.filename && rated.title == "Different" && rated.rating == 4)
+    let embedded = try await save(rated, title: "Embedded")
+    precondition(embedded.filename == "Embedded.pdf" && !manager.fileExists(atPath: path("Music.pdf").path))
+    let lower = try await save(embedded, title: "embedded")
+    precondition(lower.filename == "embedded.pdf")
+    let numbered = try await save(lower, title: "J")
+    let oldBytes = try Data(contentsOf: path("J.pdf"))
+    let newBytes = try Data(contentsOf: path("J 2.pdf"))
+    precondition(numbered.filename == "J 2.pdf" && numbered.title == "J" && oldBytes == occupied && newBytes == bytes)
+    let mismatch = try await save(numbered, title: "Mismatch", rename: false)
+    let repeated = try await save(mismatch, title: "J")
+    precondition(repeated.filename == numbered.filename)
+    let punctuation = try await save(repeated, title: "E: 12?!.pdf")
+    precondition(punctuation.filename == "E: 12?!.pdf.pdf")
+    try await store.rescan()
+    let linked = try await store.currentDropboxScore(punctuation)
+    let stale = try await store.currentDropboxScore(original)
+    let now = try annotations.loadCurrent(scoreID: original.id!)
+    precondition(stale == nil && linked?.id == original.id && linked?.dropboxFileID == "origin")
+    precondition(linked?.lastPage == 2 && linked?.tags == "Practice" && now == baseline && !now.drawings.isEmpty)
+    // Restart from disk, then reuse the vacated filename for an identical
+    // copy. Neither the native drawing nor the catalog links may follow it.
+    let before = try await queue.read { try LibrarySidecar.document($0) }
+    let reopened = try openDatabase(replacing: queue)
+    let fresh = ScoreStore(dbQueue: reopened, documentsURL: folder)
+    try await fresh.rescan()
+    let after = try await reopened.read { try LibrarySidecar.document($0) }
+    precondition(before == after)
+    try bytes.write(to: path(original.filename))
+    let copy = try await fresh.registerImported(filenames: [original.filename])[0]
+    precondition(copy.id != original.id && copy.sha256 == original.sha256)
+    let marks = AnnotationStore(dbQueue: reopened)
+    let kept = try marks.loadCurrent(scoreID: original.id!)
+    let clean = try marks.loadCurrent(scoreID: copy.id!)
+    precondition(kept == baseline && clean.layers.isEmpty)
+    try await reopened.read { db in
+        let catalog = try JSONSerialization.jsonObject(with: LibrarySidecar.document(db)) as! [String: Any]
+        let scores = catalog["scores"] as! [String: [String: Any]]
+        let entries = catalog["setlists"] as! [[String: Any]]
+        let items = entries[0]["items"] as! [[String: Any]]
+        let nested = items[1]["bookmark"] as! [String: Any]
+        precondition(scores[punctuation.filename]?["title"] as? String == punctuation.title)
+        precondition(scores[punctuation.filename]?["bookmarks"] != nil)
+        precondition(scores[copy.filename] != nil && scores[copy.filename]?["bookmarks"] == nil)
+        precondition(items[0]["file"] as? String == punctuation.filename)
+        precondition(nested["file"] as? String == punctuation.filename && nested["title"] as? String == "Excerpt")
+        try db.checkForeignKeys()
+    }
+    try await checkRenameRejection(fresh, current: punctuation, stale: original)
+    print("PASS: reopened title rename keeps catalog paths and drawings off a same-byte copy at the old name")
+    print("PASS: title rename opt-out, suffixes, case, punctuation, local state, Dropbox identity and rollback")
+}
+
+private func checkRenameRejection(_ store: ScoreStore, current: Score, stale: Score) async throws {
+    let queue = store.dbQueue, manager = FileManager.default
+    let url = store.fileURL(for: current)
+    let bytes = try Data(contentsOf: url)
+    func reject(_ selection: [Score]) async throws {
+        let names = try manager.contentsOfDirectory(atPath: store.documentsURL.path).sorted()
+        let edits = selection.map { original in
+            var edited = original
+            edited.title = "Renamed"
+            edited.tags = "Should roll back"
+            return edited
+        }
+        let result = try? await store.save(edits, originals: selection)
+        let after = try manager.contentsOfDirectory(atPath: store.documentsURL.path).sorted()
+        let saved = try await queue.read { db in try Score.fetchOne(db, key: current.id!) }
+        precondition(result == nil && names == after && saved == current)
+    }
+    try await reject([stale])
+    try Data("Replaced".utf8).write(to: url)
+    try await reject([current])
+    try bytes.write(to: url)
+    let other = try await queue.write { db in
+        try db.execute(sql: """
+            CREATE TABLE rejectRename(id INTEGER REFERENCES score(id) DEFERRABLE INITIALLY DEFERRED);
+            CREATE TRIGGER failRename AFTER UPDATE OF filename ON score
+                BEGIN INSERT INTO rejectRename VALUES (-1); END;
+            """)
+        return try Score.filter(Column("filename") == "J.pdf").fetchOne(db)!
+    }
+    try await reject([current, other])
+    let restored = try Data(contentsOf: url)
+    precondition(restored == bytes)
+}
+
+try await checkAutomaticFetch()
+
+private func checkAutomaticFetch() async throws {
+    let files = FileManager.default
+    let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try files.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: folder) }
+    let queue = try AppDatabase.makeInMemory()
+    // Supply only the PDFKit boundary; title selection, defaults and
+    // reconciliation all use the production scanner.
+    @Sendable func inspect(_ file: DiskFile, fetch: Bool) throws -> ScannedFile {
+        try ScannedFile(file: file, sha256: FileHash.sha256(of: file.url), pageCount: 3,
+                        firstPageNumber: 5, automaticFetch: fetch) {
+            precondition(fetch, "Disabled scan read embedded properties")
+            return ("Embedded title", "QA Author", "QA Genre", "QA Tag, Second")
+        }
+    }
+    func scanner(fetch: Bool) -> ScoreScanner {
+        ScoreScanner(dbQueue: queue, documentsURL: folder) { try inspect($0, fetch: fetch) }
+    }
+    let music = folder.appendingPathComponent("Music.PDF")
+    try fixturePDF("Music", pages: 3).write(to: music)
+    let disabled = try await scanner(fetch: false).registerImported(filenames: ["Music.PDF"])[0]
+    precondition(disabled.title == "Music" && disabled.composer == nil && disabled.genres == nil && disabled.tags == nil)
+    let enabled = scanner(fetch: true)
+    let next = folder.appendingPathComponent("New.Music.pdf")
+    try fixturePDF("New", pages: 3).write(to: next)
+    let imported = try await enabled.registerImported(filenames: ["Music.PDF", "New.Music.pdf"])
+    let score = imported[1]
+    precondition(imported[0] == disabled && score.id != disabled.id)
+    precondition(score.title == "New.Music" && score.composer == "QA Author")
+    precondition(score.genres == "QA Genre" && score.tags == "QA Tag, Second" && score.firstPageNumber == 5)
+
+    // The archive importer uses the same scan to stage a PDF but supplies its own fields.
+    var shared = try Score(inspect(DiskFile(url: next), fetch: true))
+    ForScoreMetadata(composer: "Shared").apply(to: &shared)
+    precondition(shared.composer == "Shared" && shared.genres == nil && shared.tags == nil)
+
+    var edited = score
+    edited.title = "My title"
+    edited.composer = nil
+    edited.tags = "My tags"
+    let store = ScoreStore(dbQueue: queue, documentsURL: folder)
+    let saved = try await store.save([edited], originals: [score], renamePDFs: false)[0]
+    let moved = folder.appendingPathComponent("Moved.pdf")
+    try files.moveItem(at: next, to: moved)
+    let restored = try await enabled.registerImported(filenames: ["Moved.pdf"])[0]
+    precondition(restored.id == saved.id && restored.title == saved.title && restored.composer == nil && restored.tags == saved.tags)
+    print("PASS: automatic PDF metadata on first discovery only, filename title and retained local edits")
+}
+
+try await checkConcurrentMetadata()
+
+private func checkConcurrentMetadata() async throws {
+    let files = FileManager.default
+    let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try files.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: folder) }
+    let queue = try AppDatabase.makeInMemory()
+    let store = ScoreStore(dbQueue: queue, documentsURL: folder)
+    let names = ["Renamed.pdf", "Other.pdf"]
+    for name in names { try Data(name.utf8).write(to: folder.appendingPathComponent(name)) }
+    let scores = try await store.registerImported(filenames: names)
+    var initial = scores[0]
+    initial.title = "Saved"
+    let draft = try await store.save([initial], originals: scores, renamePDFs: false)[0]
+    var first = draft
+    first.title = "Newer"
+    first.composer = "Bach"
+    let saved = try await store.save([first], originals: [draft], renamePDFs: false)[0]
+
+    // The first stale title already matches the PDF stem. Neither stale
+    // title calls movePDF, so a guard confined to that path is insufficient.
+    for (title, rename) in [("Renamed", true), ("Old draft", false)] {
+        var stale = draft
+        stale.title = title
+        stale.rating = 1
+        let result = try? await store.save([stale], originals: [draft], renamePDFs: rename)
+        precondition(result == nil, "Stale title overwrote newer metadata")
+    }
+    var other = scores[1], conflicting = draft
+    other.title = "Should roll back"
+    conflicting.composer = "Mozart"
+    let batch = try? await store.save([other, conflicting], originals: [draft, scores[1]])
+    let unchanged = try await queue.read { db in try Score.fetchOne(db, key: saved.id) }
+    let remaining = try files.contentsOfDirectory(atPath: folder.path)
+    precondition(batch == nil && unchanged == saved && Set(remaining) == Set(names))
+
+    // A stale draft can independently add a rating and converge on a
+    // composer already saved elsewhere, without undoing the newer title.
+    var independent = draft
+    independent.composer = first.composer
+    independent.rating = 4
+    let combined = try await store.save([independent], originals: [draft])[0]
+    precondition(combined.title == first.title && combined.composer == first.composer && combined.rating == 4)
+    print("PASS: stale metadata conflict without rename, disjoint edits, matching updates and rename batch rollback")
+    try await checkInfoSetlists(combined, scores[1], in: store)
+    try await checkImmediateMetadata(draft, in: store)
+}
+
+private func checkInfoSetlists(_ first: Score, _ other: Score, in store: ScoreStore) async throws {
+    let queue = store.dbQueue
+    let collections = CollectionsStore(dbQueue: queue)
+    let one = first.id!, two = other.id!
+    let a = try await collections.createSetlist(title: "A", scoreIDs: [one, one])
+    let b = try await collections.createSetlist(title: "B", scoreIDs: [one])
+    let aid = a.id!, bid = b.id!
+    func snapshot(_ changes: [Int64: Bool]) async throws -> SetlistMembershipEdits {
+        try await queue.read { db in
+            let membership = try LibrarySnapshot.load(db)
+            return SetlistMembershipEdits(destinations: [a, b].map(membership.destination(for:)),
+                                          items: try SetlistItem.order(Column("position"), Column("id")).fetchAll(db),
+                                          changes: changes)
+        }
+    }
+    func reject(_ draft: SetlistMembershipEdits) async throws {
+        let before = try await snapshot([:])
+        var edited = first
+        edited.title = "Uncommitted"
+        do {
+            try await store.save([edited], originals: [first], setlistEdits: draft)
+            preconditionFailure("Accepted stale setlist draft")
+        } catch CollectionsStore.ItemError.stale {}
+        let after = try await snapshot([:])
+        let saved = try await queue.read { try Score.fetchOne($0, key: one) }
+        precondition(before.items == after.items && saved == first)
+        precondition(!FileManager.default.fileExists(atPath: store.documentsURL.appendingPathComponent("Uncommitted.pdf").path))
+    }
+
+    // The first list is valid. Replacing an occurrence on the second list
+    // with the same score invalidates the entire transaction.
+    let stale = try await snapshot([aid: false, bid: false])
+    let target = stale.destinations[1]
+    let old = stale.items.first { $0.setlistID == bid }!
+    try await collections.removeItems([old], from: target)
+    try await collections.append(scoreIDs: [one], to: target)
+    try await reject(stale)
+    let competing = try await snapshot([bid: false])
+    try await collections.append(scoreIDs: [one], to: target)
+    try await reject(competing)
+
+    let valid = try await snapshot([aid: true, bid: false])
+    let scope = try await store.createLibrary(title: "Other library")
+    try await store.selectLibrary(scope)
+    try await reject(valid)
+    let hidden = try await snapshot([aid: false])
+    try await reject(hidden)
+    try await store.selectLibrary(nil)
+
+    // An Info draft captured in All Libraries must reject a destination
+    // refiled elsewhere even when neither its name nor occurrences changed.
+    let unfiled = try await queue.read { try LibrarySnapshot.load($0) }
+    try await collections.editSetlists([b], title: nil, parentID: nil,
+        libraryChange: SetlistLibraryChange(original: unfiled, libraryID: scope.id))
+    try await reject(valid)
+    let refiled = try await queue.read { try LibrarySnapshot.load($0) }
+    try await collections.editSetlists([b], title: nil, parentID: nil,
+        libraryChange: SetlistLibraryChange(original: refiled, libraryID: nil))
+
+    // A later score conflict also rolls back already-staged membership writes.
+    var conflict = first
+    conflict.composer = "Stale"
+    var proposed = conflict
+    proposed.composer = "Discarded"
+    let failed = try? await store.save([proposed], originals: [conflict], setlistEdits: valid)
+    let after = try await snapshot([:])
+    precondition(failed == nil && after.items == valid.items)
+
+    // New cues survive both adding and removing. An already linked score
+    // keeps its exact occurrences while the missing selection is appended once.
+    try await collections.appendPlaceholder("Cue", to: aid)
+    try await collections.appendPlaceholder("Keep", to: bid)
+    var edited = first
+    edited.tags = "New"
+    let saved = try await store.save([edited, other], originals: [first, other], setlistEdits: valid)
+    let final = try await snapshot([:])
+    let added = final.items.filter { $0.setlistID == aid }
+    let removed = final.items.filter { $0.setlistID == bid }
+    precondition(saved.first?.tags == "New" && added.map(\.scoreID) == [one, one, nil, two])
+    precondition(added.prefix(2).elementsEqual(valid.items.filter { $0.setlistID == aid }))
+    precondition(removed.count == 1 && removed[0].placeholderTitle == "Keep")
+    print("PASS: Info membership saves atomically, preserves unrelated cues and rejects stale scope and occurrences")
+}
+
+
+private func checkImmediateMetadata(_ original: Score, in store: ScoreStore) async throws {
+    let queue = store.dbQueue
+    func current() async throws -> Score? {
+        try await queue.read { try Score.fetchOne($0, key: original.id) }
+    }
+    func reject(_ score: Score) async throws {
+        let before = try await current()
+        do { try await store.setFirstPageNumber(-9, for: score); preconditionFailure("Accepted stale numbering") }
+        catch {}
+        do { try await store.updateTempo(99, for: score); preconditionFailure("Accepted stale tempo") }
+        catch {}
+        let after = try await current()
+        precondition(before == after)
+    }
+
+    // A rating or title edit in another window must not block numbering.
+    try await store.setFirstPageNumber(-2, for: original)
+    try await store.setFirstPageNumber(-2, for: original)
+    do { try await store.setFirstPageNumber(8, for: original); preconditionFailure("Overwrote a newer offset") }
+    catch ReaderStorage.Conflict.score {}
+    try await store.updateTempo(80, for: original)
+    try await store.updateTempo(81, for: original)
+    let latest = try await current()!
+    precondition(latest.firstPageNumber == -2 && latest.tempo == 81 && latest.rating == 4 && latest.title == "Newer")
+    try await queue.write { db in
+        try db.execute(sql: """
+            CREATE TEMP TRIGGER skipImmediate BEFORE UPDATE OF firstPageNumber, tempo ON score
+            BEGIN SELECT RAISE(IGNORE); END
+            """)
+    }
+    try await reject(latest)
+    try await queue.write { db in try db.execute(sql: "DROP TRIGGER skipImmediate") }
+    for change in ["sha256 = 'other'", "addedAt = '2000-01-01 00:00:00'", "missingFilename = filename",
+                   "deletedAt = CURRENT_TIMESTAMP"] {
+        try await queue.write { db in
+            try latest.update(db)
+            try db.execute(sql: "UPDATE score SET \(change) WHERE id = ?", arguments: [latest.id])
+        }
+        try await reject(latest)
+    }
+    try await queue.write { db in _ = try latest.delete(db) }
+    try await reject(latest)
+    print("PASS: immediate page numbering and tempo reject stale, unavailable and ignored writes")
+}

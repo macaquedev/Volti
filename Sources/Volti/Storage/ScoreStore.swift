@@ -19,15 +19,16 @@ actor ScoreStore {
     // MARK: Import
 
     nonisolated func copyIntoDocuments(_ urls: [URL]) -> [String] {
-        urls.compactMap { source in
+        var destinations = ScoreDestinations(directory: documentsURL)
+        return urls.compactMap { source in
             guard source.pathExtension.lowercased() == "pdf" else { return nil }
             let scoped = source.startAccessingSecurityScopedResource()
             defer { if scoped { source.stopAccessingSecurityScopedResource() } }
 
-            if source.deletingLastPathComponent().standardizedFileURL.path == documentsURL.standardizedFileURL.path {
+            if ScoreDestinations.isLibraryPDF(source, in: documentsURL) {
                 return source.lastPathComponent
             }
-            let destination = uniqueDestination(for: source.lastPathComponent)
+            let destination = destinations.reserve(source.lastPathComponent)
             do {
                 try FileManager.default.copyItem(at: source, to: destination)
                 return destination.lastPathComponent
@@ -47,34 +48,74 @@ actor ScoreStore {
     }
 
     nonisolated func uniqueDestination(for filename: String, reserving names: Set<String> = []) -> URL {
-        let base = (filename as NSString).deletingPathExtension
-        let ext = (filename as NSString).pathExtension
-        var candidate = documentsURL.appendingPathComponent(filename)
-        var counter = 2
-        while names.contains(candidate.lastPathComponent) || FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = documentsURL.appendingPathComponent("\(base) \(counter).\(ext)")
-            counter += 1
-        }
-        return candidate
+        var destinations = ScoreDestinations(directory: documentsURL, reserving: names)
+        return destinations.reserve(filename)
     }
 
     // MARK: Mutations
 
-    func markOpened(_ score: Score) throws {
-        guard let id = score.id else { return }
+    func saveReadingState(_ update: PageSaver.Update, for document: AnnotationDocument) throws {
         try dbQueue.write { db in
-            try db.execute(sql: "UPDATE score SET lastOpenedAt = ? WHERE id = ?", arguments: [Date(), id])
-        }
-    }
-
-    func saveLastPosition(_ position: LastPosition, for scoreID: Int64) throws {
-        try dbQueue.write { db in
-            try db.execute(sql: "UPDATE score SET lastPage = ?, lastHalf = ? WHERE id = ?", arguments: [position.page, position.half, scoreID])
+            let pages = try ReaderStorage.pages(in: db, scoreID: document.scoreID,
+                                                sha256: document.sha256, addedAt: document.addedAt)
+            if let position = update.position {
+                guard pages.contains(position.page), (0...1).contains(position.half) else {
+                    throw ReaderStorage.Conflict.score
+                }
+            }
+            try db.execute(sql: """
+                UPDATE score SET lastOpenedAt = COALESCE(?, lastOpenedAt),
+                    lastPage = COALESCE(?, lastPage), lastHalf = COALESCE(?, lastHalf)
+                WHERE id = ?
+                """, arguments: [update.openedAt, update.position?.page, update.position?.half, document.scoreID])
         }
     }
 
     nonisolated func fileURL(for score: Score) -> URL {
         documentsURL.appendingPathComponent(score.filename)
+    }
+}
+
+/// One directory snapshot per import, including pending names not yet on disk.
+/// Publication still uses non-overwriting file moves or copies.
+struct ScoreDestinations {
+    private let directory: URL
+    private var occupied: Set<String>
+
+    init(directory: URL, reserving names: Set<String> = []) {
+        self.directory = directory
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
+        occupied = Set(files.map(GeneratedPDF.filenameKey))
+        occupied.formUnion(names.lazy.map(GeneratedPDF.filenameKey))
+    }
+
+    /// A library PDF must be directly visible to the nonrecursive document scan.
+    static func isLibraryPDF(_ source: URL, in directory: URL) -> Bool {
+        source.pathExtension.lowercased() == "pdf" && source.lastPathComponent.unicodeScalars.first != "." &&
+            source.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path
+    }
+
+    mutating func reserve(_ filename: String, keeping current: String? = nil) -> URL {
+        let stem = (filename as NSString).deletingPathExtension
+        let ext = (filename as NSString).pathExtension
+        // Numbered endings stay distinct even if a clipped first candidate
+        // already ends in " 2". Check for new entries without following links.
+        var info = stat()
+        for number in 1...(occupied.count + 2) {
+            let name = GeneratedPDF.filename(stem: stem, extension: ext, copyNumber: number)
+            // The score may already own the first available numbered variant.
+            if name == current { return directory.appendingPathComponent(name) }
+            let key = GeneratedPDF.filenameKey(name)
+            guard !occupied.contains(key) else { continue }
+            let url = directory.appendingPathComponent(name, isDirectory: false)
+            guard lstat(url.path, &info) != 0 else { continue }
+            occupied.insert(key)
+            return url
+        }
+        // The directory changed after enumeration or couldn't be enumerated.
+        let fallback = GeneratedPDF.filename(stem: UUID().uuidString, extension: ext)
+        occupied.insert(GeneratedPDF.filenameKey(fallback))
+        return directory.appendingPathComponent(fallback, isDirectory: false)
     }
 }
 
@@ -84,13 +125,9 @@ extension ScannedFile {
         guard let document = PDFDocument(url: file.url) else { throw CocoaError(.fileReadCorruptFile) }
         let pageCount = document.pageCount
         let firstPageNumber = PageNumbering.offset(count: pageCount) { document.page(at: $0)?.label }
-        let embeddedTitle = (document.documentAttributes?[PDFDocumentAttribute.titleAttribute] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = embeddedTitle.flatMap { $0.isEmpty ? nil : $0 }
-            ?? (file.name as NSString).deletingPathExtension
-        let author = (document.documentAttributes?[PDFDocumentAttribute.authorAttribute] as? String)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
         self.init(file: file, sha256: sha256, pageCount: pageCount, firstPageNumber: firstPageNumber,
-                  title: title, composer: author.flatMap { $0.isEmpty ? nil : $0 })
+                  automaticFetch: UserDefaults.standard.bool(forKey: SettingsKeys.automaticFetch)) {
+            PDFDocumentInfo.properties(of: document)
+        }
     }
 }

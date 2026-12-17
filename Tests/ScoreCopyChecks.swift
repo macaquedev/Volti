@@ -30,6 +30,7 @@ func checkScoreCopies() async throws {
     func url(_ name: String) -> URL { folder.appendingPathComponent(name + ".pdf") }
     let queue = try AppDatabase.makeInMemory()
     let store = ScoreStore(dbQueue: queue, documentsURL: folder)
+    try await checkStagedPublication(store)
     let annotations = AnnotationStore(dbQueue: queue)
     let original = fixturePDF("A", pages: 3)
     // A later revision contains another complete PDF. Merge must read only the verified base.
@@ -41,7 +42,7 @@ func checkScoreCopies() async throws {
     let selected = try await queue.write { db in
         try db.execute(sql: """
             UPDATE score SET legacyPDFLength = ?, title = 'Edited', composer = 'Composer', rating = 4,
-                marginZoom = 1.25, coverPage = 2, midiProgram = 9, lastPage = 1, dropboxFileID = 'remote'
+                marginZoom = 1.25, coverPage = 2, midiProgram = 9, pitchSetting = '90.0|1|F', lastPage = 1, dropboxFileID = 'remote'
                 WHERE filename = 'A.pdf';
             INSERT INTO annotationLayer(scoreID, page, name, createdAt, isPDFLayer)
                 SELECT id, 1, title, CURRENT_TIMESTAMP, 1 FROM score;
@@ -63,8 +64,10 @@ func checkScoreCopies() async throws {
     try await concurrent
     let clone = try await queue.read { try Score.available.filter(Column("filename") == "A 2.pdf").fetchOne($0)! }
     let cloneBytes = try Data(contentsOf: url("A 2"))
+    try checkPublishedStamp(clone, in: store)
     precondition(cloneBytes == legacy && clone.legacyPDFLength == Int64(original.count))
     precondition(clone.title == "Edited" && clone.composer == "Composer" && clone.rating == 5)
+    precondition(clone.pitchSetting == "90.0|1|F")
     precondition(clone.marginZoom == 1.25 && clone.coverPage == 2 && clone.midiProgram == 9)
     precondition(clone.dropboxFileID == nil && clone.lastPage == 0)
     let copied = try annotations.loadCurrent(scoreID: clone.id!)
@@ -74,25 +77,68 @@ func checkScoreCopies() async throws {
     let items: [PDFExportItem] = [.score(clone, pages: 0..<1), .placeholder("Cue"), .score(a),
                                   .score(clone, pages: 1..<2), .score(clone)]
     var snapshots = PDFExportSnapshots(items: items, store: annotations)
-    let first = try await snapshots.next(scoreID: clone.id!)
+    let first = try await snapshots.next(for: clone)
     precondition(first.first && first.snapshot == copied)
     try await queue.write { db in
         try db.execute(sql: "UPDATE annotationMark SET content = 'changed' WHERE id = ?", arguments: [copied.marks[0].id])
     }
-    let independent = try await snapshots.next(scoreID: a.id!)
+    let independent = try await snapshots.next(for: a)
     precondition(independent.first && independent.snapshot == baseline)
     for _ in 0..<2 {
-        let occurrence = try await snapshots.next(scoreID: clone.id!)
+        let occurrence = try await snapshots.next(for: clone)
         precondition(occurrence.snapshot == copied, "A later bookmark mixed in a concurrent save")
         precondition(!occurrence.first)
     }
     var later = PDFExportSnapshots(items: [.score(clone)], store: annotations)
-    let updated = try await later.next(scoreID: clone.id!)
+    let updated = try await later.next(for: clone)
     precondition(updated.first && updated.snapshot.marks[0].content == "changed")
+    // Matching PDF bytes alone cannot authorize another library's annotations.
+    var reused = clone
+    reused.addedAt = clone.addedAt.addingTimeInterval(60)
+    let otherGeneration = reused
+    let captured = try CopySource(otherGeneration, store: store, offset: 0)
+    do {
+        _ = try await store.dbQueue.read { try captured.current(in: $0, store: store) }
+        preconditionFailure("Copied a newer document's notes through a reused score ID")
+    } catch let error as CocoaError { precondition(error.code == .fileReadUnknown) }
+    var renamedTitle = clone
+    renamedTitle.title = "Changed title"
+    let sameFile = try CopySource(renamedTitle, store: store, offset: 0)
+    _ = try await store.dbQueue.read { try sameFile.current(in: $0, store: store) }
+    var mixed = PDFExportSnapshots(items: [.score(clone), .score(reused)], store: annotations)
+    _ = try await mixed.next(for: clone)
+    do {
+        _ = try await mixed.next(for: reused)
+        preconditionFailure("Reused a cached snapshot for a different score")
+    } catch ReaderStorage.Conflict.score {}
+    var stale = PDFExportSnapshots(items: [.score(reused)], store: annotations)
+    do {
+        _ = try await stale.next(for: reused)
+        preconditionFailure("Loaded annotations by reused score ID alone")
+    } catch ReaderStorage.Conflict.score {}
+    print("PASS: fresh and cached annotation exports reject reused score IDs")
     print("PASS: repeated score and bookmark exports share a snapshot, independent clones and future exports do not")
     let unchanged = try annotations.loadCurrent(scoreID: a.id!)
     precondition(unchanged == baseline)
+    // B now has five pages. Retained edits on its former sixth page must
+    // not land on A's first page. B's last real page must still be copied.
+    try await queue.write { db in
+        try db.execute(sql: """
+            INSERT INTO annotationLayer(scoreID, page, name, createdAt)
+                VALUES (?, 5, 'Absent', CURRENT_TIMESTAMP), (?, NULL, 'Whole', CURRENT_TIMESTAMP);
+            INSERT INTO annotationDrawing(layerID, page, data)
+                SELECT id, 5, X'0304' FROM annotationLayer WHERE name = 'Absent';
+            INSERT INTO annotationMark(layerID, page, kind, content, x, y, size, colour)
+                SELECT id, 5, 'text', 'Absent', 10, 20, 30, 'black' FROM annotationLayer WHERE name = 'Whole';
+            INSERT INTO scoreNote(scoreID, sha256, page, text, remind)
+                SELECT id, sha256, 5, 'Absent', 0 FROM score WHERE id = ?;
+            INSERT INTO scoreNote(scoreID, sha256, page, text, remind)
+                SELECT id, sha256, 4, 'Last', 0 FROM score WHERE id = ?;
+            """, arguments: [b.id, b.id, b.id, b.id])
+    }
+    let sourceInk = try annotations.loadCurrent(scoreID: b.id!)
     let merged = try await store.merge([b, a], title: " Concert.pdf ")
+    try checkPublishedStamp(merged, in: store)
     precondition(merged.title == "Concert" && merged.pageCount == 8 && merged.legacyPDFLength == nil)
     let pdf = try PDFFile(url: store.fileURL(for: merged))
     let ids = try pdf.pages().map { page in
@@ -102,6 +148,19 @@ func checkScoreCopies() async throws {
     let joined = try annotations.loadCurrent(scoreID: merged.id!)
     precondition(joined.marks.map(\.page) == [1, 1, 6, 6] && joined.marks[2].content == "Edited")
     precondition(Set(joined.drawings.keys.map(\.page)) == [1, 6])
+    let retainedInk = try annotations.loadCurrent(scoreID: b.id!)
+    precondition(retainedInk == sourceInk && !joined.layers.contains { $0.name == "Absent" })
+    let mergedNotes = try await queue.read { db in
+        let retained = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM scoreNote WHERE scoreID = ?", arguments: [b.id])
+        precondition(retained == 2)
+        return try Int.fetchAll(db, sql: "SELECT page FROM scoreNote WHERE scoreID = ?", arguments: [merged.id])
+    }
+    precondition(mergedNotes == [4])
+    // The scanner stub reports only one page. Remove the extra test notes
+    // before exercising independent clone rollback against that stub.
+    try await queue.write { db in
+        try db.execute(sql: "DELETE FROM scoreNote WHERE scoreID = ?", arguments: [b.id])
+    }
     let firstBytes = try Data(contentsOf: url("A")), secondBytes = try Data(contentsOf: url("B"))
     precondition(firstBytes == legacy && secondBytes == second)
     print("PASS: byte-exact independent clone, legacy base, selected merge order, foreign and native annotations")
@@ -221,4 +280,46 @@ private func checkOriginalPDFs(_ a: Score, _ b: Score, store: ScoreStore, origin
     let retried = try await OriginalPDFBatch([a, b], in: store).files()
     precondition(retried.map(\.data) == [original, second])
     print("PASS: original PDF transfers preserve order, legacy prefix and immutable bytes, rejecting entire stale, missing or replaced selections")
+}
+
+func checkPublishedStamp(_ score: Score, in store: ScoreStore) throws {
+    let file = try DiskFile(url: store.fileURL(for: score))
+    precondition(score.fileIdentity == file.identity && score.fileChange == file.change && score.fileSize == file.size)
+}
+
+private func checkStagedPublication(_ store: ScoreStore) async throws {
+    let files = FileManager.default
+    let directory = try await store.stagingFolder()
+    defer { try? files.removeItem(at: directory) }
+    let first = directory.appendingPathComponent("one")
+    let second = directory.appendingPathComponent("two")
+    let target = store.documentsURL.appendingPathComponent("One.pdf")
+    let occupied = store.documentsURL.appendingPathComponent("Two.pdf")
+    let bytes = fixturePDF("One", pages: 1)
+    let sentinel = Data("unrelated document".utf8)
+    try bytes.write(to: first)
+    try bytes.write(to: second)
+    try sentinel.write(to: occupied)
+    let a = try ScannedFile(file: DiskFile(url: first))
+    let b = try ScannedFile(file: DiskFile(url: second))
+    do {
+        try await store.scanner.movingFiles(in: store) { db, move in
+            var score = try a.publish(to: target, move: move)
+            try checkPublishedStamp(score, in: store)
+            try score.insert(db)
+            _ = try b.publish(to: occupied, move: move)
+        }
+        preconditionFailure("Overwrote an occupied destination")
+    } catch CocoaError.fileWriteFileExists {}
+    let count = try await store.dbQueue.read { try Score.fetchCount($0) }
+    let remaining = try [first, second, occupied].map { try Data(contentsOf: $0) }
+    precondition(count == 0 && remaining == [bytes, bytes, sentinel] && !files.fileExists(atPath: target.path))
+    try files.removeItem(at: occupied)
+    do {
+        // Simulate a different destination inode with identical contents.
+        _ = try b.publish(to: target) { try files.copyItem(at: $0, to: $1) }
+        preconditionFailure("Adopted an unrelated destination file")
+    } catch CocoaError.fileReadUnknown {}
+    try files.removeItem(at: target)
+    print("PASS: staged publication checks destination identity and rolls back a failed second move")
 }

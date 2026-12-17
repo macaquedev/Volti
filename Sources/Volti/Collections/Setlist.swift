@@ -26,6 +26,26 @@ struct SetlistItem: Codable, Identifiable, Hashable, FetchableRecord, MutablePer
     mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }
 
+/// A mapped index row uses zero-based, inclusive pages of the physical PDF.
+/// A missing end creates a Page. Even a one-page Item has an explicit end.
+struct BookmarkIndexEntry: Equatable, Sendable {
+    var title: String
+    var start: Int
+    var end: Int?
+    var composer: String?
+    var genres: String?
+    var tags: String?
+    var labels: String?
+    var reference: String?
+    var rating: Int?
+    var difficulty: Int?
+
+    var hasMetadata: Bool {
+        composer != nil || genres != nil || tags != nil || labels != nil ||
+        reference != nil || rating != nil || difficulty != nil
+    }
+}
+
 struct PageBookmark: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistableRecord {
     static let databaseTableName = "pageBookmark"
 

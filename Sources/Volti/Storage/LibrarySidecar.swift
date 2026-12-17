@@ -8,7 +8,8 @@ import GRDB
 /// {
 ///   "format": "Volti Library", "version": 1,
 ///   "setlists": [{"name": "Evensong", "folder": "Services/Advent",
-///                 "items": [{"file": "Sumsion in G.pdf"}, {"placeholder": "Anthem TBC"}]}],
+///                 "items": [{"file": "Sumsion in G.pdf"}, {"placeholder": "Anthem TBC"},
+///                           {"bookmark": {"file": "Sumsion in G.pdf", "title": "Nunc", "page": 5, "endPage": 8}}]}],
 ///   "scores": {"Sumsion in G.pdf": {"rating": 4, "difficulty": 2, "key": "G major", "tempo": 72,
 ///              "labels": ["Choir"], "reference": "", "durationSeconds": 300,
 ///              "bookmarks": [{"title": "Nunc", "page": 5, "endPage": 8}]}}
@@ -57,13 +58,24 @@ actor LibrarySidecar {
         }
     }
 
-    private static func document(_ db: Database) throws -> Data {
-        let scores = try Score.available.fetchAll(db)
-        let filenames = Dictionary(uniqueKeysWithValues: scores.compactMap { score in score.id.map { ($0, score.filename) } })
+    static func document(_ db: Database) throws -> Data {
+        let scores = try Score.availableEntries.fetchAll(db)
+        let scoresByID = Dictionary(uniqueKeysWithValues: scores.compactMap { score in score.id.map { ($0, score) } })
         let setlists = try Setlist.order(Column("position"), Column("id")).fetchAll(db)
         let byID = Dictionary(uniqueKeysWithValues: setlists.compactMap { setlist in setlist.id.map { ($0, setlist) } })
         let items = Dictionary(grouping: try SetlistItem.order(Column("position"), Column("id")).fetchAll(db), by: \.setlistID)
         let bookmarks = Dictionary(grouping: try PageBookmark.order(Column("startPage"), Column("id")).fetchAll(db), by: \.scoreID)
+
+        // Shorter PDF revisions keep the original bookmarks in SQLite. Only
+        // publish ranges that exist in this revision, using one-based pages.
+        func bookmark(_ title: String, start: Int, end: Int?, in parent: Score) -> [String: Any]? {
+            let last = end ?? start
+            guard !parent.isBookmark, start <= last, parent.documentRange.contains(start),
+                  parent.documentRange.contains(last) else { return nil }
+            var mark: [String: Any] = ["title": title, "page": start + 1]
+            if let end { mark["endPage"] = end + 1 }
+            return mark
+        }
 
         func folderPath(_ setlist: Setlist) -> String? {
             var names: [String] = []
@@ -79,7 +91,16 @@ actor LibrarySidecar {
             var entry: [String: Any] = ["name": setlist.title]
             if let folder = folderPath(setlist) { entry["folder"] = folder }
             entry["items"] = (setlist.id.flatMap { items[$0] } ?? []).compactMap { item -> [String: Any]? in
-                if let scoreID = item.scoreID, let file = filenames[scoreID] { return ["file": file] }
+                if let scoreID = item.scoreID, let score = scoresByID[scoreID] {
+                    guard score.isBookmark else { return ["file": score.filename] }
+                    // Keep the file nested so a reader unaware of ranges cannot open the entire PDF.
+                    guard let parentID = score.parentScoreID, let parent = scoresByID[parentID],
+                          let start = score.physicalPage(forRelativePage: 0),
+                          var mark = bookmark(score.title, start: start, end: score.bookmarkEnd, in: parent)
+                    else { return nil }
+                    mark["file"] = parent.filename
+                    return ["bookmark": mark]
+                }
                 if let placeholder = item.placeholderTitle { return ["placeholder": placeholder] }
                 return nil
             }
@@ -87,7 +108,7 @@ actor LibrarySidecar {
         }
 
         var scoreEntries: [String: Any] = [:]
-        for score in scores {
+        for score in scores where !score.isBookmark {
             var entry: [String: Any] = ["title": score.title]
             if !score.composerList.isEmpty { entry["composers"] = score.composerList }
             if !score.genreList.isEmpty { entry["genres"] = score.genreList }
@@ -100,10 +121,8 @@ actor LibrarySidecar {
             if !score.labelList.isEmpty { entry["labels"] = score.labelList }
             if let reference = score.reference, !reference.isEmpty { entry["reference"] = reference }
             if let duration = score.durationSeconds { entry["durationSeconds"] = duration }
-            let marks = (score.id.flatMap { bookmarks[$0] } ?? []).map { bookmark -> [String: Any] in
-                var mark: [String: Any] = ["title": bookmark.title, "page": bookmark.startPage + 1]
-                if let end = bookmark.endPage { mark["endPage"] = end + 1 }
-                return mark
+            let marks = (score.id.flatMap { bookmarks[$0] } ?? []).compactMap { row in
+                bookmark(row.title, start: row.startPage, end: row.endPage, in: score)
             }
             if !marks.isEmpty { entry["bookmarks"] = marks }
             scoreEntries[score.filename] = entry

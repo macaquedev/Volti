@@ -89,7 +89,7 @@ func checkRearrangements() async throws {
     precondition(restoredText.x == 100 && restoredText.y == 200 && restoredText.orientation == nil && restoredText.textWidth == 216)
     var edited = copy
     edited.marks[edited.marks.firstIndex(of: text)!].content = "Changed"
-    let result = try annotations.commit(scoreID: saved[0].id!, replacing: copy, with: edited)
+    let result = try annotations.commit(.init(scoreID: saved[0].id!, sha256: saved[0].sha256, addedAt: saved[0].addedAt), replacing: copy, with: edited)
     precondition(result.snapshot.marks.filter { $0.content == "Wrap" }.map(\.page) == [4])
     let unaffected = try annotations.loadCurrent(scoreID: a.id!)
     let currentBytes = try [primaryURL, otherURL, collision].map { try Data(contentsOf: $0) }
@@ -113,6 +113,34 @@ func checkRearrangements() async throws {
     try await reject([], source: a)
     try await reject([[turn], []], source: a)
     try await reject([[turn]], source: a, name: "../invalid")
+    // A cached physical source cannot authorize a later input sharing its ID.
+    var item = a
+    item.bookmarkID = 1
+    item.parentScoreID = a.id
+    item.parentFilename = a.filename
+    item.bookmarkStart = 0
+    item.bookmarkEnd = 1
+    item.pageCount = 2
+    var missing = a
+    missing.missingFilename = a.filename
+    var deleted = a
+    deleted.deletedAt = Date()
+    var nested = a
+    nested.filename = "subfolder/" + a.filename
+    var cached = try Rearrangement(a, in: store)
+    _ = try cached.section([turn])
+    for invalid in [item, missing, deleted, nested] {
+        do {
+            _ = try CopySource(invalid, store: store, offset: 0)
+            preconditionFailure("Accepted an ineligible copy source")
+        } catch let error as CocoaError { precondition(error.code == .fileReadNoSuchFile) }
+        do {
+            _ = try cached.section([Page(source: .score(invalid, page: 0))])
+            preconditionFailure("Reused a cached PDF for an ineligible source")
+        } catch let error as CocoaError { precondition(error.code == .fileReadNoSuchFile) }
+    }
+    try await reject([[blank]], source: item)
+    try await reject([[turn], [Page(source: .score(item, page: 0))]], source: a)
     var stale = a
     stale.legacyPDFLength = nil
     try await reject([[blank]], source: stale)

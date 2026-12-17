@@ -33,12 +33,14 @@ struct Score: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistab
     var durationSeconds: Int? = nil
     var tempo: Int? = nil
     var musicalKey: String? = nil
+    var pitchSetting: String? = nil
     var coverPage: Int = 0
     var firstPageNumber: Int?
     var marginZoom: Double = 1
-    var audioFilename: String? = nil
+    var audioData: Data? = nil
     var midiProgram: Int? = nil
     var midiChannel: Int? = nil
+    var midiData: Data? = nil
     var deletedAt: Date? = nil
     /// Last physical name if absent. Keep the row and all its dependent data.
     var missingFilename: String?
@@ -46,20 +48,71 @@ struct Score: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistab
     var fileIdentity: String?
     var fileChange: String?
 
-    static var available: QueryInterfaceRequest<Score> {
-        filter(Column("deletedAt") == nil && Column("missingFilename") == nil)
+    // Virtual entries share the paper and marks of one physical score.
+    var bookmarkID: Int64?
+    var parentScoreID: Int64?
+    var parentFilename: String?
+    var parentAddedAt: Date?
+    var bookmarkStart: Int?
+    var bookmarkEnd: Int?
+
+    var isBookmark: Bool { bookmarkID != nil }
+    var isItemBookmark: Bool { isBookmark && bookmarkEnd != nil }
+    var documentID: Int64? { parentScoreID ?? id }
+    var documentFilename: String { parentFilename ?? filename }
+    var documentAddedAt: Date { parentAddedAt ?? addedAt }
+    var documentOffset: Int { bookmarkStart ?? 0 }
+    /// List selections and forward turns start at the beginning of an
+    /// entry. A Page bookmark is a destination in the full document.
+    var readerStartPage: Int { isBookmark && !isItemBookmark ? documentOffset : 0 }
+
+    var documentRange: Range<Int> {
+        guard documentOffset >= 0, pageCount >= 0, pageCount <= Int.max - documentOffset else { return 0..<0 }
+        return documentOffset..<(documentOffset + pageCount)
     }
 
-    /// Apply only the user's changes. A rescan may have moved or hidden the score since editing began.
-    static func saveMetadata(_ edited: [Score], originals: [Score], in db: Database) throws {
-        let previous = Dictionary(originals.compactMap { score in score.id.map { ($0, score) } },
-                                  uniquingKeysWith: { first, _ in first })
-        for score in edited {
-            guard let id = score.id, let original = previous[id] else {
-                throw RecordError.recordNotFound(databaseTableName: databaseTableName, key: ["id": score.id.databaseValue])
-            }
-            try score.updateChanges(db, from: original)
+    /// Convert a zero-based page in the entry to a sheet in the original PDF.
+    /// Split reader frames must first go through ReaderPageMap.
+    func physicalPage(forRelativePage page: Int) -> Int? {
+        let range = documentRange
+        guard page >= 0, page < range.count else { return nil }
+        if isBookmark {
+            guard parentScoreID != nil, let start = bookmarkStart,
+                  range.last == (bookmarkEnd ?? start) else { return nil }
         }
+        return range.lowerBound + page
+    }
+
+    static var available: QueryInterfaceRequest<Score> {
+        availableEntries.filter(Column("bookmarkID") == nil)
+    }
+
+    static var availableEntries: QueryInterfaceRequest<Score> {
+        filter(Column("deletedAt") == nil && Column("missingFilename") == nil)
+            .filter(Column("bookmarkID") == nil || Column("pageCount") > 0)
+    }
+
+    /// A previously resolved ID alone cannot identify a document after
+    /// a rescan, a new Dropbox revision, or a restored library.
+    func currentDocument(in db: Database) throws -> Score {
+        guard let id, let current = try Score.availableEntries.filter(Column("id") == id).fetchOne(db),
+              current.filename == filename, current.sha256 == sha256,
+              current.addedAt == Date.fromDatabaseValue(addedAt.databaseValue),
+              current.legacyPDFLength == legacyPDFLength,
+              current.bookmarkID == bookmarkID, current.parentScoreID == parentScoreID,
+              current.bookmarkStart == bookmarkStart, current.bookmarkEnd == bookmarkEnd
+        else { throw CocoaError(.fileReadUnknown) }
+        if isBookmark {
+            guard let parentScoreID, let parentAddedAt, let bookmarkStart, current.pageCount == pageCount,
+                  let parent = try Score.available.filter(Column("id") == parentScoreID).fetchOne(db),
+                  parent.filename == parentFilename, parent.filename == current.parentFilename,
+                  parent.addedAt == Date.fromDatabaseValue(parentAddedAt.databaseValue),
+                  parent.addedAt == current.parentAddedAt, parent.sha256 == sha256,
+                  parent.legacyPDFLength == legacyPDFLength, bookmarkStart >= 0,
+                  documentRange.last == (bookmarkEnd ?? bookmarkStart),
+                  documentRange.upperBound <= parent.pageCount else { throw CocoaError(.fileReadUnknown) }
+        }
+        return current
     }
 
     mutating func didInsert(_ inserted: InsertionSuccess) {
@@ -70,6 +123,46 @@ struct Score: Codable, Identifiable, Hashable, FetchableRecord, MutablePersistab
 }
 
 extension Score {
+    /// Compare the stored values before saving. Different damaged payloads
+    /// or incomplete legacy pairs can decode to the same empty draft.
+    func hasSameStoredMIDI(as other: Score) -> Bool {
+        midiData == other.midiData && midiProgram == other.midiProgram && midiChannel == other.midiChannel
+    }
+
+    /// Old libraries used the same program change to open and send. Project
+    /// those columns lazily so unrelated edits never migrate or erase them.
+    var midi: ScoreMIDI {
+        get {
+            if let midiData {
+                guard let decoded = try? JSONDecoder().decode(ScoreMIDI.self, from: midiData),
+                      Set(decoded.send.map(\.id)).count == decoded.send.count else { return ScoreMIDI() }
+                return decoded
+            }
+            guard let midiChannel, (1...16).contains(midiChannel),
+                  let midiProgram, (0...127).contains(midiProgram) else { return ScoreMIDI() }
+            var open = MIDICommand(kind: .program)
+            open.channel = midiChannel
+            open.program = midiProgram
+            // Fixed row identities keep repeated reads of a legacy score equal.
+            open.id = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
+            var send = open
+            send.id = UUID(uuidString: "00000000-0000-0000-0000-000000000002")!
+            return ScoreMIDI(open: open, send: [send])
+        }
+        set {
+            if newValue == ScoreMIDI() {
+                midiData = nil
+            } else {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = .sortedKeys
+                guard let data = try? encoder.encode(newValue) else { return }
+                midiData = data
+            }
+            midiProgram = nil
+            midiChannel = nil
+        }
+    }
+
     var isDeleted: Bool { deletedAt != nil }
     var numbering: PageNumbering { PageNumbering(first: firstPageNumber, count: pageCount) }
 

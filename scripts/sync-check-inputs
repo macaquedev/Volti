@@ -1,0 +1,27 @@
+"""Publish generated storage check sources without invalidating unchanged SwiftPM inputs."""
+from pathlib import Path
+import sys
+
+
+def publish(stage, package):
+    sources = Path("Sources/Checks")
+    if any(path.is_symlink() for path in (package, package / "Sources", package / sources)):
+        raise ValueError("Refusing a symlinked storage check directory")
+    (package / sources).mkdir(parents=True, exist_ok=True)
+    inputs = {path.name for path in (stage / sources).glob("*.swift")}
+    if "main.swift" not in inputs:
+        raise ValueError("Incomplete storage check inputs")
+    for relative in [Path("Package.swift"), *(sources / name for name in inputs)]:
+        source, target = stage / relative, package / relative
+        if not target.is_symlink() and target.is_file() and source.read_bytes() == target.read_bytes():
+            continue
+        source.touch()
+        source.replace(target)
+    # A renamed or dropped fixture must not survive in a warm package.
+    for old in (package / sources).glob("*.swift"):
+        if old.name not in inputs:
+            old.unlink()
+
+
+if __name__ == "__main__":
+    publish(Path(sys.argv[1]), Path(sys.argv[2]))

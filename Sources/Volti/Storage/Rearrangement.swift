@@ -36,10 +36,7 @@ struct Rearrangement {
     }
 
     private mutating func load(_ score: Score) throws -> Asset {
-        guard let id = score.id, !score.isDeleted, score.missingFilename == nil,
-              score.filename == (score.filename as NSString).lastPathComponent else {
-            throw CocoaError(.fileReadNoSuchFile)
-        }
+        let id = try CopySource.requirePhysicalID(score)
         let key = Asset.score(id)
         let source = store.pdfSource(for: score)
         if let cached = inputs[id] {

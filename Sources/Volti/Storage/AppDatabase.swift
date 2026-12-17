@@ -113,6 +113,18 @@ enum AppDatabase {
             }
         }
         ReaderMigrations.markOrientation(in: &migrator)
+        CropBackup.register(in: &migrator)
+        ReflowSnapshot.register(in: &migrator)
+        MIDIStorage.register(in: &migrator)
+        ScoreNote.register(in: &migrator)
+        MetadataMigrations.registerAudio(in: &migrator)
+        ScoreLibrary.register(in: &migrator)
+        BookmarkStorage.register(in: &migrator)
+        ScoreNote.registerBookmarkRecovery(in: &migrator)
+        ReaderMigrations.halfTurnGuides(in: &migrator)
+        migrator.registerMigration("score-pitch-setting") { db in
+            try db.alter(table: "score") { $0.add(column: "pitchSetting", .text) }
+        }
         return migrator
     }
 }

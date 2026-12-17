@@ -2,22 +2,12 @@
 # Compile the real storage layer for the host, without linking the iOS UI.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ ! -d .build/checkouts/GRDB.swift ]]; then swift package resolve; fi
-host=.build/collection-checks
-mkdir -p "$host/Sources/Checks"
-cat > "$host/Package.swift" <<'SWIFT'
-// swift-tools-version: 6.0
-import PackageDescription
-let package = Package(
-    name: "CollectionChecks",
-    dependencies: [.package(path: "../checkouts/GRDB.swift")],
-    targets: [.executableTarget(name: "Checks", dependencies: [.product(name: "GRDB", package: "GRDB.swift")])]
-)
-SWIFT
-cp Sources/Volti/Collections/{Setlist,CollectionsMigrations,CollectionsStore}.swift "$host/Sources/Checks/"
-cp Sources/Volti/Menus/Search/AnnotationSearch.swift "$host/Sources/Checks/"
-cp Sources/Volti/Usage/UsageStore.swift "$host/Sources/Checks/"
-cp Sources/Volti/Reader/{Annotation/AnnotationRecords,Annotation/AnnotationCopy,Annotation/AnnotationSpace,Annotation/AnnotationRotation,ReaderMigrations}.swift Tests/LayerChecks.swift "$host/Sources/Checks/"
-cp Sources/Volti/PDF/PDFExportMigrations.swift Tests/PDFMigrationChecks.swift "$host/Sources/Checks/"
-cp Tests/CollectionChecks.swift "$host/Sources/Checks/main.swift"
-swift run --package-path "$host" -j 4 Checks
+source scripts/storage-checks.sh
+stage_storage_checks .build/collection-checks CollectionChecks
+sed '1s/SwiftUI/Foundation/; /^enum FlipScope:/,$d' Sources/Volti/Settings/SettingsPages.swift > "$src/SettingsKeys.swift"
+cp Sources/Volti/Menus/Search/AnnotationSearch.swift "$src/"
+cp Sources/Volti/Reader/Annotation/AnnotationRecovery.swift Tests/{Layer,PDFMigration,ReaderStorage}Checks.swift "$src/"
+sed '/^import SwiftUI/d; /^struct BookmarkCard:/,$d' Sources/Volti/Menus/Bookmarks/BookmarkCard.swift > "$src/BookmarkDraft.swift"
+cp Tests/BookmarkChecks.swift "$src/"
+cp Tests/CollectionChecks.swift "$src/main.swift"
+run_storage_checks Checks

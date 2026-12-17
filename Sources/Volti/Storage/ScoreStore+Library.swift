@@ -14,17 +14,19 @@ extension ScoreStore {
     /// For a merge, also verify the published result before deleting any sources.
     func moveToTrash(_ scores: [Score], preserving result: Score? = nil) async throws {
         let files = scores + (result.map { [$0] } ?? [])
-        guard result == nil || scores.count > 1, Set(files.compactMap(\.id)).count == files.count else {
+        guard result == nil || (scores.count > 1 && !files.contains(where: \.isBookmark)),
+              Set(files.compactMap(\.id)).count == files.count else {
             throw CocoaError(.fileReadUnknown)
         }
         guard !scores.isEmpty else { return }
-        let sources = try files.map { score in
+        let bookmarks = scores.filter(\.isBookmark)
+        let sources = try files.filter { !$0.isBookmark }.map { score in
             try Task.checkCancellation()
             let source = try CopySource(score, store: self, offset: 0)
             try verifyBytes(of: score, file: source.file)
             return source
         }
-        try await scanner.trash(sources, count: scores.count, in: self)
+        try await scanner.trash(sources, count: scores.count - bookmarks.count, bookmarks: bookmarks, in: self)
     }
 
     func restoreFromTrash(_ score: Score) async throws {
@@ -48,15 +50,11 @@ extension ScoreStore {
     /// Require the exact trash generation. An earlier alert may still contain
     /// the same ID and filename after a restore and a subsequent deletion.
     private static func trashName(_ score: Score, in db: Database) throws -> String {
-        guard let id = score.id, let deleted = score.deletedAt,
-              let current = try Score.fetchOne(db, key: id), current.deletedAt == deleted,
+        guard !score.isBookmark, let id = score.id, let deleted = score.deletedAt,
+              let current = try Score.fetchOne(db, key: id), !current.isBookmark, current.deletedAt == deleted,
               current.filename == score.filename, current.sha256 == score.sha256,
               current.legacyPDFLength == score.legacyPDFLength, current.missingFilename == nil else { throw CocoaError(.fileReadUnknown) }
-        let prefix = "\(trashFolder)/\(id)-"
-        let name = String(score.filename.dropFirst(prefix.count))
-        guard score.filename.hasPrefix(prefix), name == (name as NSString).lastPathComponent,
-              (name as NSString).pathExtension.lowercased() == "pdf" else { throw CocoaError(.fileReadUnknown) }
-        return name
+        return try score.originalTrashFilename()
     }
 
     private nonisolated func verifiedURL(_ score: Score) throws -> URL {
@@ -66,11 +64,16 @@ extension ScoreStore {
     }
 
     nonisolated func verifyBytes(of score: Score, file: DiskFile) throws {
+        guard !score.isBookmark else { throw CocoaError(.fileReadUnknown) }
         try pdfSource(for: score).verify(digest: FileHash.sha256(of: file.url))
         guard try DiskFile(url: file.url) == file else { throw CocoaError(.fileReadUnknown) }
     }
 
     func delete(_ score: Score) async throws {
+        if score.isBookmark {
+            try await moveToTrash(score)
+            return
+        }
         try await permanentlyRemove(score) { db in
             _ = try Self.trashName(score, in: db)
         }
@@ -79,6 +82,7 @@ extension ScoreStore {
     /// Stage the file under a unique hidden name. A database failure must
     /// leave both the original bytes and all dependent records recoverable.
     func permanentlyRemove(_ score: Score, validate: @Sendable (Database) throws -> Void) async throws {
+        guard !score.isBookmark else { throw CocoaError(.fileReadUnknown) }
         let staged = documentsURL.appendingPathComponent(".purge-\(UUID().uuidString)")
         try await scanner.movingFiles(in: self) { db, move in
             try validate(db)
@@ -90,13 +94,19 @@ extension ScoreStore {
     }
 
     func deletePermanently(_ scores: [Score]) async throws {
+        // Recently Deleted owns only physical trash generations. Reject a mixed or
+        // stale selection before removing its first file. Each move rechecks it.
+        try await dbQueue.read { db in
+            for score in scores { _ = try Self.trashName(score, in: db) }
+        }
         for score in scores { try await delete(score) }
     }
 
     func purgeExpiredTrash(now: Date = Date()) async throws {
         let cutoff = now.addingTimeInterval(-Self.trashRetention)
+        try await dbQueue.write { db in try CropBackup.purgeExpired(in: db, now: now) }
         let expired = try await dbQueue.read { db in
-            try Score.filter(Column("deletedAt") != nil && Column("deletedAt") < cutoff).fetchAll(db)
+            try Score.filter(Column("bookmarkID") == nil && Column("deletedAt") < cutoff).fetchAll(db)
         }
         var failure: Error?
         for score in expired {
@@ -107,32 +117,160 @@ extension ScoreStore {
         if let failure { throw failure }
     }
 
-    func linkAudio(_ name: String?, to id: Int64) throws {
+    func updateTempo(_ tempo: Int, for score: Score) throws {
+        try updateAudioSetting(for: score) { $0.tempo = tempo }
+    }
+
+    /// Called on release, so a second gesture or window switch cannot
+    /// overtake the first commit while a task is waiting for the store.
+    nonisolated func updatePitchSetting(_ setting: PitchPipeSetting, for score: Score) throws {
+        try updateAudioSetting(for: score) { $0.pitchSetting = setting.rawValue }
+    }
+
+    private nonisolated func updateAudioSetting(for score: Score, change: (inout Score) -> Void) throws {
         try dbQueue.write { db in
-            try db.execute(sql: "UPDATE score SET audioFilename = ? WHERE id = ?", arguments: [name, id])
+            // Several changes can arrive before the observer catches up.
+            var current = try score.currentDocument(in: db)
+            if try current.updateChanges(db, modify: change), db.changesCount != 1 {
+                throw CocoaError(.fileWriteUnknown)
+            }
         }
     }
 
-    func updateTempo(_ tempo: Int, for scoreID: Int64) throws {
+    func setFirstPageNumber(_ number: Int, for score: Score) throws {
         try dbQueue.write { db in
-            try db.execute(sql: "UPDATE score SET tempo = ? WHERE id = ? AND tempo IS NOT ?",
-                           arguments: [tempo, scoreID, tempo])
+            let current = try score.currentDocument(in: db)
+            guard current.firstPageNumber != number else { return }
+            guard current.firstPageNumber == score.firstPageNumber else { throw ReaderStorage.Conflict.score }
+            try db.execute(sql: "UPDATE score SET firstPageNumber = ? WHERE id = ?", arguments: [number, current.id])
+            guard db.changesCount == 1 else { throw CocoaError(.fileWriteUnknown) }
         }
     }
 
-    func setFirstPageNumber(_ number: Int, for id: Int64) throws {
-        try dbQueue.write { db in
-            try db.execute(sql: "UPDATE score SET firstPageNumber = ? WHERE id = ? AND deletedAt IS NULL",
-                           arguments: [number, id])
+    /// Only a title edit can rename a PDF. A rating change must not rename an
+    /// unrelated path, even when its existing title and filename differ.
+    @discardableResult
+    func save(_ scores: [Score], originals: [Score], renamePDFs: Bool = true,
+              libraryEdits: LibraryEdits? = nil, setlistEdits: SetlistMembershipEdits? = nil) async throws -> [Score] {
+        let previous = Dictionary(originals.compactMap { score in score.id.map { ($0, score) } },
+                                  uniquingKeysWith: { first, _ in first })
+        let edits = try scores.map { score -> (id: Int64, original: Score, edited: Score, source: CopySource?) in
+            guard let id = score.id, let original = previous[id], original.filename == score.filename,
+                  original.bookmarkID == score.bookmarkID, original.parentScoreID == score.parentScoreID,
+                  original.parentFilename == score.parentFilename, original.parentAddedAt == score.parentAddedAt else {
+                throw CocoaError(.fileReadUnknown)
+            }
+            var source: CopySource?
+            if !original.isBookmark, renamePDFs, original.title != score.title, original.filename != score.titleFilename {
+                try Task.checkCancellation()
+                let candidate = try CopySource(original, store: self, offset: 0)
+                try verifyBytes(of: original, file: candidate.file)
+                source = candidate
+            }
+            return (id, original, score, source)
+        }
+
+        return try await scanner.movingFiles(in: self) { db, move in
+            // Apply against the original documents before any rename. If a later
+            // field conflicts, the database and all file moves roll back together.
+            // Check the entire bookmark snapshot before a parent rename can propagate to it.
+            for (_, original, edited, _) in edits where original.isBookmark {
+                _ = try original.currentDocument(in: db)
+                guard original.pageCount == edited.pageCount, original.sha256 == edited.sha256,
+                      original.legacyPDFLength == edited.legacyPDFLength, original.addedAt == edited.addedAt,
+                      original.deletedAt == edited.deletedAt, original.missingFilename == edited.missingFilename
+                else { throw ReaderStorage.Conflict.score }
+                if original.bookmarkStart != edited.bookmarkStart || original.bookmarkEnd != edited.bookmarkEnd {
+                    // An empty end converts an Item to a single Page at its start.
+                    guard original.isItemBookmark, let start = edited.bookmarkStart,
+                          let parentID = original.parentScoreID, let parent = try Score.fetchOne(db, key: parentID),
+                          start >= 0, start <= (edited.bookmarkEnd ?? start),
+                          (edited.bookmarkEnd ?? start) < parent.pageCount else { throw ReaderStorage.Conflict.score }
+                }
+            }
+            var removals: [Int64] = []
+            if let setlistEdits, !setlistEdits.changes.isEmpty {
+                for edit in edits where !edit.original.isBookmark { _ = try edit.original.currentDocument(in: db) }
+                removals = try CollectionsStore.stageMembership(setlistEdits, scoreIDs: edits.map(\.id), in: db)
+            }
+            try libraryEdits?.apply(in: db, scores: originals)
+            // Library removal may already have deleted some of these exact IDs.
+            if !removals.isEmpty { _ = try SetlistItem.deleteAll(db, keys: removals) }
+            var destinations: ScoreDestinations?
+            return try edits.map { id, original, edited, source in
+                // A title can change without a file move, including when the
+                // new title is already the PDF stem. Validate every draft here.
+                guard let live = try source?.current(in: db, store: self) ?? Score.fetchOne(db, key: id),
+                      live.bookmarkID == original.bookmarkID,
+                      live.sha256 == original.sha256, live.addedAt == Date.fromDatabaseValue(original.addedAt.databaseValue)
+                else { throw ReaderStorage.Conflict.score }
+                let midiChanged = !edited.hasSameStoredMIDI(as: original)
+                let audioChanged = edited.audioData != original.audioData
+                if midiChanged || audioChanged {
+                    guard !live.isDeleted, live.missingFilename == nil else { throw ReaderStorage.Conflict.score }
+                    if midiChanged && !live.hasSameStoredMIDI(as: original) { throw MIDIStorage.Conflict.score }
+                    if audioChanged {
+                        guard live.audioData == original.audioData else { throw ScoreTrack.conflict }
+                        _ = try ScoreTrack.decode(edited.audioData)
+                    }
+                }
+                if live != original, edited != original {
+                    // GRDB returns the values from its argument. Compare only
+                    // columns changed by both writers, allowing equal results.
+                    let proposed = try original.databaseChanges(from: edited)
+                    let concurrent = try original.databaseChanges(from: live)
+                    for (field, value) in proposed {
+                        if let saved = concurrent[field], saved != value {
+                            throw CocoaError(.fileWriteUnknown, userInfo: [
+                                NSLocalizedDescriptionKey: "This score’s metadata changed. Reopen Info to see the saved values."
+                            ])
+                        }
+                    }
+                }
+                var updated = edited
+                if let source, live.title != edited.title {
+                    let file = try self.movePDF(source.file, id: id, to: edited.titleFilename,
+                                                destinations: &destinations, in: db, move: move)
+                    updated.filename = file.name
+                    updated.modifiedAt = file.modified
+                    updated.fileIdentity = file.identity
+                    updated.fileChange = file.change
+                }
+                // A rescan or reader may have updated other fields since editing began.
+                try updated.updateChanges(db, from: original)
+                guard let saved = try Score.fetchOne(db, key: id) else { throw CocoaError(.fileReadUnknown) }
+                return saved
+            }
         }
     }
 
-    func save(_ scores: [Score], originals: [Score]) throws {
-        try dbQueue.write { try Score.saveMetadata(scores, originals: originals, in: $0) }
+    private nonisolated func movePDF(_ file: DiskFile, id: Int64, to name: String,
+                                     destinations: inout ScoreDestinations?, in db: Database,
+                                     move: (URL, URL) throws -> Void) throws -> DiskFile {
+        var source = file.url
+        if name.caseInsensitiveCompare(file.name) == .orderedSame {
+            // Free just this name on case-insensitive volumes. The intermediate
+            // move participates in the same rollback as the final destination.
+            source = documentsURL.appendingPathComponent(".rename-\(UUID().uuidString)")
+            try move(file.url, source)
+            destinations = try ScoreDestinations(directory: documentsURL, reserving: Score.reservedFilenames(in: db, excluding: id))
+        } else if destinations == nil {
+            destinations = try ScoreDestinations(directory: documentsURL, reserving: Score.reservedFilenames(in: db))
+        }
+        guard let target = destinations?.reserve(name, keeping: file.name) else { throw CocoaError(.fileWriteUnknown) }
+        if source == target { return file }
+        try move(source, target)
+        let moved = try DiskFile(url: target)
+        guard moved.identity == file.identity else { throw CocoaError(.fileReadUnknown) }
+        return moved
     }
 
-    func toggleFlag(scoreID: Int64, page: Int) throws {
+    func toggleFlag(on score: Score, page: Int) throws {
         try dbQueue.write { db in
+            let current = try score.currentDocument(in: db)
+            guard let scoreID = current.documentID, current.documentRange.contains(page) else {
+                throw CocoaError(.fileReadUnknown)
+            }
             let existing = try PageFlag.filter(Column("scoreID") == scoreID && Column("page") == page).fetchOne(db)
             if let existing {
                 _ = try existing.delete(db)
@@ -149,10 +287,26 @@ extension ScoreStore {
 }
 
 extension Score {
-    static func reservedFilenames(in db: Database) throws -> Set<String> {
+    func originalTrashFilename() throws -> String {
+        guard !isBookmark, let id, deletedAt != nil, missingFilename == nil else { throw CocoaError(.fileReadUnknown) }
+        let prefix = "\(ScoreStore.trashFolder)/\(id)-"
+        let name = String(filename.dropFirst(prefix.count))
+        guard filename.hasPrefix(prefix), name == (name as NSString).lastPathComponent,
+              (name as NSString).pathExtension.lowercased() == "pdf" else { throw CocoaError(.fileReadUnknown) }
+        return name
+    }
+
+    var titleFilename: String {
+        let stem = title.components(separatedBy: CharacterSet(charactersIn: "/").union(.controlCharacters))
+            .joined().trimmingCharacters(in: .whitespacesAndNewlines)
+        return GeneratedPDF.filename(stem: stem, extension: "pdf")
+    }
+
+    static func reservedFilenames(in db: Database, excluding id: Int64? = nil) throws -> Set<String> {
         Set(try String.fetchAll(db, sql: """
-            SELECT COALESCE(missingFilename, filename) FROM score WHERE deletedAt IS NULL
-            """))
+            SELECT COALESCE(missingFilename, filename) FROM score
+            WHERE bookmarkID IS NULL AND deletedAt IS NULL AND id IS NOT ?
+            """, arguments: [id]))
     }
 
     mutating func copyMetadata(from other: Score) {
@@ -174,11 +328,24 @@ extension Score {
 extension ScoreScanner {
     // Keep directory enumeration out of the interval between a move and its
     // possible reversal. A scan already in progress retries on changed rows.
-    func trash(_ sources: [CopySource], count: Int, in store: ScoreStore) throws {
-        let manager = FileManager.default
-        try manager.createDirectory(at: store.trashURL, withIntermediateDirectories: true)
+    func trash(_ sources: [CopySource], count: Int, bookmarks: [Score], in store: ScoreStore) throws {
+        if count > 0 { try FileManager.default.createDirectory(at: store.trashURL, withIntermediateDirectories: true) }
         try movingFiles(in: store) { db, move in
             let current = try sources.map { try $0.current(in: db, store: store) }
+            let parents = Set(current.prefix(count).compactMap(\.id))
+            for entry in bookmarks {
+                let live = try entry.currentDocument(in: db)
+                guard let parent = live.parentScoreID, let bookmark = live.bookmarkID,
+                      live.title == entry.title else { throw ReaderStorage.Conflict.score }
+                // When the parent is also selected, keep its bookmarks recoverable on restore.
+                guard !parents.contains(parent) else { continue }
+                try CollectionsStore.requireBookmarkAccess(to: parent, editing: [bookmark], in: db)
+                try db.execute(sql: """
+                    DELETE FROM pageBookmark WHERE id = ? AND scoreID = ? AND title = ?
+                        AND startPage = ? AND endPage IS ?
+                    """, arguments: [bookmark, parent, live.title, live.bookmarkStart, live.bookmarkEnd])
+                guard db.changesCount == 1 else { throw ReaderStorage.Conflict.score }
+            }
             let now = Date()
             for score in current.prefix(count) {
                 guard let id = score.id else { throw CocoaError(.fileReadUnknown) }

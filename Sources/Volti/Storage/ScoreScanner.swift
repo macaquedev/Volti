@@ -40,6 +40,18 @@ struct ScannedFile: Sendable {
     let firstPageNumber: Int?
     let title: String
     let composer: String?
+    typealias PDFProperties = (title: String?, author: String?, subject: String?, keywords: String?)
+    var initialProperties: PDFProperties?
+}
+
+extension ScannedFile {
+    /// The file stem wins over the PDF title, even with automatic fetching on.
+    init(file: DiskFile, sha256: String, pageCount: Int, firstPageNumber: Int?,
+         automaticFetch: Bool, properties: () -> PDFProperties) {
+        self.init(file: file, sha256: sha256, pageCount: pageCount, firstPageNumber: firstPageNumber,
+                  title: (file.name as NSString).deletingPathExtension, composer: nil)
+        if automaticFetch { initialProperties = properties() }
+    }
 }
 
 extension Score {
@@ -106,7 +118,8 @@ actor ScoreScanner {
     }
 
     private static func records(_ db: Database) throws -> [Score] {
-        try Score.filter(Column("deletedAt") == nil).order(Column("id")).fetchAll(db)
+        try Score.filter(Column("deletedAt") == nil && Column("bookmarkID") == nil)
+            .order(Column("id")).fetchAll(db)
     }
 
     private func scan() async throws {
@@ -216,6 +229,13 @@ actor ScoreScanner {
                 }
             } else {
                 var score = Score(scan)
+                // Only this path creates a new library score from a scanned PDF.
+                // Existing rows and imported archives own their metadata.
+                if let fields = scan.initialProperties {
+                    score.composer = fields.author
+                    score.genres = fields.subject
+                    score.tags = fields.keywords
+                }
                 try score.insert(db)
             }
         }
