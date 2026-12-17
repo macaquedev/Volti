@@ -7,16 +7,25 @@ struct NowPlayingSheet: View {
     @Environment(LibraryModel.self) private var library
     @Environment(\.dismiss) private var dismiss
 
-    private var queue: [Score] {
-        let current = tabs.active?.queue.items ?? []
-        return current.isEmpty ? library.scoresByTitle : current
-    }
-
     var body: some View {
+        let active = tabs.active?.queue
+        let entries = active.flatMap { $0.entries.isEmpty ? nil : $0.entries } ??
+            library.scoresByTitle.map { PlaybackQueue<Score>.Entry(item: $0, setlistItemID: nil) }
         NavigationStack {
-            List(Array(queue.enumerated()), id: \.offset) { position, score in
+            List(Array(entries.enumerated()), id: \.offset) { position, entry in
+                let score = entry.item
                 Button {
-                    app.open(score, queue: queue, position: position)
+                    guard tabs.placeholderTitle == nil,
+                          let selected = PlaybackQueue(entries: entries, at: position, setlistOrder: active?.setlistOrder)
+                    else { return }
+                    let playback: PlaybackQueue<Score>?
+                    if let cursor = selected.setlistPlayback {
+                        playback = cursor.refreshed(from: library.scoresByID, items: library.setlistItems)?.scoreQueue
+                    } else {
+                        playback = selected.refreshed(playing: score, from: library.scoresByID)
+                    }
+                    guard let playback else { return }
+                    app.open(playback.current, playback: playback)
                     dismiss()
                 } label: {
                     Text(score.title).foregroundStyle(Theme.chrome.text)

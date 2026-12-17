@@ -6,7 +6,8 @@ struct TitleMenu: View {
     @Environment(AppModel.self) private var app
     @Environment(ShellModel.self) private var shell
     @Environment(TabsModel.self) private var tabs
-    @Environment(LibraryModel.self) private var library
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     var mode = Mode.button
 
     enum Mode { case button, overlay }
@@ -21,22 +22,36 @@ struct TitleMenu: View {
     private var overlay: some View {
         GeometryReader { proxy in
             let anchor = shell.titleMenuAnchor
+            let frame = proxy.frame(in: .global)
+            let trailing = app.isSecondaryWindow ? frame.maxX - 10 : anchor.maxX + 2
+            let top = anchor.minY - frame.minY
+            let height = max(1, min(520, frame.height - top - 12))
             ZStack(alignment: .topLeading) {
                 Color.clear
                     .contentShape(Rectangle())
-                    .onTapGesture { shell.showsScoreOptions = false }
-                panel
-                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                    .shadow(color: .black.opacity(0.2), radius: 20, y: 6)
-                    .offset(x: anchor.maxX + 5 - 236 - proxy.frame(in: .global).minX,
-                            y: anchor.minY - 8 - proxy.frame(in: .global).minY)
+                    .onTapGesture { setPresented(false) }
+                ViewThatFits(in: .vertical) {
+                    panel.fixedSize(horizontal: false, vertical: true)
+                    ScrollView { panel }
+                }
+                .frame(width: 236)
+                .background(.regularMaterial)
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .shadow(color: .black.opacity(0.2), radius: 20, y: 6)
+                .frame(maxHeight: height, alignment: .top)
+                .offset(x: trailing - 236 - frame.minX, y: top)
             }
         }
-        .transition(.opacity)
+        .transition(TitleMenuTransition(anchor: shell.titleMenuAnchor))
+    }
+
+    private func setPresented(_ presented: Bool) {
+        let animation = presented ? Motion.titleMenuOpen : Motion.titleMenuClose
+        withAnimation(reduceMotion ? nil : animation) { shell.showsScoreOptions = presented }
     }
 
     private var button: some View {
-        Button { shell.showsScoreOptions = true } label: {
+        Button { setPresented(true) } label: {
             Image(systemName: "chevron.down.circle")
                 .font(.system(size: 22, weight: .light))
                 .foregroundStyle(Theme.chrome.text)
@@ -47,60 +62,84 @@ struct TitleMenu: View {
         .accessibilityLabel("Score options")
         .accessibilityIdentifier("toolbar.scoreOptions")
         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { shell.titleMenuAnchor = $0 }
-        .sheet(isPresented: Bindable(shell).choosingSetlist) { AddToSetlistSheet(score: model.score) }
     }
 
     private var panel: some View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
-                Button { presentAfterDismiss { shell.sheet = .properties(model.score) } } label: { paletteIcon("info.circle") }
+                Button(action: showInfo) { paletteIcon("info.circle") }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Info")
                     .accessibilityIdentifier("menu.scoreOptions.info")
-                paletteButton(model.isCurrentPageFlagged ? "Unflag" : "Flag",
-                              symbol: model.isCurrentPageFlagged ? "flag.fill" : "flag",
-                              id: "menu.scoreOptions.flag") { model.toggleFlag() }
+                let flagged = model.isCurrentPageFlagged
+                paletteButton(flagged ? "Unflag" : "Flag", symbol: flagged ? "flag.slash" : "flag",
+                              id: "menu.scoreOptions.flag") {
+                    ReaderMenuTarget(app: app, reader: model).toggleFlag(ifCurrently: flagged)
+                }
                 paletteButton("Share", symbol: "square.and.arrow.up", id: "menu.scoreOptions.share") {
-                    shell.present(.share(model.score))
+                    shell.showShare(.score(model.score))
                 }
             }
+            .padding(.horizontal, 5)
             .frame(height: 44)
-            TitleMenuDivider()
-            TitleMenuRow(title: "Show In Library", symbol: "doc.text.magnifyingglass", id: "menu.scoreOptions.showInLibrary") {
-                run(showInLibrary)
+            TitleMenuDivider(topInset: 4)
+            if !app.isSecondaryWindow {
+                TitleMenuRow(title: "Show In Library", symbol: "doc.text.magnifyingglass", id: "menu.scoreOptions.showInLibrary") {
+                    run { app.perform(.showInLibrary) }
+                }
             }
             TitleMenuRow(title: "Copy", symbol: "doc.on.doc", id: "menu.scoreOptions.copy") { run(copyFile) }
             TitleMenuDivider()
-            if let recent = recentSetlist {
+            if app.isSecondaryWindow {
+                ForEach(ReaderMenuTarget.editors) { tool in
+                    TitleMenuRow(title: tool.title, symbol: tool.readerMenuSymbol, id: "menu.scoreOptions.\(tool.id)") {
+                        run { runTool(tool, in: app) }
+                    }
+                }
+                TitleMenuDivider()
+            }
+            if let recent = app.recentSetlist(for: model.score) {
                 TitleMenuRow(title: "Add To “\(recent.title)”", symbol: "text.badge.checkmark", id: "menu.scoreOptions.addToRecent") {
-                    run { addToRecent(recent) }
+                    run { app.addToSetlist([model.score], to: recent) }
                 }
             }
             TitleMenuRow(title: "Add To Setlist…", symbol: "text.badge.plus", id: "menu.scoreOptions.addToSetlist") {
-                presentAfterDismiss { shell.choosingSetlist = true }
+                run { app.addToSetlist([model.score]) }
             }
             TitleMenuDivider()
-            TitleMenuRow(title: "New Tab", symbol: "plus.square.on.square", id: "menu.scoreOptions.newTab") { run(openInNewTab) }
-            TitleMenuRow(title: "New Window", symbol: "macwindow.badge.plus", id: "menu.scoreOptions.newWindow") { run(openInNewTab) }
+            if !app.isSecondaryWindow {
+                if let title = tabs.undoTabTitle {
+                    TitleMenuRow(title: title, symbol: "arrow.uturn.backward", id: "menu.scoreOptions.undoTab") {
+                        run { tabs.undoTab() }
+                    }
+                }
+                if let title = tabs.redoTabTitle {
+                    TitleMenuRow(title: title, symbol: "arrow.uturn.forward", id: "menu.scoreOptions.redoTab") {
+                        run { tabs.redoTab() }
+                    }
+                }
+                if tabs.undoTabTitle != nil || tabs.redoTabTitle != nil { TitleMenuDivider() }
+                TitleMenuRow(title: "New Tab", symbol: ReaderMenuTarget.tabSymbol, id: "menu.scoreOptions.newTab") { run(openInNewTab) }
+            }
+            if supportsMultipleWindows {
+                TitleMenuRow(title: "New Window", symbol: ReaderMenuTarget.windowSymbol, id: "menu.scoreOptions.newWindow") {
+                    run { ReaderMenuTarget.openWindow(app, model) }
+                }
+            }
+            if app.isSecondaryWindow {
+                TitleMenuRow(title: "Close Window", symbol: "xmark", id: "menu.scoreOptions.closeWindow") {
+                    run { app.closeWindow() }
+                }
+            }
             TitleMenuDivider()
             deleteMenu
         }
-        .padding(.vertical, 6)
+        .padding(.top, 4)
+        .padding(.bottom, 7)
         .frame(width: 236)
     }
 
-    private var recentSetlist: Setlist? {
-        let id = Int64(UserDefaults.standard.integer(forKey: Self.recentSetlistKey))
-        return library.setlists.first { $0.id == id && !$0.isFolder }
-    }
-
     static let recentSetlistKey = "titleMenu.recentSetlistID"
-
-    private func addToRecent(_ setlist: Setlist) {
-        guard let setlistID = setlist.id, let scoreID = model.score.id else { return }
-        let collections = app.collections
-        Task { try? await collections.append(scoreIDs: [scoreID], to: setlistID) }
-    }
 
     private var deleteMenu: some View {
         Menu {
@@ -127,40 +166,84 @@ struct TitleMenu: View {
 
     private func paletteIcon(_ symbol: String) -> some View {
         Image(systemName: symbol)
-            .font(.system(size: 17))
+            .font(.system(size: 15))
             .foregroundStyle(Theme.chrome.text)
             .frame(maxWidth: .infinity, minHeight: 44)
             .contentShape(Rectangle())
     }
 
     private func run(_ action: @escaping () -> Void) {
-        shell.showsScoreOptions = false
+        guard tabs.active === model, shell.showsScoreOptions, !app.restoringLibrary else { return }
+        setPresented(false)
         action()
     }
 
-    private func presentAfterDismiss(_ action: @escaping () -> Void) {
-        shell.showsScoreOptions = false
-        Task {
-            try? await Task.sleep(for: .milliseconds(350))
-            action()
+    private func showInfo() {
+        let target = ReaderMenuTarget(app: app, reader: model)
+        withAnimation(reduceMotion ? nil : Motion.titleMenuClose, completionCriteria: .removed) {
+            shell.showsScoreOptions = false
+        } completion: {
+            target.perform(.metadata)
         }
     }
 
-    private func showInLibrary() {
-        shell.scoresMenu.segment = .allScores
-        shell.scoresMenu.path = NavigationPath()
-        shell.present(.scores)
-    }
-
     private func copyFile() {
-        let url = app.store.fileURL(for: model.score)
-        guard let provider = NSItemProvider(contentsOf: url) else { return }
-        provider.suggestedName = url.lastPathComponent
-        UIPasteboard.general.itemProviders = [provider]
+        ScoreClipboard.copy([model.score], in: app)
     }
 
     private func openInNewTab() {
-        tabs.open(model.score, queue: model.queue.items, position: model.queue.index, inNewTab: true, startPage: model.currentPage)
+        tabs.open(model.score, queue: model.queue, inNewTab: true, startPage: model.relativePage)
+    }
+}
+
+extension Tool {
+    var readerMenuSymbol: String { self == .rearrange ? "rectangle.grid.3x2" : symbol }
+}
+
+/// The title overlay and UIKit edit menu may both outlive their originating reader.
+@MainActor
+struct ReaderMenuTarget {
+    private weak var app: AppModel?
+    private weak var reader: ReaderModel?
+    private let generation: UInt64
+    private let menu: ToolbarMenu?
+
+    init(app: AppModel, reader: ReaderModel) {
+        self.app = app
+        self.reader = reader
+        generation = app.navigationGeneration
+        menu = app.shell.menu
+    }
+
+    static let editors: [Tool] = [.annotate, .links, .buttons, .rearrange, .crop]
+    static let tabSymbol = "rectangle.stack.badge.plus"
+    static let windowSymbol = "rectangle.badge.plus"
+
+    static func openWindow(_ app: AppModel, _ reader: ReaderModel) {
+        app.openWindow(reader.queue.current, playback: reader.queue, startPage: reader.relativePage)
+    }
+
+    func perform(_ action: ShortcutAction, fromGesture: Bool = false) {
+        withActiveReader { app, _ in app.perform(action, fromGesture: fromGesture) }
+    }
+
+    func toggleFlag(ifCurrently flagged: Bool) {
+        withActiveReader { _, reader in
+            reader.toggleFlag(ifCurrently: flagged) { saved in
+                withActiveReader { _, active in active.pageNotice = .init(content: .flag(saved)) }
+            }
+        }
+    }
+
+    func withActiveReader(_ body: @MainActor (AppModel, ReaderModel) -> Void) {
+        guard let app, let reader, app.isActive, !app.restoringLibrary,
+              app.navigationGeneration == generation, app.tabs.active === reader,
+              reader.annotations?.isEditing != true else { return }
+        let shell = app.shell
+        guard shell.menu == menu, !shell.showsScoreOptions, !shell.showsDisplayOptions,
+              !shell.panels.isPresented, shell.sheet == nil, !shell.showingImporter,
+              shell.readerRequest == nil else { return }
+        body(app, reader)
     }
 }
 
@@ -186,88 +269,60 @@ private struct TitleMenuRowLabel: View {
     var body: some View {
         HStack(spacing: 0) {
             Image(systemName: symbol)
-                .font(.system(size: 17))
-                .frame(width: 22)
-                .padding(.trailing, 10)
-            Text(title).font(.system(size: 17))
-            Spacer(minLength: 8)
+                .font(.system(size: 15))
+                .frame(width: 22, height: 18)
+                .padding(.trailing, 11)
+            Text(title)
+                .font(.system(size: 15))
+                .allowsTightening(true)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
             if showsChevron {
                 Image(systemName: "chevron.right")
                     .font(.system(size: 14, weight: .semibold))
+                    .frame(height: 18)
                     .foregroundStyle(Theme.chrome.text)
             }
         }
         .foregroundStyle(tint)
-        .padding(.leading, 20)
+        .padding(.leading, 22)
         .padding(.trailing, 18)
-        .frame(height: 38)
+        .padding(.vertical, 10)
+        .frame(minHeight: 38)
         .contentShape(Rectangle())
     }
 }
 
 private struct TitleMenuDivider: View {
+    var topInset: CGFloat = 8
+
     var body: some View {
         Rectangle()
             .fill(Theme.chrome.divider)
             .frame(height: 1 / UIScreen.main.scale)
             .padding(.horizontal, 20)
-            .padding(.vertical, 8)
+            .padding(.top, topInset)
+            .padding(.bottom, 8.5)
     }
 }
 
-private struct AddToSetlistSheet: View {
-    let score: Score
-    @Environment(AppModel.self) private var app
-    @Environment(LibraryModel.self) private var library
-    @Environment(\.dismiss) private var dismiss
+private extension Motion {
+    static let titleMenuOpen = Animation.spring(response: 0.37, dampingFraction: 0.75)
+    static let titleMenuClose = Animation.easeOut(duration: 0.17)
+}
 
-    private var setlists: [Setlist] { library.setlists.filter { !$0.isFolder } }
+// The overlay fills the reader, so convert the chevron's global centre to
+// a pivot in the overlay's coordinates, including any safe-area offset.
+private struct TitleMenuTransition: Transition {
+    let anchor: CGRect
 
-    var body: some View {
-        NavigationStack {
-            List(setlists) { setlist in
-                let count = library.items(in: setlist.id).count
-                Button { add(to: setlist) } label: {
-                    HStack(spacing: 14) {
-                        Image(systemName: "music.note.list").foregroundStyle(Theme.chrome.accent).frame(width: 26)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(setlist.title).foregroundStyle(Theme.chrome.text)
-                            Text(count == 1 ? "1 Item" : "\(count) Items").font(.footnote).foregroundStyle(Theme.chrome.secondaryText)
-                        }
-                        Spacer()
-                        if contains(setlist) { Image(systemName: "checkmark").foregroundStyle(Theme.chrome.accent) }
-                    }
-                }
-                .accessibilityIdentifier("addToSetlist.\(setlist.title)")
-            }
-            .listStyle(.plain)
-            .overlay {
-                if setlists.isEmpty {
-                    ContentUnavailableView("No Setlists", systemImage: "music.note.list", description: Text("Create a setlist from the Setlists menu."))
-                }
-            }
-            .navigationTitle("Add To Setlist")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close", systemImage: "xmark") { dismiss() }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private func contains(_ setlist: Setlist) -> Bool {
-        library.items(in: setlist.id).contains { $0.scoreID == score.id }
-    }
-
-    private func add(to setlist: Setlist) {
-        guard let setlistID = setlist.id, let scoreID = score.id else { return }
-        let collections = app.collections
-        Task {
-            try? await collections.append(scoreIDs: [scoreID], to: setlistID)
-            UserDefaults.standard.set(Int(setlistID), forKey: TitleMenu.recentSetlistKey)
-            dismiss()
+    func body(content: Content, phase: TransitionPhase) -> some View {
+        GeometryReader { proxy in
+            let frame = proxy.frame(in: .global)
+            let pivot = UnitPoint(x: (anchor.midX - frame.minX) / max(1, frame.width),
+                                  y: (anchor.midY - frame.minY) / max(1, frame.height))
+            content.scaleEffect(phase.isIdentity ? 1 : 0.01, anchor: pivot)
         }
     }
 }

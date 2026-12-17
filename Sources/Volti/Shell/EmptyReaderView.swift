@@ -21,6 +21,7 @@ struct EmptyReaderView: View {
                 .padding(.top, 6)
         }
         .foregroundStyle(Theme.reader.text)
+        .environment(\.colorScheme, .light)
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

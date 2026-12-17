@@ -6,28 +6,79 @@ struct RootView: View {
     @Environment(ShellModel.self) private var shell
     @Environment(TabsModel.self) private var tabs
     @Environment(ViewingSettings.self) private var settings
-    @Environment(FaceGestureEngine.self) private var faceEngine
     @Environment(LibraryModel.self) private var library
     @Environment(UsageTracker.self) private var usage
     @Environment(\.scenePhase) private var scenePhase
 
+    @Environment(\.colorScheme) private var windowScheme
+    @State private var systemScheme: ColorScheme?
+    @AppStorage(SettingsKeys.bestFitControls) private var bestFitControls = false
+
+    @AppStorage(SettingsKeys.splitView) private var splitView = true
+    @AppStorage(SettingsKeys.fullscreenMenus) private var fullscreenMenus = false
+    @AppStorage(PianoLayout.heightKey) private var pianoHeight = PianoLayout.defaultHeight
+
+    private var bottomInset: CGFloat {
+        guard case .tool(.piano) = shell.panels.panel else { return 0 }
+        return PianoLayout.dockedHeight(pianoHeight)
+    }
+
+    private func presentation(_ menu: ToolbarMenu?) -> MenuPresentation {
+        .style(for: menu, splitView: splitView, fullscreenMenus: fullscreenMenus, secondary: app.isSecondaryWindow)
+    }
+
+    /// Read the appearance only when the window has no override. The reader
+    /// can then request black status icons without changing System menus.
+    private var windowPreference: ColorScheme? {
+        if settings.interfaceStyle == .system, systemScheme == nil { return nil }
+        return Theme.statusBarScheme(
+            panelScheme: settings.interfaceStyle.colorScheme,
+            menu: presentation(shell.menus.statusSurface) == .floating ? nil : shell.menus.statusSurface,
+            panel: shell.panels.panel, sharing: shell.panels.sharing != nil,
+            displayOptions: shell.showsDisplayOptions, annotations: tabs.active?.annotations,
+            systemScheme: systemScheme)
+    }
+
+    private var interfaceScheme: ColorScheme {
+        settings.interfaceStyle.colorScheme ?? (windowPreference == nil ? windowScheme : systemScheme ?? windowScheme)
+    }
+
     private var layers: some View {
         ZStack {
             Theme.reader.backdrop.ignoresSafeArea()
-            ReaderStage().modifier(DockedSidebarInset())
+            ReaderStage().paperGradient().modifier(DockedSidebarInset(bottomInset: bottomInset))
                 .dropDestination(for: ScoreTransfer.self) { items, _ in
                     guard let score = items.first?.resolve(in: app) else { return false }
                     app.open(score)
                     return true
                 }
                 .ignoresSafeArea(.keyboard)
-            Rectangle()
-                .fill(Theme.reader.chromeDim)
-                .blendMode(.multiply)
-                .ignoresSafeArea()
-                .opacity(shell.controlsVisible && !settings.performanceMode && !(tabs.active?.annotations?.isEditing ?? false) ? 1 : 0)
-                .allowsHitTesting(false)
+            GeometryReader { proxy in
+                let viewport = CGSize(width: proxy.size.width - shell.dockedWidth,
+                                      height: proxy.size.height + proxy.safeAreaInsets.bottom)
+                let fits = ViewingOptions.fitsBelowControls(bestFit: bestFitControls,
+                                                            halfPageTurns: settings.halfPageTurns, in: viewport)
+                let dim = shell.controlsVisible && !settings.performanceMode &&
+                    tabs.active?.annotations?.isEditing != true && !fits
+                Rectangle().fill(Theme.reader.chromeDim).blendMode(.multiply).opacity(dim ? 1 : 0)
+                    .ignoresSafeArea()
+                if settings.showStatusBar, Theme.needsStatusBackdrop(
+                    scheme: interfaceScheme, menu: shell.menus.statusSurface,
+                    docked: shell.dockedWidth > 0, dimmed: dim, panel: shell.panels.panel,
+                    sharing: shell.panels.sharing != nil, displayOptions: shell.showsDisplayOptions
+                ) {
+                    Theme.panel.scrim
+                        .frame(height: proxy.safeAreaInsets.top)
+                        .offset(y: -proxy.safeAreaInsets.top)
+                }
+            }
+            .allowsHitTesting(false)
             ChromeLayer().chromeSurface()
+                .padding(.leading, shell.dockedWidth)
+                .padding(.bottom, bottomInset)
+                .ignoresSafeArea(.container, edges: bottomInset > 0 ? .bottom : [])
+                .animation(.easeInOut(duration: 0.25), value: bottomInset)
+                .animation(Motion.sidebar(opening: shell.dockedWidth > 0), value: shell.dockedWidth)
                 .ignoresSafeArea(.keyboard)
             if settings.performanceMode, !tabs.isEmpty {
                 VStack {
@@ -44,7 +95,7 @@ struct RootView: View {
                     Spacer()
                 }
             }
-            MenuOverlay()
+            MenuOverlay(presentation: presentation)
             if shell.showsScoreOptions, let model = tabs.active {
                 TitleMenu(model: model, mode: .overlay).chromeSurface()
             }
@@ -53,29 +104,63 @@ struct RootView: View {
             }
             .animation(Motion.displayOptions(opening: shell.showsDisplayOptions), value: shell.showsDisplayOptions)
         }
-        .themedRoot(settings.interfaceStyle)
-        .statusBarHidden(!settings.showStatusBar)
+        .themedRoot(interfaceScheme, statusBarScheme: windowPreference)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { shell.panels.windowWidth = $0 }
+        .onChange(of: windowPreference == nil ? windowScheme : nil, initial: true) { _, observed in
+            if let observed { systemScheme = observed }
+        }
         .persistentSystemOverlays(.hidden)
     }
 
     private var observedLayers: some View {
         layers
-        .task { await app.observeLibrary() }
-        .task { await app.rescan() }
-        .onAppear { app.restoreLastScoreIfNeeded() }
-        .onChange(of: library.hasLoaded) { app.restoreLastScoreIfNeeded() }
-        .onChange(of: library.scores) {
+        .modifier(MIDIRouting())
+        .onChange(of: splitView, initial: true) {
+            shell.panels.allowsDock = !app.isSecondaryWindow && splitView
+        }
+        .onChange(of: presentation(shell.menu), initial: true) { _, style in
+            if style == .floating { shell.controlsVisible = true }
+        }
+        .onChange(of: app.services.initialScanComplete && library.hasLoaded, initial: true) {
+            app.restoreLastScoreIfNeeded()
+        }
+        .onChange(of: library.membership.activeID) {
+            guard !app.restoringLibrary else { return }
+            shell.scoresMenu.path = NavigationPath()
+            shell.setlistsMenu.restore(from: library.setlists)
+            shell.setlistsMenu.clipboard = []
+            shell.setlistsMenu.copiedSetlist = nil
+            tabs.libraryDidChange()
+        }
+        .onChange(of: library.setlistItems) {
+            if !app.restoringLibrary { tabs.libraryDidChange() }
+        }
+        .onChange(of: shell.panels.panel?.isPageEditor == true) { _, editing in
+            // Changes during a page edit must not redirect its draft to the next tab.
+            if !editing && !app.restoringLibrary { tabs.resumeLibraryChanges() }
+        }
+        .onChange(of: library.scoresByID) {
+            guard !app.restoringLibrary else { return }
             for model in tabs.tabs {
-                guard let latest = library.score(id: model.score.id), latest != model.score else { continue }
-                if model.id == tabs.activeID, latest.tempo != model.score.tempo, latest.tempo != Int(app.audio.tempo.rounded()) {
-                    app.audio.useScore(latest)
+                guard let latest = tabs.currentEntry(model.score), latest.sha256 == model.documentHash else {
+                    tabs.close(model.id)
+                    continue
+                }
+                guard latest != model.score else { continue }
+                if app.services.windows.focused === app, model === tabs.active {
+                    if latest.tempo != model.score.tempo, latest.tempo != Int(app.audio.tempo.rounded()) {
+                        app.audio.useScore(latest)
+                    } else if latest.pitchSetting != model.score.pitchSetting {
+                        app.audio.restorePitch(for: latest)
+                    }
                 }
                 model.updateMetadata(latest)
             }
         }
         .onChange(of: library.flags) {
+            guard !app.restoringLibrary else { return }
             for model in tabs.tabs {
-                model.updateFlags(Set(library.flags(for: model.score.id).map(\.page)))
+                model.updateFlags(Set(library.flags(for: model.score.documentID).map(\.page)))
             }
         }
         .onChange(of: tabs.active?.annotations?.isEditing ?? false) { wasEditing, isEditing in
@@ -85,26 +170,21 @@ struct RootView: View {
 
     private var reader: some View {
         observedLayers
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .active {
-                Task { await app.rescan() }
-                app.dropbox.appDidBecomeActive()
-            } else {
-                if phase == .background { tabs.active?.annotations?.finishEditing(saving: true) }
-                tabs.flushPositions()
-                app.dropbox.appDidResignActive()
+        .onChange(of: app.blocksExternalNavigation) { app.resumePendingLink() }
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            // A system appearance change can happen while this window is
+            // covered and still using a local reader or Settings override.
+            if phase == .active, let style = app.window?.screen.traitCollection.userInterfaceStyle,
+               style != .unspecified {
+                systemScheme = style == .dark ? .dark : .light
             }
-            refreshReaderState()
+            app.phaseChanged(phase)
         }
-        .onChange(of: tabs.activeID) {
-            app.audio.useScore(library.score(id: tabs.active?.score.id) ?? tabs.active?.score)
-            app.audio.usePage(scoreID: tabs.active?.score.id, page: tabs.active?.physicalPage ?? 0)
-            refreshReaderState()
-        }
-        .onChange(of: tabs.active?.physicalPage, initial: true) {
-            app.audio.usePage(scoreID: tabs.active?.score.id, page: tabs.active?.physicalPage ?? 0)
-        }
+        .onChange(of: tabs.activeID) { refreshReaderState() }
+        .onChange(of: tabs.placeholder?.currentSetlistItemID) { refreshReaderState() }
+        .onChange(of: tabs.active?.relativePage) { refreshReaderState() }
         .onChange(of: usage.hasConsent) { refreshReaderState() }
+        .onChange(of: app.restoringLibrary) { refreshReaderState() }
         .onChange(of: settings.keepAwake) { refreshReaderState() }
         .onChange(of: shell.menu) { _, menu in if menu == nil { tabs.active?.reclaimKeyboardFocus() } }
         .onChange(of: shell.readerRequest) { _, request in
@@ -115,24 +195,23 @@ struct RootView: View {
             case .metronome: shell.menu = .audio
             }
         }
-        .onAppear(perform: refreshReaderState)
     }
 
     var body: some View {
         @Bindable var shell = shell
         reader
+        .disabled(app.restoringLibrary)
         .onOpenURL { url in Task { await app.open(externalURL: url) } }
-        .fileImporter(isPresented: $shell.showingImporter, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            Task { await app.importFiles(urls) }
-        }
+        .scoreFileImporter(isPresented: $shell.showingImporter, app: app)
+        .background { ImportPrompts(session: app.scoreImport).environment(\.colorScheme, interfaceScheme) }
         .dropDestination(for: URL.self) { urls, _ in
-            let names = app.store.copyIntoDocuments(urls)
-            Task { await app.importCopiedFiles(named: names) }
-            return !names.isEmpty
+            guard ExternalDragDrop.isEnabled else { return false }
+            return app.scoreImport.receive(urls, in: app, dropped: true)
         }
         .sheet(item: $shell.sheet, onDismiss: { tabs.active?.reclaimKeyboardFocus() }) { sheet in
             ShellSheetContent(sheet: sheet)
+                .panelPresentation()
+                .environment(\.panelScheme, interfaceScheme)
         }
         .alert("Error", isPresented: Binding(get: { app.errorMessage != nil }, set: { if !$0 { app.errorMessage = nil } })) {
             Button("OK") { app.errorMessage = nil }
@@ -142,10 +221,7 @@ struct RootView: View {
     }
 
     private func refreshReaderState() {
-        let isReading = tabs.active != nil && scenePhase == .active
-        usage.sync(scoreID: tabs.active?.score.id, reading: isReading)
-        faceEngine.setReaderVisible(isReading)
-        UIApplication.shared.isIdleTimerDisabled = isReading && settings.keepAwake
+        if app.services.windows.focused === app { app.services.refreshReaderState() }
     }
 }
 
@@ -155,10 +231,6 @@ private struct ShellSheetContent: View {
 
     var body: some View {
         switch sheet {
-        case .faceSettings:
-            NavigationStack { FaceGestureSettingsView() }
-        case .properties(let score):
-            PropertiesSheet(score: score)
         case .nowPlaying:
             NowPlayingSheet()
         case .placeholder(let name):
@@ -176,12 +248,15 @@ private struct ReaderStage: View {
     @Environment(ViewingSettings.self) private var settings
 
     var body: some View {
+        // Observe the toolbar even during startup. Restoring the first page
+        // and hiding the toolbar can happen in separate transactions.
+        let clearance = shell.controlsVisible && !settings.performanceMode
         if let title = tabs.placeholderTitle {
-            PlaceholderPage(title: title, reservesTitleBar: shell.controlsVisible && !settings.performanceMode)
+            PlaceholderPage(title: title, options: settings.options, reservesTitleBar: clearance)
         } else if let model = tabs.active {
             ReaderContent(
                 model: model, options: settings.options, dimsPages: settings.pageDimming,
-                reservesTitleBar: shell.controlsVisible && !settings.performanceMode)
+                reservesTitleBar: clearance)
                 .id(model.id)
                 .ignoresSafeArea()
         } else {
@@ -193,27 +268,68 @@ private struct ReaderStage: View {
 /// What forScore shows for a setlist placeholder: a blank white page carrying only its name.
 private struct PlaceholderPage: View {
     let title: String
+    let options: ViewingOptions
     let reservesTitleBar: Bool
+    @Environment(AppModel.self) private var app
+    @Environment(TabsModel.self) private var tabs
     @Environment(ShellModel.self) private var shell
+    @Environment(\.scenePhase) private var phase
+    @AppStorage(SettingsKeys.gestureTap) private var tapEnabled = true
+    @AppStorage(SettingsKeys.gestureSwipe) private var swipeEnabled = true
 
     var body: some View {
         GeometryReader { proxy in
-            ZStack(alignment: .top) {
-                Theme.page.paper.ignoresSafeArea()
-                Text(title)
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(.black)
-                    .padding(.top, proxy.size.height * 0.276 - 11 + (reservesTitleBar ? 54 : 0))
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .contentShape(Rectangle())
-            .onTapGesture { shell.toggleControls() }
+            let height = proxy.size.height + proxy.safeAreaInsets.top + proxy.safeAreaInsets.bottom
+            let clearance = reservesTitleBar ? TitleBarMetrics.readerClearance : 0
+            Theme.page.paper.ignoresSafeArea()
+            Text(verbatim: title)
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(.black)
+                .position(x: proxy.size.width / 2, y: height * 0.276 - proxy.safeAreaInsets.top)
+                .contentShape(Rectangle())
+                .onTapGesture { point in tap(at: point.x / max(1, proxy.size.width)) }
+                .gesture(DragGesture().onEnded { swipe($0.translation) })
+                // Keep inert title controls outside the page's gesture surface.
+                .padding(.top, clearance)
         }
+        .background(keyboard)
         .accessibilityIdentifier("reader.placeholder")
+    }
+
+    private var keyboard: some View {
+        let shortcuts = ShortcutStore.shared
+        let commands = shortcuts.allBindings.filter { shortcuts.action(for: $0)?.isAvailable == true }
+        let active = phase == .active && !app.restoringLibrary && !shell.showingImporter && shell.sheet == nil
+        return KeyCaptureView(isActive: active && !commands.isEmpty, commands: commands) { binding in
+            guard tabs.placeholderTitle != nil, let action = shortcuts.action(for: binding) else { return }
+            app.performShortcut(action)
+        }
+        .frame(width: 0, height: 0)
+    }
+
+    private func tap(at fraction: CGFloat) {
+        let zone = options.tapZone(at: fraction)
+        guard zone == .centre || options.performanceMode || tapEnabled else { return }
+        switch zone {
+        case .centre: shell.toggleControls()
+        case .left: turn(.previous)
+        case .right: turn(.next)
+        }
+    }
+
+    private func swipe(_ delta: CGSize) {
+        guard swipeEnabled, abs(delta.width) > abs(delta.height) else { return }
+        turn(options.horizontalTurn(delta.width < 0 ? .next : .previous))
+    }
+
+    private func turn(_ direction: TurnDirection) {
+        guard options.flipBetweenScores, !shell.audioFlipLocked else { return }
+        tabs.turnPlaceholder(direction)
     }
 }
 
 private struct ReaderContent: View {
+    @AppStorage(PDFAnnotationVisibility.key) private var pdfMask = PDFAnnotationVisibility.all.rawValue
     let model: ReaderModel
     let options: ViewingOptions
     let dimsPages: Bool
@@ -224,12 +340,17 @@ private struct ReaderContent: View {
         Group {
             if let renderer = model.renderer {
                 ReaderRepresentable(model: model, renderer: renderer, options: options, reservesTitleBar: reservesTitleBar)
+                    .onChange(of: model.annotations?.isEditing == true ? nil : pdfMask, initial: true) { _, mask in
+                        // Rebuilding the canvas during an edit would lose its undo history.
+                        if mask != nil, renderer.refreshPDFAnnotationVisibility() { model.onCropsChange() }
+                    }
                     .brightness(dimsPages && colorScheme == .dark ? -0.12 : 0)
             } else if model.isLoading {
                 ProgressView().tint(Theme.reader.text)
             } else {
                 ContentUnavailableView("Cannot open this PDF", systemImage: "exclamationmark.triangle")
                     .foregroundStyle(Theme.reader.text)
+                    .environment(\.colorScheme, .light)
             }
         }
     }

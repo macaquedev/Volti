@@ -52,8 +52,7 @@ final class RemoteRouter {
     private func settle() async { try? await Task.sleep(for: Self.settleDelay) }
 
     private func keyWindow() throws -> UIWindow {
-        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
-        guard let window = windows.first(where: \.isKeyWindow) ?? windows.first else {
+        guard let window = app.window?.windowScene?.keyWindow ?? app.window else {
             throw CommandError(message: "no window")
         }
         return window
@@ -90,14 +89,31 @@ final class RemoteRouter {
     private func state() throws -> Reply {
         let window = try keyWindow()
         let orientation = window.windowScene?.interfaceOrientation
+        var top = window.rootViewController
+        while let presented = top?.presentedViewController { top = presented }
         var reply: Reply = [
             "ok": true,
             "tabCount": app.tabs.tabs.count,
+            "supportsMultipleScenes": UIApplication.shared.supportsMultipleScenes,
+            "secondaryWindow": app.isSecondaryWindow,
+            "windowCount": app.services.windows.all.count,
             "menu": app.shell.menu.map(Self.name(of:)) ?? NSNull(),
             "displayOptions": app.shell.showsDisplayOptions,
             "sheet": app.shell.sheet?.id ?? NSNull(),
-            "panel": app.shell.panels.panel?.id ?? NSNull(),
+            "panel": app.shell.panels.sharing?.id ?? app.shell.panels.panel?.id ?? NSNull(),
             "controlsVisible": app.shell.controlsVisible,
+            "scoreOptions": app.shell.showsScoreOptions,
+            "dockedWidth": app.shell.dockedWidth,
+            "interface": app.settings.interfaceStyle.rawValue,
+            "statusBarHidden": window.windowScene?.statusBarManager?.isStatusBarHidden ?? false,
+            "appearance": [
+                "screen": window.screen.traitCollection.userInterfaceStyle.rawValue,
+                "scene": window.windowScene?.traitCollection.userInterfaceStyle.rawValue ?? 0,
+                "window": window.traitCollection.userInterfaceStyle.rawValue,
+                "controller": top?.traitCollection.userInterfaceStyle.rawValue ?? 0,
+                "preferredStatus": top?.preferredStatusBarStyle.rawValue ?? -1,
+                "status": window.windowScene?.statusBarManager?.statusBarStyle.rawValue ?? -1,
+            ],
             "orientation": orientation.map(Self.name(of:)) ?? "unknown",
             "window": ["w": window.bounds.width, "h": window.bounds.height],
             "libraryCount": app.library.scores.count,
@@ -258,6 +274,8 @@ final class RemoteRouter {
         guard FileManager.default.fileExists(atPath: file.path) else {
             throw CommandError(message: "no file \"\(name)\" in Documents")
         }
+        guard app.services.libraryAccess.beginImport() else { throw CocoaError(.fileWriteFileExists) }
+        defer { app.services.libraryAccess.endImport() }
         let importer = ForScoreImporter(store: app.store, collections: app.collections)
         let summary = try await importer.importBackup(at: file) { done, total in
             if done % 25 == 0 || done == total { DebugLog.write("importForScore \(done)/\(total)") }
@@ -284,18 +302,20 @@ final class RemoteRouter {
         case "services": shell.dismissMenu(); shell.panels.panel = .services
         case "search": shell.present(.search)
         case "metronome": shell.present(.audio)
+        case "pitch": app.showUtility(.pitch)
         case "tools": shell.present(.tools)
         case "displayOptions": shell.showsDisplayOptions = true
         default:
             throw CommandError(
-                message: "openMenu needs one of scores|bookmarks|setlists|services|search|metronome|tools|displayOptions")
+                message: "openMenu needs one of scores|bookmarks|setlists|services|search|metronome|pitch|tools|displayOptions")
         }
     }
 
     private func dismissOverlays() {
-        app.shell.dismissMenu()
+        app.shell.dismissForReading(keepingDock: false)
         app.shell.showsDisplayOptions = false
         app.shell.sheet = nil
+        app.shell.panels.sharing = nil
         app.shell.panels.panel = nil
     }
 
@@ -325,7 +345,9 @@ final class RemoteRouter {
         let degrees = Double("\(argument ?? 0)") ?? 0
         var adjustments = reader.adjustments
         adjustments.angles[reader.physicalPage] = degrees == 0 ? nil : degrees
-        reader.setAdjustments(adjustments)
+        guard reader.commit(.crop(from: reader.adjustments, to: adjustments)) else {
+            throw CommandError(message: "Crop save failed")
+        }
     }
 
     /// Turns the current page by the given degrees and reports the correction the detector finds.
@@ -403,10 +425,14 @@ private extension Dictionary where Key == String, Value == Any {
 enum RemoteControl {
     private static var server: RemoteServer?
 
-    static func start(app: AppModel) {
+    static func start(windows: WindowSessions<AppModel>) {
         guard server == nil else { return }
-        let router = RemoteRouter(app: app)
-        let server = RemoteServer { await router.respond(to: $0) }
+        let server = RemoteServer { line in
+            guard let app = await windows.focused else {
+                return Data(#"{"ok":false,"error":"No focused window"}"#.utf8)
+            }
+            return await RemoteRouter(app: app).respond(to: line)
+        }
         server.start()
         self.server = server
         DebugLog.write("remote control listening on 7878")

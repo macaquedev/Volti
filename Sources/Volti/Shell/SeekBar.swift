@@ -4,17 +4,16 @@ struct SeekBar: View {
     private static let thumbDiameter: CGFloat = 27
     private static let barHeight: CGFloat = 44
 
+    @AppStorage("setting.fullWidthSeekBar") private var fullWidth = false
     let model: ReaderModel
-    let upNextTitle: String?
+    @Environment(ViewingSettings.self) private var settings
     @Environment(LibraryModel.self) private var library
     @Environment(ShellModel.self) private var shell
+    @AppStorage(ThemeTints.seekKey) private var seekTint = ThemeTints.defaultSeek
     @GestureState private var contact: (x: CGFloat, moved: Bool)?
 
     var body: some View {
         VStack(spacing: 6) {
-            if contact == nil, let upNextTitle {
-                bubble("Up next: \(upNextTitle)", weight: .regular)
-            }
             if model.pageCount > 1 {
                 GeometryReader { proxy in track(width: proxy.size.width) }
                     .frame(height: Self.barHeight)
@@ -34,27 +33,20 @@ struct SeekBar: View {
         .padding(.bottom, 2)
     }
 
-    private func bubble(_ text: String, weight: Font.Weight) -> some View {
-        Text(text)
-            .font(.footnote.weight(weight))
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .chromeCapsule()
-            .transition(.opacity)
-    }
-
     private func track(width: CGFloat) -> some View {
-        let layout = SeekBarLayout(width: width, pages: model.pageCount)
-        let diameter: CGFloat = layout.markers == layout.pages ? 4 : 3
+        let layout = SeekBarLayout(width: width, pages: model.pageCount, rightToLeft: settings.rightToLeft, fullWidth: fullWidth)
+        let diameter: CGFloat = layout.markers >= layout.pages ? 4 : 3
         let thumb = contact.map { layout.clamped($0.x) } ?? layout.thumbX(model.currentPage)
         return ZStack {
             ForEach(0..<layout.markers, id: \.self) { index in
                 Circle()
                     .fill(Theme.chrome.seekDot)
                     .frame(width: diameter, height: diameter)
+                    .opacity(layout.isMinor(index) ? 0.3 : 1)
                     .position(x: layout.markerX(index), y: Self.barHeight / 2)
             }
             Circle()
-                .fill(Theme.chrome.seekThumb)
+                .fill(ThemeTints.color(seekTint))
                 .shadow(color: Theme.shadow.opacity(0.25), radius: 3, y: 1)
                 .frame(width: Self.thumbDiameter, height: Self.thumbDiameter)
                 .position(x: thumb, y: Self.barHeight / 2)
@@ -64,7 +56,7 @@ struct SeekBar: View {
             if let contact, contact.moved {
                 let scrubPage = layout.page(at: contact.x)
                 let physical = model.renderer?.physical(of: scrubPage) ?? scrubPage
-                let label = library.bookmarks(for: model.score.id).label(at: physical)
+                let label = library.bookmarks(for: model.score.documentID).label(at: physical)
                 SeekPreview(score: model.score, page: model.numbering.label(scrubPage), physical: physical, bookmark: label)
                     .frame(width: min(width, 207))
                     .fixedSize(horizontal: false, vertical: true)
@@ -80,7 +72,7 @@ struct SeekBar: View {
                 }
                 .onEnded { value in
                     model.jump(layout.page(at: value.location.x))
-                    withAnimation(Motion.chrome) { shell.controlsVisible = false }
+                    shell.hideControlsAfterNavigation()
                 })
     }
 }
@@ -93,7 +85,7 @@ private struct SeekPreview: View {
 
     var body: some View {
         VStack(spacing: 6) {
-            PageThumbnail(score: score, page: physical, size: CGSize(width: 190, height: 248), revealOnPaper: true)
+            PageThumbnail(score: score, page: physical - score.documentOffset, size: CGSize(width: 190, height: 248), revealOnPaper: true)
                 .clipShape(RoundedRectangle(cornerRadius: 5))
             if let bookmark {
                 Text(bookmark).lineLimit(2).multilineTextAlignment(.center)

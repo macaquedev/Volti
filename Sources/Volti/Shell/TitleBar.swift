@@ -2,7 +2,7 @@ import SwiftUI
 
 enum TitleBarMetrics {
     static let height: CGFloat = 44
-    static let buttonWidth: CGFloat = 56
+    static let buttonWidth: CGFloat = 55
     static let capsuleSpacing: CGFloat = 14
     static let edgeInset: CGFloat = 10
     static let topInset: CGFloat = 0
@@ -11,40 +11,64 @@ enum TitleBarMetrics {
 }
 
 struct TitleBar: View {
+    @AppStorage(SettingsKeys.popUpMenus) private var popUpMenus = true
+    @AppStorage("setting.toolbar.leading") private var leadingTool: Tool = .services
+    @AppStorage("setting.toolbar.trailing") private var trailingTool: Tool = .annotate
+    @Environment(AppModel.self) private var app
+    @Environment(ShellModel.self) private var shell
+
     var body: some View {
-        HStack(spacing: TitleBarMetrics.capsuleSpacing) {
+        Group {
+            if app.isSecondaryWindow { SecondaryTitleBar() } else { primary }
+        }
+        .padding(.horizontal, TitleBarMetrics.edgeInset)
+        .padding(.top, TitleBarMetrics.topInset)
+    }
+
+    private var primary: some View {
+        let compact = shell.panels.windowWidth - shell.dockedWidth < 740
+        // Four 55 pt controls and two 4 pt insets retain the 228 pt capsule.
+        let inset: CGFloat = compact ? 3 : 4
+        return HStack(spacing: compact ? 12 : TitleBarMetrics.capsuleSpacing) {
             HStack(spacing: 0) {
-                ScoresButton()
-                MenuButton(menu: .bookmarks, symbol: "book", label: "Bookmarks", identifier: "toolbar.bookmarks") { BookmarksMenu() }
-                    .contextMenu { BookmarkShortcuts() }
-                MenuButton(menu: .setlists, symbol: SetlistsGlyph.symbol, label: "Setlists", identifier: "toolbar.setlists") { SetlistsMenu() }
-                    .contextMenu { SetlistShortcuts() }
-                ServicesButton()
+                ScoresButton(popUpMenus: popUpMenus)
+                MenuButton(menu: .bookmarks, symbol: "book", label: "Bookmarks", identifier: "toolbar.bookmarks")
+                    .titleBarPopUp(popUpMenus) { BookmarkShortcuts() }
+                MenuButton(menu: .setlists, symbol: SetlistsGlyph.symbol, label: "Setlists", identifier: "toolbar.setlists")
+                    .titleBarPopUp(popUpMenus) { SetlistShortcuts() }
+                if !compact { TitleToolButton(tool: $leadingTool, popUpMenus: popUpMenus) }
             }
-            .padding(.horizontal, 2)
+            .padding(.horizontal, inset)
             .chromeCapsule()
 
             CentreCapsule()
 
             HStack(spacing: 0) {
-                AnnotateButton()
-                MenuButton(menu: .search, symbol: "magnifyingglass", label: "Search", identifier: "toolbar.search") { SearchPanel() }
-                    .contextMenu { SearchShortcuts() }
+                if !compact { TitleToolButton(tool: $trailingTool, popUpMenus: popUpMenus) }
+                MenuButton(menu: .search, symbol: "magnifyingglass", label: "Search", identifier: "toolbar.search")
+                    .titleBarPopUp(popUpMenus) { SearchShortcuts() }
                 UtilityButton()
-                MenuButton(menu: .tools, symbol: "case", label: "Tools", identifier: "toolbar.tools") { ToolsMenu() }
-                    .contextMenu { ToolShortcuts() }
+                MenuButton(menu: .tools, symbol: "case", label: "Tools", identifier: "toolbar.tools")
+                    .titleBarPopUp(popUpMenus) { ToolShortcuts() }
             }
-            .padding(.horizontal, 2)
+            .padding(.horizontal, inset)
             .chromeCapsule()
         }
-        .padding(.horizontal, TitleBarMetrics.edgeInset)
-        .padding(.top, TitleBarMetrics.topInset)
+    }
+}
+
+private extension View {
+    // Remove the interaction when disabled so a hold can reach the ordinary button.
+    @ViewBuilder
+    func titleBarPopUp<Items: View>(_ enabled: Bool, @ViewBuilder items: @escaping () -> Items) -> some View {
+        if enabled { contextMenu(menuItems: items) }
+        else { self }
     }
 }
 
 private struct ChromeIcon: View {
     let symbol: String
-    var weight: Font.Weight = .regular
+    @AppStorage(IconWeight.key) private var iconWeight: IconWeight = .bold
 
     var body: some View {
         glyph
@@ -54,12 +78,17 @@ private struct ChromeIcon: View {
     }
 
     @ViewBuilder private var glyph: some View {
-        if symbol == SetlistsGlyph.symbol {
+        if symbol == "music.note" {
+            HalfNoteShape(weight: iconWeight)
+                .stroke(style: StrokeStyle(lineWidth: iconWeight.strokeWidth, lineCap: .round))
+                .frame(width: 13.5, height: 25)
+                .offset(x: -0.5)
+        } else if symbol == SetlistsGlyph.symbol {
             SetlistsGlyph()
-                .stroke(style: StrokeStyle(lineWidth: 2, lineCap: .round))
-                .frame(width: 22, height: 16)
+                .stroke(style: StrokeStyle(lineWidth: iconWeight.strokeWidth, lineCap: .round))
+                .frame(width: 24 - iconWeight.strokeWidth, height: iconWeight == .bold ? 16 : 15)
         } else {
-            Image(systemName: symbol).font(.system(size: TitleBarMetrics.iconSize, weight: weight))
+            Image(systemName: symbol).font(.system(size: TitleBarMetrics.iconSize, weight: iconWeight.weight))
         }
     }
 }
@@ -79,45 +108,34 @@ private struct SetlistsGlyph: Shape {
     }
 }
 
-private struct MenuButton<Content: View>: View {
+private struct MenuButton: View {
     let menu: ToolbarMenu
     let symbol: String
-    var weight: Font.Weight = .regular
     let label: String
     let identifier: String
-    @ViewBuilder let content: () -> Content
     @Environment(ShellModel.self) private var shell
 
     var body: some View {
-        Button { shell.menu = shell.menu == menu ? nil : menu } label: { ChromeIcon(symbol: symbol, weight: weight) }
+        Button { shell.toggleMenu(menu) } label: { ChromeIcon(symbol: symbol) }
             .buttonStyle(.plain)
             .accessibilityLabel(label)
             .accessibilityIdentifier(identifier)
-            .popover(isPresented: shell.isPresented(menu), arrowEdge: .top) {
-                content().menuPopoverSize()
-            }
     }
 }
 
 private struct ScoresButton: View {
+    let popUpMenus: Bool
     @Environment(ShellModel.self) private var shell
     @Environment(TabsModel.self) private var tabs
 
     var body: some View {
-        Button { shell.menu = shell.menu == .scores ? nil : .scores } label: {
-            HalfNoteShape()
-                .stroke(Theme.chrome.icon, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                .frame(width: 17, height: 25)
-                .frame(width: TitleBarMetrics.buttonWidth, height: TitleBarMetrics.height)
-                .contentShape(Rectangle())
+        Button { shell.toggleMenu(.scores) } label: {
+            ChromeIcon(symbol: "music.note")
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Scores")
         .accessibilityIdentifier("toolbar.scores")
-        .popover(isPresented: shell.isPresented(.scores), arrowEdge: .top) {
-            ScoresMenu().menuPopoverSize()
-        }
-        .contextMenu {
+        .titleBarPopUp(popUpMenus) {
             Section("Scores") {
                 Button("Go Back", systemImage: "arrow.uturn.backward") { tabs.goBack() }
                     .disabled(tabs.history.isEmpty)
@@ -137,14 +155,14 @@ private struct BookmarkShortcuts: View {
     var body: some View {
         Section("Bookmarks") {
             Button("New Bookmark", systemImage: "bookmark") {
-                guard let model = tabs.active else { return }
-                shell.dismissMenu()
-                shell.present(.bookmark(BookmarkDraft(score: model.score, pageCount: model.physicalPageCount, page: model.physicalPage)))
+                app.perform(.newBookmark)
             }
             .disabled(tabs.active == nil)
             Button(flagTitle, systemImage: "flag") {
                 guard let model = tabs.active else { return }
-                Task { await app.toggleFlag(on: model.score, page: model.physicalPage) }
+                Task { [score = model.score, page = model.physicalPage] in
+                    await app.toggleFlag(on: score, page: page)
+                }
             }
             .disabled(tabs.active == nil)
         }
@@ -162,10 +180,10 @@ private struct SetlistShortcuts: View {
 
     var body: some View {
         Section("Setlists") {
-            Button("Next Score", systemImage: "forward.end") { _ = tabs.active?.onFlip(.next, nil) }
-                .disabled(tabs.active?.nextInQueue == nil)
-            Button("Previous Score", systemImage: "backward.end") { _ = tabs.active?.onFlip(.previous, nil) }
-                .disabled(tabs.active?.previousInQueue == nil)
+            Button("Next Score", systemImage: "forward.end") { tabs.advance(.next) }
+                .disabled(!tabs.canAdvance(.next))
+            Button("Previous Score", systemImage: "backward.end") { tabs.advance(.previous) }
+                .disabled(!tabs.canAdvance(.previous))
         }
     }
 }
@@ -177,49 +195,58 @@ private struct SearchShortcuts: View {
     @Environment(TabsModel.self) private var tabs
 
     var body: some View {
-        let played = library.scores.filter { $0.lastOpenedAt != nil && $0.id != tabs.active?.score.id }
-            .sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) }
+        let played = library.scores.recentlyPlayed(excluding: tabs.active?.score.id)
         Section("Recently Played") {
-            ForEach(played.prefix(5)) { score in
+            ForEach(played) { score in
                 Button(score.title, systemImage: "doc") { app.open(score) }
             }
         }
     }
 }
 
-private struct ServicesButton: View {
+private struct TitleToolButton: View {
+    @Binding var tool: Tool
+    let popUpMenus: Bool
+    @Environment(AppModel.self) private var app
     @Environment(ShellModel.self) private var shell
+    @Environment(TabsModel.self) private var tabs
 
     var body: some View {
-        Button {
-            shell.dismissMenu()
-            shell.present(.services)
-        } label: { ChromeIcon(symbol: "cloud") }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Services")
-            .accessibilityIdentifier("toolbar.services")
-            .contextMenu {
+        Button(action: activate) {
+            ChromeIcon(symbol: tool == .annotate ? "scribble.variable" : tool.symbol)
+        }
+        .buttonStyle(.plain)
+        .disabled(tool.needsScore && tabs.active == nil)
+        .accessibilityLabel(tool.title)
+        .accessibilityIdentifier("toolbar.\(tool.rawValue)")
+        .contextMenu {
+            if popUpMenus && tool == .services {
                 Section("Cloud Storage") {
                     Button("Dropbox", systemImage: "shippingbox") { shell.present(.services) }
                     Button("Files", systemImage: "folder") { shell.showingImporter = true }
                 }
             }
+            Section("Tool") {
+                Menu("Customise", systemImage: "rectangle.2.swap") {
+                    ForEach(Tool.toolbarChoices) { choice in
+                        Button(choice.title, systemImage: choice.symbol) { tool = choice }
+                    }
+                }
+            }
+        }
     }
-}
 
-private struct AnnotateButton: View {
-    @Environment(TabsModel.self) private var tabs
-    @Environment(ShellModel.self) private var shell
-
-    var body: some View {
-        Button {
+    private func activate() {
+        switch tool {
+        case .annotate:
             shell.dismissMenu()
             tabs.active?.beginAnnotating()
-        } label: { ChromeIcon(symbol: "scribble.variable") }
-            .buttonStyle(.plain)
-            .disabled(tabs.active == nil)
-            .accessibilityLabel("Annotate")
-            .accessibilityIdentifier("toolbar.annotate")
+        case .services:
+            shell.dismissMenu()
+            shell.present(.services)
+        default:
+            runTool(tool, in: app)
+        }
     }
 }
 
@@ -228,7 +255,7 @@ private struct UtilityButton: View {
     @Environment(AudioToolsModel.self) private var audio
 
     var body: some View {
-        Button { shell.menu = shell.menu == .audio ? nil : .audio } label: { ChromeIcon(symbol: audio.utility.symbol) }
+        Button { shell.toggleMenu(.audio) } label: { ChromeIcon(symbol: audio.utility.symbol) }
             .buttonStyle(.plain)
             .accessibilityLabel(audio.utility.title)
             .accessibilityIdentifier("toolbar.metronome")
@@ -236,21 +263,11 @@ private struct UtilityButton: View {
 }
 
 private struct CentreCapsule: View {
-    @Environment(ShellModel.self) private var shell
     @Environment(TabsModel.self) private var tabs
 
     var body: some View {
         HStack(spacing: 0) {
-            Button { shell.showsDisplayOptions.toggle() } label: {
-                Image(systemName: "circle.grid.3x3.circle")
-                    .font(.system(size: 22, weight: .light))
-                    .foregroundStyle(Theme.chrome.icon)
-                    .frame(width: 44, height: TitleBarMetrics.height)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Display Options")
-            .accessibilityIdentifier("toolbar.displayOptions")
+            DisplayOptionsButton()
 
             if let placeholder = tabs.placeholderTitle {
                 Text(verbatim: "\(placeholder), p. 1 of 1")
@@ -265,13 +282,7 @@ private struct CentreCapsule: View {
                     .foregroundStyle(Theme.chrome.icon)
                     .frame(width: 44, height: TitleBarMetrics.height)
             } else if let model = tabs.active {
-                Text(verbatim: "\(model.title), \(model.pageRangeLabel)")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Theme.chrome.icon)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .minimumScaleFactor(0.85)
-                    .accessibilityIdentifier("toolbar.title")
+                ScoreTitle(model: model)
                 Spacer(minLength: 4)
                 TitleMenu(model: model)
             } else {
@@ -287,5 +298,92 @@ private struct CentreCapsule: View {
         .frame(maxWidth: .infinity)
         .chromeCapsule()
         .layoutPriority(1)
+    }
+}
+
+private struct DisplayOptionsButton: View {
+    var compact = false
+    @Environment(TabsModel.self) private var tabs
+    @Environment(ShellModel.self) private var shell
+
+    var body: some View {
+        Button { shell.showDisplayOptionsFromToolbar(compact: compact) } label: {
+            Image(systemName: "circle.grid.3x3.circle")
+                .font(.system(size: 22, weight: .light))
+                .foregroundStyle(Theme.chrome.icon)
+                .frame(width: 44, height: TitleBarMetrics.height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Display Options")
+        .accessibilityIdentifier("toolbar.displayOptions")
+        .disabled(shell.dockedWidth > 0)
+        .allowsHitTesting(tabs.placeholderTitle == nil)
+        .accessibilityHidden(tabs.placeholderTitle != nil)
+    }
+}
+
+private struct ScoreTitle: View {
+    let model: ReaderModel
+    var secondary = false
+    @Environment(ShellModel.self) private var shell
+
+    var body: some View {
+        Button { shell.showMetadata(for: [model.score]) } label: {
+            label
+                .offset(x: secondary ? 0 : -2)
+                .frame(height: TitleBarMetrics.height)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("toolbar.metadata")
+    }
+
+    private var label: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(verbatim: "\(model.title)\(secondary ? " " : ", ")\(model.pageRangeLabel)")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(Theme.chrome.icon)
+                .truncationMode(.middle)
+                .minimumScaleFactor(0.65)
+                .accessibilityIdentifier("toolbar.title")
+            if let composer = model.score.composer, !composer.isEmpty {
+                Text(verbatim: composer)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.chrome.secondaryText)
+                    .accessibilityIdentifier("toolbar.composer")
+            }
+        }
+        .lineLimit(1)
+    }
+}
+
+private struct SecondaryTitleBar: View {
+    @Environment(ShellModel.self) private var shell
+    @Environment(TabsModel.self) private var tabs
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Button { shell.present(shell.panels.librarySection) } label: {
+                Image(systemName: "sidebar.left")
+                    .font(.system(size: 22, weight: .light))
+                    .foregroundStyle(Theme.chrome.icon)
+                    .frame(width: 44, height: TitleBarMetrics.height)
+                    .chromeCapsule()
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("My Library")
+            .accessibilityIdentifier("toolbar.library")
+            if let model = tabs.active {
+                ScoreTitle(model: model, secondary: true)
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 12) {
+                if let model = tabs.active { TitleMenu(model: model) }
+                DisplayOptionsButton(compact: true)
+            }
+            .padding(.horizontal, 2)
+            .chromeCapsule()
+        }
     }
 }
