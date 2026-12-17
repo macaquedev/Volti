@@ -2,6 +2,27 @@ import Foundation
 import GRDB
 
 @MainActor
+private func checkBookmarkMatchSelection(_ score: Score) {
+    let draft = BookmarkDraft(score: score, pageCount: 4, page: 3)
+    draft.title = "Test"
+    draft.selectItem(true)
+    for page in [1, 1, 0] {
+        draft.fromText = "2"
+        draft.endField = "4"
+        draft.selectPage(page)
+        precondition(draft.startPage == page && draft.endPage == page && draft.previewPage == page)
+    }
+    draft.selectItem(false)
+    draft.selectPage(2)
+    precondition(!draft.isItem && draft.startPage == 2 && draft.endPage == nil && draft.previewPage == 2)
+    draft.selectItem(true)
+    draft.selectPage(-1)
+    draft.selectPage(4)
+    precondition(draft.fromText == "3" && draft.toText == "3" && draft.previewPage == 2)
+    precondition(draft.title == "Test" && draft.isValid && draft.existing == nil)
+}
+
+@MainActor
 func checkBookmarkSaves() async throws {
     try await checkOutlineImport()
     let score = Score(id: 1, filename: "Draft.pdf", title: "Draft", pageCount: 5, addedAt: .now,
@@ -44,6 +65,7 @@ func checkBookmarkSaves() async throws {
         }
     }
 
+    checkBookmarkMatchSelection(score)
     let draft = BookmarkDraft(score: score, pageCount: 5, page: 1)
     // fsJUBookFromPage → FromToPage → PageState → AgainItem.
     draft.title = "  Cue  "

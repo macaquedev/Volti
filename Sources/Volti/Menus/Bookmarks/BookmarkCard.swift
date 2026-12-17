@@ -76,11 +76,12 @@ final class BookmarkDraft: Identifiable {
         previewPage = page
     }
 
+    /// Picking a text occurrence starts a one-page range, even if To is hidden.
     func selectPage(_ page: Int) {
         guard (0..<pageCount).contains(page) else { return }
         previewPage = page
-        if let endPage, endPage == startPage || endPage < page { itemEnd = String(page + 1) }
         fromText = String(page + 1)
+        itemEnd = fromText
     }
 
     struct Issue {
@@ -144,9 +145,7 @@ final class BookmarkDraft: Identifiable {
                 let next = existing == nil ? min((end ?? start) + 1, pageCount - 1) : 0
                 existing = nil
                 title = ""
-                fromText = String(next + 1)
-                itemEnd = fromText
-                previewPage = next
+                selectPage(next)
             }
             onSuccess()
         }
@@ -155,7 +154,14 @@ final class BookmarkDraft: Identifiable {
 
 struct BookmarkCard: View {
     @AppStorage(SearchCategory.bookmarkTextKey) private var textSearch = false
-    @State private var matchingPages: [Int] = []
+    private struct Lookup: Equatable {
+        let draftID: UUID
+        let query: String
+        let source: PDFSource
+    }
+
+    @State private var result: (lookup: Lookup, rows: [DocumentMatch])?
+    @State private var choosing = false
     @State private var afterPlus = false
     @Bindable var draft: BookmarkDraft
     @Environment(AppModel.self) private var app
@@ -163,35 +169,38 @@ struct BookmarkCard: View {
     private enum Field { case title, from, to }
     @FocusState private var focus: Field?
 
+    private var lookup: Lookup? {
+        guard textSearch, draft.existing == nil, !draft.trimmedTitle.isEmpty else { return nil }
+        return Lookup(draftID: draft.id, query: draft.trimmedTitle, source: app.store.pdfSource(for: draft.score))
+    }
+
     var body: some View {
+        let request = lookup
+        let showing = choosing && request != nil && result?.lookup == request
         VStack(spacing: 0) {
-            CardHeader(title: draft.existing?.title ?? "New Bookmark", topInset: 10, horizontalInset: 10, height: 65) {
-                CircleIconButton(symbol: "xmark", label: "Cancel", iconSize: 22,
-                                 fill: Theme.panel.headerControl, action: shell.dismissPanel)
-                    .accessibilityIdentifier("menu.bookmark.cancel")
-            } trailing: {
-                CircleIconButton(symbol: "plus", label: "Save and Add Another",
-                                 iconSize: 22, tint: draft.isValid ? Theme.panel.primaryText : Theme.panel.disabledText,
+            CardHeader(title: showing ? "" : (draft.existing?.title ?? "New Bookmark"),
+                       topInset: 10, horizontalInset: 10, height: 65) {
+                CircleIconButton(symbol: "xmark", label: showing ? "Close" : "Cancel", iconSize: 22,
                                  fill: Theme.panel.headerControl) {
-                    save(addAnother: true)
+                    if showing { choosing = false } else { shell.dismissPanel() }
                 }
-                .disabled(!draft.isValid)
-                .background(Theme.panel.headerControl, in: Circle())
-                .accessibilityIdentifier("menu.bookmark.saveAndNew")
-                PillTextButton(title: "Save", isEnabled: draft.isValid, isProminent: true,
-                               disabledFill: Theme.panel.disabledAction) { save(addAnother: false) }
-                    .accessibilityIdentifier("menu.bookmark.save")
+                .accessibilityIdentifier(showing ? "menu.bookmark.matches.close" : "menu.bookmark.cancel")
+            } trailing: {
+                if !showing { saveButtons }
             }
-            kindPicker.padding(.top, 2)
-            fields.padding(.horizontal, 16).padding(.top, 10)
-            GeometryReader { geometry in
-                let height = max(0, min(300, geometry.size.height - 24, (geometry.size.width - 128) * 1.3))
-                if height > 0 {
-                    let bottom = min(50, max(0, geometry.size.height - height - 24))
-                    preview(size: CGSize(width: height * 23 / 30, height: height))
-                        .padding(.bottom, bottom)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+            if showing, let result {
+                List(result.rows) { match in
+                    SearchPageRow(match: match, query: result.lookup.query, current: false) {
+                        guard choosing, lookup == result.lookup else { return }
+                        draft.selectPage(match.page)
+                        choosing = false
+                    }
+                    .accessibilityIdentifier("menu.bookmark.match.\(match.id)")
                 }
+                .darkPanelList()
+                .padding(.horizontal, 32)
+            } else {
+                editor
             }
         }
         .disabled(draft.isSaving)
@@ -202,20 +211,52 @@ struct BookmarkCard: View {
             if active { focus = .title }
         }
         .onChange(of: draft.title) { if !draft.title.isEmpty { afterPlus = false } }
-        .task(id: draft.trimmedTitle) {
-            matchingPages = []
-            let query = draft.trimmedTitle
-            guard textSearch, !query.isEmpty, draft.existing == nil else { return }
-            try? await Task.sleep(for: .milliseconds(350))
+        .onChange(of: choosing) { _, active in
+            focus = active ? nil : .title
+        }
+        .task(id: request) {
             guard !Task.isCancelled else { return }
-            guard let results = try? await DocumentSearch.find(query, in: app.store.pdfSource(for: draft.score)),
-                  !Task.isCancelled else { return }
-            matchingPages = Set(results.map(\.page)).sorted()
+            result = nil
+            choosing = false
+            guard let request else { return }
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled,
+                  let rows = try? await DocumentSearch.find(request.query, in: request.source),
+                  !Task.isCancelled, request == lookup, !rows.isEmpty else { return }
+            result = (request, rows)
         }
         .task(id: draft.id) {
             try? await Task.sleep(for: .milliseconds(450))
-            guard !Task.isCancelled, focus == nil else { return }
+            guard !Task.isCancelled, !choosing, focus == nil else { return }
             focus = .title
+        }
+    }
+
+    @ViewBuilder private var saveButtons: some View {
+        CircleIconButton(symbol: "plus", label: "Save and Add Another",
+                         iconSize: 22, tint: draft.isValid ? Theme.panel.primaryText : Theme.panel.disabledText,
+                         fill: Theme.panel.headerControl) {
+            save(addAnother: true)
+        }
+        .disabled(!draft.isValid)
+        .background(Theme.panel.headerControl, in: Circle())
+        .accessibilityIdentifier("menu.bookmark.saveAndNew")
+        PillTextButton(title: "Save", isEnabled: draft.isValid, isProminent: true,
+                       disabledFill: Theme.panel.disabledAction) { save(addAnother: false) }
+            .accessibilityIdentifier("menu.bookmark.save")
+    }
+
+    @ViewBuilder private var editor: some View {
+        kindPicker.padding(.top, 2)
+        fields.padding(.horizontal, 16).padding(.top, 10)
+        GeometryReader { geometry in
+            let height = max(0, min(300, geometry.size.height - 24, (geometry.size.width - 128) * 1.3))
+            if height > 0 {
+                let bottom = min(50, max(0, geometry.size.height - height - 24))
+                preview(size: CGSize(width: height * 23 / 30, height: height))
+                    .padding(.bottom, bottom)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
     }
 
@@ -253,15 +294,20 @@ struct BookmarkCard: View {
         return VStack(alignment: .leading, spacing: 16) {
             HStack(alignment: .bottom, spacing: 8) {
                 labelled("Title:") {
-                    TextField("", text: $draft.title)
-                        .focused($focus, equals: .title)
-                        .font(.system(size: 15))
-                        .foregroundStyle(Theme.panel.primaryText)
-                        .padding(.horizontal, 6)
-                        .frame(height: 34)
-                        .background { fieldBackground }
-                        .overlay(alignment: .topTrailing) { errorDot(issue?.title == true && focus != .title && !afterPlus) }
-                        .accessibilityIdentifier("menu.bookmark.title")
+                    HStack(spacing: 4) {
+                        TextField("", text: $draft.title)
+                            .focused($focus, equals: .title)
+                            .font(.system(size: 15))
+                            .foregroundStyle(Theme.panel.primaryText)
+                            .accessibilityIdentifier("menu.bookmark.title")
+                        if let result, result.lookup == lookup {
+                            matchBadge(result.rows.count)
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .frame(height: 34)
+                    .background { fieldBackground }
+                    .overlay(alignment: .topTrailing) { errorDot(issue?.title == true && focus != .title && !afterPlus) }
                 }
                 labelled(draft.isItem ? "From:" : "Page:") {
                     pageField($draft.fromText, field: .from, invalid: issue?.from == true)
@@ -274,22 +320,30 @@ struct BookmarkCard: View {
                     .frame(width: 50)
                 }
             }
-            if !matchingPages.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack {
-                        ForEach(matchingPages, id: \.self) { page in
-                            Button("Page \(page + 1)") { draft.selectPage(page) }
-                                .buttonStyle(.bordered)
-                                .accessibilityIdentifier("menu.bookmark.match.\(page + 1)")
-                        }
-                    }
-                }
-                .frame(height: 40)
-            }
             Text(afterPlus ? " " : issue?.message ?? (draft.isItem ? Self.itemNote : Self.pageNote))
                 .font(.system(size: 15)).foregroundStyle(Theme.panel.primaryText)
                 .frame(minHeight: 36, alignment: .topLeading)
         }
+    }
+
+    private func matchBadge(_ count: Int) -> some View {
+        Button { choosing = true } label: {
+            HStack(spacing: 2) {
+                Image(systemName: "magnifyingglass").font(.system(size: 10, weight: .bold))
+                Text(count, format: .number).font(.system(size: 13, weight: .semibold))
+            }
+            .foregroundStyle(Theme.panel.sidebar)
+            .padding(.horizontal, 5)
+            .frame(minWidth: 30, minHeight: 20)
+            .background(Theme.panel.accent, in: RoundedRectangle(cornerRadius: 5))
+            .frame(height: 34)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .accessibilityLabel("Find in document")
+        .accessibilityValue(Text(count, format: .number))
+        .accessibilityIdentifier("menu.bookmark.matches")
     }
 
     private var fieldBackground: some View {
@@ -353,7 +407,7 @@ struct BookmarkCard: View {
         draft.save(in: app.collections, addAnother: addAnother) {
             guard case .bookmark(let current) = shell.panels.panel, current.id == draft.id else { return }
             if addAnother {
-                matchingPages = []
+                result = nil
                 afterPlus = true
             } else {
                 shell.dismissPanel()
