@@ -468,8 +468,8 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             view.layoutIfNeeded()
         } else if isEditing {
             editingPageDidAppear()
-        } else if leavingAfterTurn, let canvas, canvas.geometry != geometry(for: position).geometry {
-            // The paper may move back up even when the host frame stays the same.
+        } else if leavingAfterTurn || rules.isTwoUp, let canvas, canvas.geometry != geometry(for: position).geometry {
+            // A lone final sheet can change slot width without changing the page list or host frame.
             show(position, direction: nil)
         } else {
             refreshAnnotations()
