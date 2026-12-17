@@ -128,27 +128,25 @@ final class DropboxService {
     // MARK: Transfers
 
     func download(_ entries: [DropboxEntry], from account: DropboxAccount, policy: ConflictPolicy) {
-        guard let worker = worker(for: account) else { return }
-        transfers.launch { [self] in
-            for entry in entries.filter(\.isPDF) {
-                do { try await worker.download(entry, policy: policy) } catch {
-                    noteFailure(error, account: account)
-                    if error is CancellationError { break }
-                }
-            }
-            await reloadState()
+        launchManualBatch(entries, account: account) { worker, entry in
+            guard entry.isPDF else { return }
+            try await worker.download(entry, policy: policy)
         }
     }
 
     func upload(_ scores: [Score], to folder: String, account: DropboxAccount, overwriting: Set<String>) {
+        launchManualBatch(scores, account: account) { worker, score in
+            let policy: ConflictPolicy = overwriting.contains(score.filename) ? .overwrite : .duplicate
+            try await worker.upload(score, toFolder: folder, policy: policy)
+        }
+    }
+
+    private func launchManualBatch<Element>(_ items: [Element], account: DropboxAccount,
+                                            transfer: @escaping @MainActor (DropboxTransferWorker, Element) async throws -> Void) {
         guard let worker = worker(for: account) else { return }
         transfers.launch { [self] in
-            for score in scores {
-                let policy: ConflictPolicy = overwriting.contains(score.filename) ? .overwrite : .duplicate
-                do { try await worker.upload(score, toFolder: folder, policy: policy) } catch {
-                    noteFailure(error, account: account)
-                    if error is CancellationError { break }
-                }
+            await worker.runManualBatch(items, transfer: transfer) { error in
+                noteFailure(error, account: account)
             }
             await reloadState()
         }

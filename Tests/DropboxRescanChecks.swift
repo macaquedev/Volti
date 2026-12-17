@@ -62,6 +62,28 @@ struct DropboxClient: Sendable {
 }
 
 @MainActor
+private func checkManualBatches(_ worker: DropboxTransferWorker) async {
+    var events: [String] = []
+    await worker.runManualBatch([4, 2, 2, 3, 1, 5]) { _, item in
+        events.append(String(item))
+        if item == 4 { throw DropboxError.reauthRequired }
+        if item == 2 { throw URLError(.cancelled) }
+        if item == 1 { throw CancellationError() }
+    } onFailure: { error in
+        if case DropboxError.reauthRequired = error {
+            events.append("reauth")
+        } else if error is CancellationError {
+            events.append("stop")
+        } else {
+            precondition((error as? URLError)?.code == .cancelled)
+            events.append("url")
+        }
+    }
+    precondition(events == ["4", "reauth", "2", "url", "2", "url", "3", "1", "stop"])
+    print("PASS: ordered manual transfers report URL cancellation and continue until Swift cancellation")
+}
+
+@MainActor
 func checkDropboxRescans() async throws {
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
@@ -100,8 +122,9 @@ func checkDropboxRescans() async throws {
     try FileManager.default.removeItem(at: pending)
     let client = DropboxClient(entries: [entry("linked", "changed"), entry("renamed", "unlinked"), entry("new", "new")])
     let engine = DropboxSyncEngine(accountID: "A", client: client, store: store, center: TransferCenter())
-    let uploaded = try await DropboxTransferWorker(accountID: "A", client: client, store: store, center: TransferCenter())
-        .upload(stale, toFolder: "", policy: .duplicate)
+    let worker = DropboxTransferWorker(accountID: "A", client: client, store: store, center: TransferCenter())
+    await checkManualBatches(worker)
+    let uploaded = try await worker.upload(stale, toFolder: "", policy: .duplicate)
     precondition(!uploaded)
     let config = DropboxSyncConfig(accountID: "A", folderPath: "", folderDisplay: "/", includeSubfolders: false, uploadLocalImports: true)
     let counts = try await engine.syncFolder(config)

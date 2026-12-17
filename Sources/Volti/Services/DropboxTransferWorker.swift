@@ -63,4 +63,18 @@ struct DropboxTransferWorker: Sendable {
             throw error
         }
     }
+
+    @MainActor
+    func runManualBatch<Element>(_ items: [Element],
+                                 transfer: @MainActor (DropboxTransferWorker, Element) async throws -> Void,
+                                 onFailure: @MainActor (Error) -> Void) async {
+        for item in items {
+            do {
+                try await transfer(self, item)
+            } catch {
+                onFailure(error)
+                if error is CancellationError { break }
+            }
+        }
+    }
 }
