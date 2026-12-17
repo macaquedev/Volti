@@ -7,7 +7,7 @@ func checkIndexBrowser() throws {
     let nested = folder.appendingPathComponent("Nested.csv", isDirectory: true)
     try fm.createDirectory(at: nested, withIntermediateDirectories: true)
     defer { try? fm.removeItem(at: root) }
-    let browser = BookmarkIndexDirectory(directory: folder)
+    let browser = DelimitedFileDirectory(directory: folder)
     func create(_ name: String, in directory: URL, modified: TimeInterval = 0) throws -> DiskFile {
         let url = directory.appendingPathComponent(name)
         try Data("Row,1".utf8).write(to: url, options: .withoutOverwriting)
@@ -27,6 +27,11 @@ func checkIndexBrowser() throws {
     let pdf = try create("Book.pdf", in: folder)
     let hidden = try create(".Private.csv", in: folder)
     try fm.createSymbolicLink(at: folder.appendingPathComponent("Alias.csv"), withDestinationURL: external.url)
+    let flat = try browser.files()
+    precondition(flat.sorted(by: DelimitedFileDirectory.Sort.filename.precedes) == [old, newest, second, tenth])
+    precondition(flat.sorted(by: DelimitedFileDirectory.Sort.newest.precedes) == [newest, old, second, tenth])
+    let read = try browser.read(newest)
+    precondition(read.format == .tsv && read.data == Data("Row,1".utf8))
     let sections = try browser.list()
     precondition(sections.map(\.id) == ["#", "A"])
     precondition(sections.flatMap(\.files) == [newest, old, second, tenth])
@@ -34,7 +39,7 @@ func checkIndexBrowser() throws {
     let prefix = root.appendingPathComponent("Sandbox", isDirectory: true)
     try fm.createSymbolicLink(at: prefix, withDestinationURL: root)
     let alternate = prefix.appendingPathComponent("Documents", isDirectory: true)
-    let scoped = BookmarkIndexDirectory(directory: alternate)
+    let scoped = DelimitedFileDirectory(directory: alternate)
     let listed = try scoped.list().flatMap(\.files)
     precondition(listed.map(\.name) == [newest, old, second, tenth].map(\.name))
     for file in listed {
@@ -50,15 +55,17 @@ func checkIndexBrowser() throws {
 
     try fm.moveItem(at: old.url, to: root.appendingPathComponent("Original.csv"))
     let replacement = try create(old.name, in: folder)
+    mustFail { _ = try browser.read(old) }
     mustFail { try browser.validate(old) }
     mustFail { try browser.remove(old) }
     try browser.validate(replacement)
     try fm.removeItem(at: second.url)
     try fm.createSymbolicLink(at: second.url, withDestinationURL: external.url)
+    mustFail { _ = try browser.read(second) }
     mustFail { try browser.remove(second) }
     let link = root.appendingPathComponent("Alias", isDirectory: true)
     try fm.createSymbolicLink(at: link, withDestinationURL: folder)
-    let alias = BookmarkIndexDirectory(directory: link)
+    let alias = DelimitedFileDirectory(directory: link)
     mustFail { _ = try alias.list() }
     try browser.remove(newest)
     precondition(!fm.fileExists(atPath: newest.url.path))

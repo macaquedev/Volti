@@ -23,12 +23,12 @@ private struct BookmarkIndexes: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var editing = false
-    @State private var sections: [BookmarkIndexDirectory.Group] = []
+    @State private var sections: [DelimitedFileDirectory.Group] = []
     @State private var selected: DiskFile?
     @State private var failure: String?
 
     private var canDelete: Bool { editing && !Restrictions.preventsDeleting }
-    private var indexes: BookmarkIndexDirectory { BookmarkIndexDirectory(directory: app.store.documentsURL) }
+    private var indexes: DelimitedFileDirectory { DelimitedFileDirectory(directory: app.store.documentsURL) }
 
     var body: some View {
         CenteredCard(width: 936, height: 1302) {
@@ -149,7 +149,7 @@ private struct BookmarkIndexes: View {
             try indexes.remove(file)
             sections = sections.compactMap { group in
                 let remaining = group.files.filter { $0 != file }
-                return remaining.isEmpty ? nil : BookmarkIndexDirectory.Group(id: group.id, files: remaining)
+                return remaining.isEmpty ? nil : DelimitedFileDirectory.Group(id: group.id, files: remaining)
             }
         } catch { failure = error.localizedDescription }
     }

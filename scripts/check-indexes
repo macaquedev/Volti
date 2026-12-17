@@ -13,6 +13,6 @@ src=Sources/Volti
     echo 'struct Score { let title: String }'
 } >"$tmp/Models.swift"
 swiftc -whole-module-optimization -swift-version 6 "$tmp/Models.swift" "$src/Import/DelimitedText.swift" \
-    "$src/Library/SortKey.swift" "$src/Menus/Bookmarks/BookmarkIndex.swift" \
+    "$src/Import/DelimitedFileDirectory.swift" "$src/Library/SortKey.swift" "$src/Menus/Bookmarks/BookmarkIndex.swift" \
     Tests/IndexBrowserChecks.swift Tests/IndexChecks.swift -o "$tmp/check"
 "$tmp/check"

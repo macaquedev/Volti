@@ -69,7 +69,7 @@ struct BookmarkIndexEditor: View {
             defer { saving = false }
             do {
                 let entries = try index.entries(pageCount: document.pageCount, pageMetadata: choice)
-                try BookmarkIndexDirectory(directory: app.store.documentsURL).validate(file)
+                try DelimitedFileDirectory(directory: app.store.documentsURL).validate(file)
                 try await collections.importBookmarkRanges(entries, for: target)
                 close()
             } catch is BookmarkIndex.IncompatibleMetadata {

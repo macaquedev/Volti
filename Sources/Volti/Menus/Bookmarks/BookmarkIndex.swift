@@ -49,10 +49,9 @@ struct BookmarkIndex: Sendable {
     }
 
     @concurrent static func load(_ file: DiskFile) async throws -> BookmarkIndex {
-        let directory = BookmarkIndexDirectory(directory: file.url.deletingLastPathComponent())
-        let format = try directory.validate(file)
-        let text = try String(contentsOf: file.url, encoding: .utf8)
-        try directory.validate(file)
+        let directory = DelimitedFileDirectory(directory: file.url.deletingLastPathComponent())
+        let (format, data) = try directory.read(file)
+        guard let text = String(data: data, encoding: .utf8) else { throw CocoaError(.fileReadInapplicableStringEncoding) }
         let rows = format.parse(text)
         guard !rows.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
         return BookmarkIndex(rows: rows)
@@ -164,65 +163,16 @@ struct BookmarkIndex: Sendable {
     }
 }
 
-/// Only direct, visible index files in Documents belong to this browser.
-struct BookmarkIndexDirectory: Sendable {
-    let directory: URL
-
+extension DelimitedFileDirectory {
     struct Group: Identifiable, Sendable {
         let id: String
         let files: [DiskFile]
     }
 
-    private func checkDirectory() throws {
-        var info = stat()
-        guard directory.isFileURL, lstat(directory.path, &info) == 0,
-              info.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR) else {
-            throw CocoaError(.fileReadUnknown)
-        }
-    }
-
-    private func format(of url: URL) -> DelimitedText? {
-        let name = url.lastPathComponent
-        guard let format = DelimitedText(rawValue: url.pathExtension.lowercased()),
-              !name.hasPrefix("."), !name.contains("\\"), !name.contains("\0"),
-              url.absoluteURL == directory.appendingPathComponent(name, isDirectory: false).absoluteURL else { return nil }
-        return format
-    }
-
     func list() throws -> [Group] {
-        try checkDirectory()
-        let urls = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil,
-                                                              options: .skipsHiddenFiles)
-        // Enumeration can return another spelling of the sandbox path (/private/var vs /var).
-        // Use only each direct child's name and retain the trusted Documents URL for all checks.
-        let files = urls.compactMap { child -> DiskFile? in
-            let url = directory.appendingPathComponent(child.lastPathComponent, isDirectory: false)
-            guard format(of: url) != nil else { return nil }
-            return try? DiskFile(url: url)
-        }
-        let grouped = Dictionary(grouping: files) { SortKey.sectionLetter($0.name, ignoreArticles: false) }
+        let grouped = try Dictionary(grouping: files()) { SortKey.sectionLetter($0.name, ignoreArticles: false) }
         return grouped.keys.sorted().map { key in
-            let rows = grouped[key, default: []].sorted { lhs, rhs in
-                if lhs.modified != rhs.modified { return lhs.modified > rhs.modified }
-                let order = lhs.name.localizedStandardCompare(rhs.name)
-                return order == .orderedSame ? lhs.name < rhs.name : order == .orderedAscending
-            }
-            return Group(id: key, files: rows)
+            Group(id: key, files: grouped[key, default: []].sorted(by: Sort.newest.precedes))
         }
-    }
-
-    @discardableResult
-    func validate(_ file: DiskFile) throws -> DelimitedText {
-        try checkDirectory()
-        guard let format = format(of: file.url), try DiskFile(url: file.url) == file else {
-            throw CocoaError(.fileReadUnknown)
-        }
-        return format
-    }
-
-    func remove(_ file: DiskFile) throws {
-        try validate(file)
-        // Never recurse if a folder replaces a listed file.
-        guard unlink(file.url.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
 }
