@@ -149,7 +149,8 @@ struct MenuOverlay: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .trailing) {
-            Theme.annotationBar.hairline.frame(width: 0.5)
+            (tabs.tiledPreset == nil ? Theme.panel.hairline : Theme.annotationBar.hairline)
+                .frame(width: 0.5).offset(x: 0.5)
                 .ignoresSafeArea(.container, edges: .vertical)
                 .allowsHitTesting(false)
         }

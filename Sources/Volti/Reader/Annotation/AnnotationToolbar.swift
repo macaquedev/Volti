@@ -42,6 +42,7 @@ struct AnnotationToolbar: View {
         .annotationBarSurface()
         .offset(y: gripTranslation)
         .opacity(reader.pencilActivity.exit == .never ? 1 : 0)
+        .disabled(annotations.showsDiscardPrompt)
         .allowsHitTesting(reader.pencilActivity.exit == .never)
         .accessibilityHidden(reader.pencilActivity.exit != .never)
         .onChange(of: storedPresets, initial: true) { _, _ in

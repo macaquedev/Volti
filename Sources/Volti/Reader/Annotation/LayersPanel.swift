@@ -162,7 +162,6 @@ struct LayersPanel: View {
             .textCase(nil)
             .padding(.top, 4)
             .padding(.bottom, 4)
-            .frame(height: tiled ? 50 : nil, alignment: .bottom)
             .frame(maxWidth: .infinity, alignment: .leading)
             .listRowInsets(EdgeInsets(top: 0, leading: metrics.inset, bottom: 0, trailing: 0))
     }
