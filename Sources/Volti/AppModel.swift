@@ -180,7 +180,7 @@ final class AppModel {
                 services.windows.all.first { $0 !== self }?.report(error)
             }
         }
-        scoreImport.cancel()
+        scoreImport.disconnect()
         pendingAudioButton?.cancel()
         isActive = false
         services.update(self, active: false, disconnect: true)
@@ -340,7 +340,7 @@ final class AppModel {
         }
     }
 
-    private func invalidateNavigation() {
+    func invalidateNavigation() {
         navigationGeneration &+= 1
         pendingLink = nil
         resolvingLink = nil
@@ -356,14 +356,13 @@ final class AppModel {
         isActive && !disconnected && !restoringLibrary && !scoreImport.running && !blocksExternalNavigation
     }
 
-    func open(externalURL url: URL) async {
-        guard !disconnected, !restoringLibrary else { return }
+    func open(externalURL url: URL) {
+        guard !disconnected else { return }
         if url.isFileURL {
-            invalidateNavigation()
-            scoreImport.receive([url], in: self)
+            scoreImport.receive([url], in: self, source: .openIn)
             return
         }
-        guard let link = LibraryLink(url) else { return }
+        guard !restoringLibrary, let link = LibraryLink(url) else { return }
         invalidateNavigation()
         pendingLink = link
         resumePendingLink()

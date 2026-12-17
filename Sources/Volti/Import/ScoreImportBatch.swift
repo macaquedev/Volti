@@ -23,6 +23,13 @@ struct ScoreImportBatch: Sendable {
         let kind: Kind
         var title: String { url.deletingPathExtension().lastPathComponent }
 
+        var inPlace: DiskFile? = nil
+
+        func validatedPDF() throws -> URL {
+            if let inPlace, try DiskFile(url: url) != inPlace { throw CocoaError(.fileReadUnknown) }
+            return url
+        }
+
         func parseShare() async throws -> ForScoreShare {
             try Task.checkCancellation()
             let share = try ForScoreShare.parse(Data(contentsOf: url, options: .mappedIfSafe))
@@ -62,7 +69,7 @@ struct ScoreImportBatch: Sendable {
                 switch kind {
                 case .pdf:
                     if ScoreDestinations.isLibraryPDF(source, in: documents) {
-                        return Item(url: source, kind: kind)
+                        return Item(url: source, kind: kind, inPlace: file)
                     }
                 case .score, .setlist:
                     guard file.size <= ForScoreShare.maxBytes else { throw CocoaError(.fileReadTooLarge) }

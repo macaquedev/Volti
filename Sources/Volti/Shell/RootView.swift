@@ -230,12 +230,12 @@ struct RootView: View {
         @Bindable var shell = shell
         reader
         .disabled(app.restoringLibrary)
-        .onOpenURL { url in Task { await app.open(externalURL: url) } }
+        .onOpenURL { url in app.open(externalURL: url) }
         .scoreFileImporter(isPresented: $shell.showingImporter, app: app)
         .background { ImportPrompts(session: app.scoreImport).environment(\.colorScheme, interfaceScheme) }
         .dropDestination(for: URL.self) { urls, _ in
             guard ExternalDragDrop.isEnabled else { return false }
-            return app.scoreImport.receive(urls, in: app, dropped: true)
+            return app.scoreImport.receive(urls, in: app, source: .drop)
         }
         .sheet(item: $shell.sheet, onDismiss: { tabs.active?.reclaimKeyboardFocus() }) { sheet in
             ShellSheetContent(sheet: sheet)

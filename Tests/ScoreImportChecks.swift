@@ -7,6 +7,7 @@ enum TextDocumentConverter {
 }
 
 extension AppModel {
+    func invalidateNavigation() { navigationGeneration &+= 1 }
     var restoringLibrary: Bool { libraryAccess.restoring }
     var services: AppModel { self }
     var tabs: AppModel { self }
@@ -40,6 +41,7 @@ func checkScoreImport() async throws {
     try await checkImportQuestions(session, app: app, root: root)
     try await checkArchiveReimport(session, app: app, root: root)
     try await checkHiddenImports(session, app: app, root: root)
+    try await checkOpenInHandoffs(session, app: app, root: root)
 }
 
 private func checkImportStaging(root: URL, docs: URL) async throws {
@@ -123,7 +125,7 @@ private func checkDroppedFiles(_ session: ScoreImport, app: AppModel, root: URL)
     let original = try DiskFile(url: store.fileURL(for: app.original))
     let external = root.appendingPathComponent(clipboard.filename)
     try clipboard.data.write(to: external)
-    precondition(session.receive([external, external], in: app, dropped: true))
+    precondition(session.receive([external, external], in: app, source: .drop))
     precondition(!session.receive([external], in: app) && app.libraryAccess.importsInProgress == 1)
     try manager.removeItem(at: external)
     try await session.finish(in: app, expecting: [])
@@ -245,7 +247,7 @@ private func checkHiddenImports(_ session: ScoreImport, app: AppModel, root: URL
 
     // A skipped hidden entry used to fail registration of the entire first
     // group, leaving untracked files behind and blocking the following archive.
-    precondition(session.receive([normal, hidden, local, archive], in: app, dropped: true))
+    precondition(session.receive([normal, hidden, local, archive], in: app, source: .drop))
     try await session.finish(in: app, expecting: [])
     precondition(app.errorMessage == nil && app.opened?.filename == "A.pdf")
     let names = ["A.pdf", "A 2.pdf", "Part.2.PDF", "Encore.pdf"]
@@ -260,4 +262,47 @@ private func checkHiddenImports(_ session: ScoreImport, app: AppModel, root: URL
     precondition(store.uniqueDestination(for: "....pdf").lastPathComponent == "Score.pdf")
     precondition(GeneratedPDF.filename(named: ".\u{301}Prelude") == "Prelude.pdf")
     print("PASS: visible imports of leading-dot PDFs, collisions, local originals, following archive and reuse")
+}
+
+@MainActor
+private func checkOpenInHandoffs(_ session: ScoreImport, app: AppModel, root: URL) async throws {
+    let manager = FileManager.default
+    let docs = app.store.documentsURL
+    let names = ["Arrival.pdf", "Interlude.pdf", "Finale.pdf"]
+    let incoming = names.map { root.appendingPathComponent($0) }
+    let published = names.map { docs.appendingPathComponent($0) }
+    let expected = names.map { fixturePDF($0, pages: 1) }
+    app.opened = nil
+    // All three callbacks run before the first import task gets a turn.
+    for (url, data) in zip(incoming, expected) {
+        try data.write(to: url)
+        precondition(session.receive([url], in: app, source: .openIn))
+        try manager.removeItem(at: url)
+    }
+    precondition(app.libraryAccess.importsInProgress == 1)
+    try await session.finish(in: app, expecting: [])
+    let actual = try published.map { try Data(contentsOf: $0) }
+    precondition(actual == expected && app.opened?.filename == names.last && app.errorMessage == nil)
+
+    // A cancelled batch must not discard the next one or steal newer navigation.
+    app.opened = nil
+    precondition(session.receive([published[0]], in: app))
+    try expected[1].write(to: incoming[1])
+    precondition(session.receive([incoming[1]], in: app, source: .openIn))
+    try manager.removeItem(at: incoming[1])
+    app.invalidateNavigation()
+    session.cancel()
+    try await session.finish(in: app, expecting: [])
+    let duplicate = try Data(contentsOf: docs.appendingPathComponent("Interlude 2.pdf"))
+    precondition(duplicate == expected[1] && app.opened == nil && app.errorMessage == nil)
+
+    // An in-place PDF can be replaced under the same name before its turn.
+    precondition(session.receive([published[0]], in: app))
+    precondition(session.receive([published[2]], in: app, source: .openIn))
+    try expected[1].write(to: published[2], options: .atomic)
+    try await session.finish(in: app, expecting: [])
+    precondition(app.opened == nil && app.errorMessage != nil)
+    let replacement = try Data(contentsOf: published[2])
+    precondition(replacement == expected[1])
+    print("PASS: queued PDF handoffs, callback lifetime, cancellation, navigation and file replacement")
 }

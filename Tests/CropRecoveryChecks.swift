@@ -22,6 +22,7 @@ import GRDB
     let libraryAccess = LibraryAccess()
     var panel: Panel?
     var editingItems = false
+    var navigationGeneration: UInt64 = 0
     var errorMessage: String?
     var opened: Score?
     init(_ score: Score, store: ScoreStore) {
