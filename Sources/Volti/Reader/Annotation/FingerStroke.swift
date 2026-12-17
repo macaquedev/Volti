@@ -55,6 +55,16 @@ struct FingerStroke {
 
     mutating func finish() {
         guard let end = samples.last else { return }
+        if samples.count == 1 {
+            // A pair of coincident samples survives PDF export but PencilKit
+            // draws no pixels. Centre a subpixel segment on the tap instead.
+            let offset: CGFloat = 0.1
+            samples[0] = Sample(point: CGPoint(x: end.point.x - offset, y: end.point.y),
+                                time: end.time, diameter: width)
+            samples.append(Sample(point: CGPoint(x: end.point.x + offset, y: end.point.y),
+                                  time: end.time + 0.001, diameter: width))
+            return
+        }
         // Give a tap a round cap and bring the pen back to its resting
         // width at release without moving either endpoint.
         samples.append(Sample(point: end.point, time: end.time + 0.001, diameter: width))

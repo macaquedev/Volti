@@ -43,6 +43,8 @@ struct AnnotationToolChecks {
         dot.add(.zero, at: 0)
         dot.finish()
         precondition(dot.samples.map(\.diameter) == [dot.width, dot.width])
+        let dx = dot.samples[1].point.x - dot.samples[0].point.x
+        precondition(dx > 0 && dx * scale * 2 < 1 && dot.samples[0].point.x == -dot.samples[1].point.x)
         print("PASS: timed finger ink, speed limits, taps, release and repeated events")
     }
 
