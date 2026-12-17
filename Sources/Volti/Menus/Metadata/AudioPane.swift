@@ -1,4 +1,3 @@
-import MediaPlayer
 import SwiftUI
 
 struct AudioPaneActions: View {
@@ -91,15 +90,16 @@ struct AudioPane: View {
 
 private struct LinkedAudioRow: View {
     let track: ScoreTrack
-    @State private var title: String?
+    @State private var musicTitle = MusicTrackTitle.unavailable
     @State private var metadata: AudioFileItem?
 
     var body: some View {
         HStack(spacing: 16) {
-            TrackCover(track: track, side: 54, placeholder: Color(white: 0.97), fallback: metadata?.coverLabel)
+            TrackCover(track: track, side: 54, placeholder: Color(white: 0.97),
+                       fallback: metadata?.coverLabel, onMusicTitle: { musicTitle = $0 })
                 .clipShape(RoundedRectangle(cornerRadius: 3))
             VStack(alignment: .leading, spacing: 1) {
-                Text(title ?? track.displayName)
+                Text(musicTitle.value(for: track) ?? track.displayName)
                     .font(.system(size: 17))
                     .foregroundStyle(Theme.panel.primaryText)
                 if let subtitle = metadata?.artistAndAlbum, !subtitle.isEmpty {
@@ -113,12 +113,9 @@ private struct LinkedAudioRow: View {
             Spacer(minLength: 0)
         }
         .task(id: track) {
-            title = nil
             metadata = nil
-            if case .music(let id) = track {
-                let item = try? ScoreTrack.musicItem(id: id)
-                title = item?.title
-            } else if let item = await track.metadata(), !Task.isCancelled {
+            if case .music = track { return }
+            if let item = await track.metadata(), !Task.isCancelled {
                 metadata = item
             }
         }

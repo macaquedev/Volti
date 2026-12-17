@@ -19,9 +19,55 @@ struct AudioFileItem: Identifiable, Hashable, Sendable {
     }
 }
 
+// Stand-ins for the metadata cover lookup. No Music library or authorization.
+struct UIImage { let size: CGSize }
+struct StubArtwork {
+    func image(at size: CGSize) -> UIImage? { UIImage(size: size) }
+}
+
+@MainActor
+final class MPMediaItem {
+    var titleReads = 0
+    var title: String? {
+        titleReads += 1
+        return "Etude"
+    }
+    var artwork: StubArtwork? = StubArtwork()
+}
+
 @main
 enum AudioFilesPickerChecks {
+    @MainActor
+    static func checkMusicCover() {
+        let size = CGSize(width: 108, height: 108)
+        let item = MPMediaItem()
+        var ids: [UInt64] = []
+        var title = MusicTrackTitle.unavailable
+        let lookup: @MainActor (UInt64) throws -> MPMediaItem = { id in
+            ids.append(id)
+            guard id == 74 else { throw CocoaError(.fileReadNoPermission) }
+            return item
+        }
+        let cover = loadMusicCover(id: 74, size: size, onTitle: { title = $0 }, lookup: lookup)
+        precondition(ids == [74] && cover?.size == size && item.titleReads == 1)
+        precondition(title.value(for: .music(74)) == "Etude")
+        precondition(title.value(for: .music(75)) == nil && title.value(for: .file("a")) == nil)
+
+        let missing = loadMusicCover(id: 75, size: size, onTitle: { title = $0 }, lookup: lookup)
+        guard case .unavailable = title else { fatalError("Stale Music title") }
+        precondition(ids == [74, 75] && missing == nil)
+
+        let standalone = loadMusicCover(id: 74, size: size, onTitle: nil, lookup: lookup)
+        precondition(standalone?.size == size && item.titleReads == 1)
+        item.artwork = nil
+        let bare = loadMusicCover(id: 74, size: size, onTitle: { title = $0 }, lookup: lookup)
+        precondition(bare == nil && title.value(for: .music(74)) == "Etude")
+        precondition(ids == [74, 75, 74, 74])
+    }
+
+    @MainActor
     static func main() throws {
+        checkMusicCover()
         let first = AudioFileItem("01 Adagio.m4a", artist: "Study", album: "Duet")
         let last = AudioFileItem("02 Pulse.m4a", artist: "Study", album: "Duet")
         let other = AudioFileItem("03 Andante.mp3", artist: "Solo", album: "Duet")

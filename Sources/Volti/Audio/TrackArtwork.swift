@@ -1,6 +1,30 @@
 import MediaPlayer
 import SwiftUI
 
+enum MusicTrackTitle {
+    case unavailable
+    case resolved(id: UInt64, title: String?)
+
+    func value(for track: ScoreTrack) -> String? {
+        guard case let .resolved(id, title) = self, track == .music(id) else { return nil }
+        return title
+    }
+}
+
+/// The metadata row consumes the title from the cover's lookup, including failures.
+/// Reader covers have no title consumer and only read artwork.
+@MainActor
+func loadMusicCover(id: UInt64, size: CGSize, onTitle: ((MusicTrackTitle) -> Void)?,
+                    lookup: @MainActor (UInt64) throws -> MPMediaItem) -> UIImage? {
+    guard !Task.isCancelled else { return nil }
+    guard let item = try? lookup(id) else {
+        onTitle?(.unavailable)
+        return nil
+    }
+    onTitle?(.resolved(id: id, title: item.title))
+    return item.artwork?.image(at: size)
+}
+
 struct TrackArtwork: View {
     let tracks: [ScoreTrack]
     @Binding var selection: Int
@@ -66,6 +90,7 @@ struct TrackCover: View {
     let side: CGFloat
     let placeholder: Color
     var fallback: (album: String, artist: String)? = nil
+    var onMusicTitle: ((MusicTrackTitle) -> Void)? = nil
     @Environment(\.displayScale) private var scale
     @State private var loaded: (track: ScoreTrack, image: UIImage)?
 
@@ -95,8 +120,8 @@ struct TrackCover: View {
                 let size = CGSize(width: pixels, height: pixels)
                 let image: UIImage?
                 if case .music(let id) = track {
-                    let item = try? ScoreTrack.musicItem(id: id)
-                    image = item?.artwork?.image(at: size)
+                    image = loadMusicCover(id: id, size: size, onTitle: onMusicTitle,
+                                           lookup: ScoreTrack.musicItem(id:))
                 } else {
                     guard let data = await track.artwork(), !Task.isCancelled else { return }
                     image = await UIImage(data: data)?.byPreparingThumbnail(ofSize: size)
