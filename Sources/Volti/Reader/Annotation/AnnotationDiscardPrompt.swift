@@ -26,7 +26,6 @@ struct AnnotationDiscardPrompt: View {
                 Spacer(minLength: 0)
                 PromptChoiceButton(title: "Keep Working", action: keepWorking)
                     .accessibilityIdentifier("annotation.keep")
-                    .keyboardShortcut(.cancelAction)
                 PromptChoiceButton(title: "Do Not Save", destructive: true) {
                     if annotations.finishEditing(saving: false) && remember {
                         UserDefaults.standard.set(true, forKey: Self.preference)
