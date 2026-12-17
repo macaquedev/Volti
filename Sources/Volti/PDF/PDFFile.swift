@@ -269,7 +269,11 @@ final class PDFFile {
         if length < 0 || length > bytes.count - start || !endsStream(at: start + length) {
             guard let end = PDFLexer(bytes: bytes).find(Array("endstream".utf8), from: start) else { throw PDFError("unterminated stream") }
             length = end - start
-            while length > 0, PDFLexer.isWhitespace(bytes[start + length - 1]) { length -= 1 }
+            // A compressed stream can end with a whitespace checksum byte.
+            // Let zlib locate the end before discarding delimiter whitespace.
+            if security != nil || dictionary["Filter"] == nil {
+                while length > 0, PDFLexer.isWhitespace(bytes[start + length - 1]) { length -= 1 }
+            }
         }
         var data = Data(bytes[start..<start + length])
         if let security, dictionary["Type"]?.name != "XRef", header.number != encryptionNumber {
@@ -442,42 +446,16 @@ struct PDFPageGeometry: Sendable, Equatable {
 
 enum PDFFlate {
     static func inflate(_ data: [UInt8]) throws -> [UInt8] {
-        guard data.count >= 2 else { return [] }
+        guard data.count >= 2 else { throw PDFError("truncated Flate stream") }
+        // Some legacy writers omit the zlib wrapper. Never retry a recognized
+        // zlib stream as raw DEFLATE if its Adler-32 validation fails.
         let hasHeader = data[0] & 0x0F == 8 && (UInt16(data[0]) << 8 | UInt16(data[1])) % 31 == 0
-        return try Inflate.run(data, from: hasHeader ? 2 : 0, to: data.count, expectedSize: 1 << 28)
+        return try Deflate.decode(data, format: hasHeader ? .zlib : .raw, limit: 1 << 28,
+                                  allowingTrailing: PDFLexer.isWhitespace)
     }
 
-    /// A valid zlib stream of stored blocks, for builds without a compressor.
-    static func stored(_ data: Data) -> Data {
-        var output = Data([0x78, 0x01])
-        var index = data.startIndex
-        repeat {
-            let length = min(65_535, data.endIndex - index)
-            let isFinal = index + length == data.endIndex
-            output.append(isFinal ? 1 : 0)
-            output.append(contentsOf: [UInt8(length & 0xFF), UInt8(length >> 8), UInt8(~length & 0xFF), UInt8((~length >> 8) & 0xFF)])
-            output.append(data[index..<index + length])
-            index += length
-        } while index < data.endIndex
-        output.append(contentsOf: adler32BigEndian(data))
-        return output
-    }
-
-    static func adler32BigEndian(_ data: Data) -> [UInt8] {
-        var a: UInt32 = 1, b: UInt32 = 0
-        var index = data.startIndex
-        while index < data.endIndex {
-            let end = min(index + 5552, data.endIndex)
-            for byte in data[index..<end] {
-                a += UInt32(byte)
-                b += a
-            }
-            a %= 65_521
-            b %= 65_521
-            index = end
-        }
-        let value = b << 16 | a
-        return [UInt8(value >> 24), UInt8((value >> 16) & 0xFF), UInt8((value >> 8) & 0xFF), UInt8(value & 0xFF)]
+    static func compress(_ data: Data) -> Data? {
+        try? Deflate.encode(data, format: .zlib)
     }
 }
 

@@ -33,4 +33,6 @@ if [[ "$(uname -s)" == Darwin ]]; then cp Sources/Volti/Storage/FileHash.swift "
 cp Sources/Volti/Library/LibraryLink.swift Tests/LibraryLinkChecks.swift "$src/"
 cp Tests/{DropboxRescanChecks,ScoreCopyChecks,RearrangementChecks,TrashChecks,ImportLayerChecks}.swift "$src/"
 cp Tests/RescanChecks.swift "$src/main.swift"
-swift run --package-path "$host" -j 4 Checks
+flags=()
+if [[ $(uname -s) == Linux ]]; then flags=(-Xswiftc -I -Xswiftc "$PWD/scripts/linux-zlib"); fi
+swift run --package-path "$host" -j 4 "${flags[@]}" Checks

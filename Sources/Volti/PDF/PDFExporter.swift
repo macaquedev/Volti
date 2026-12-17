@@ -1,4 +1,3 @@
-import Compression
 import Foundation
 @preconcurrency import PDFKit
 import PencilKit
@@ -90,7 +89,7 @@ extension ScoreStore {
             export.fixedSizePages = output.placeholderPages
             let file = try PDFFile(bytes: [UInt8](data))
             guard try file.pages().count == pageCount else { throw PDFError("The page count changed. Reopen the score.") }
-            data.append(try PDFAnnotationWriter.update(for: file, export: export, compress: PDFAnnotationExport.deflate))
+            data.append(try PDFAnnotationWriter.update(for: file, export: export, compress: PDFFlate.compress))
         }
         try Task.checkCancellation()
         return try ExportedPDF(data: data, title: title, pageCount: pageCount, annotationCount: export.annotations.count)
@@ -172,24 +171,5 @@ private extension PDFAnnotationExport {
             }
         }
         return export
-    }
-
-    /// zlib-wrapped deflate, as `/FlateDecode` expects.
-    static func deflate(_ data: Data) -> Data? {
-        guard !data.isEmpty else { return nil }
-        let capacity = data.count + 1024
-        var output = Data(count: capacity)
-        let written = output.withUnsafeMutableBytes { destination in
-            data.withUnsafeBytes { source in
-                compression_encode_buffer(
-                    destination.bindMemory(to: UInt8.self).baseAddress!, capacity,
-                    source.bindMemory(to: UInt8.self).baseAddress!, data.count, nil, COMPRESSION_ZLIB)
-            }
-        }
-        guard written > 0 else { return nil }
-        var result = Data([0x78, 0x9C])
-        result.append(output.prefix(written))
-        result.append(contentsOf: PDFFlate.adler32BigEndian(data))
-        return result
     }
 }

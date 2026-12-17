@@ -3,6 +3,7 @@ import Foundation
 @main
 enum ShareImportChecks {
     static func main() throws {
+        try gzipMembers()
         let filename = "No. 1 & 2.pdf"
         let title = "Etude \"α\" & C♯ 𝄞"
         let pdf = Data("%PDF-1.7\n%fixture\n%%EOF".utf8)
@@ -131,6 +132,46 @@ enum ShareImportChecks {
         }
         print("PASS: editable, compatible, included and single shares, round trips, malformed records and budgets")
         if let prefix = CommandLine.arguments.dropFirst().first { try references(prefix) }
+    }
+
+    private static func gzipMembers() throws {
+        // Independent RFC 1952 fixture with extra field, name, comment and
+        // header CRC. The little-endian trailer is CRC 0xcbf43926, length 9.
+        let digits = Data("123456789".utf8)
+        let member = Data([31,139,8,30,0,0,0,0,0,3,2,0,42,99,116,101,115,116,0,110,111,116,101,0,210,81,
+                           51,52,50,54,49,53,51,183,176,4,0,38,57,244,203,9,0,0,0])
+        let decoded = try Gzip.decompress((Data([0]) + member).dropFirst(), limit: 9)
+        precondition(decoded == digits)
+        let encoded = try Gzip.compress(digits)
+        precondition(encoded.suffix(8) == member.suffix(8))
+        for index in [3, 24, 26, member.count - 8, member.count - 4] {
+            var bad = member
+            bad[index] ^= 0x80
+            try rejects { try Gzip.decompress(bad) }
+        }
+        for bad in [Data(), member.dropLast(), member + Data([0]), member + member] {
+            try rejects { try Gzip.decompress(bad) }
+        }
+        for size in [0, 65_535, 65_536, 65_537, 160_000] {
+            let plain = Data(repeating: 42, count: size)
+            let compressed = try Gzip.compress(plain)
+            let output = try Gzip.decompress(compressed, limit: size)
+            precondition(output == plain)
+            try rejects { try Gzip.decompress(compressed, limit: size - 1) }
+            if size > 0 {
+                // A forged ISIZE must never allow expansion past the limit.
+                let forged = compressed.dropLast(4) + Data([1, 0, 0, 0])
+                try rejects { try Gzip.decompress(forged, limit: 1) }
+            }
+        }
+        var nested = member
+        for _ in 1..<4 { nested = try Gzip.compress(nested) }
+        let header = String(format: "<--4SBV02-->%016d%016dtest.4se", 8, nested.count)
+        let backup = try ForScoreBackup(data: Data(header.utf8) + nested)
+        let payload = try backup.payload(of: backup.entries[0])
+        precondition(payload == digits)
+        try rejects { try Gzip.decompressFully(Gzip.compress(nested)) }
+        print("PASS: nested backup, gzip optional fields, CRC, size, truncation, trailing bytes and expansion limits")
     }
 
     private static func rejects<T>(line: UInt = #line, _ parse: () throws -> T) throws {

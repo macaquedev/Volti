@@ -12,7 +12,7 @@ struct PDFExportChecks {
         return PDFAnnotationDraft(
             subtype: .ink, name: "volti:7:\(page):ink", layerID: 7, page: page,
             bounds: CGRect(x: 90, y: y - 10, width: 220, height: 20),
-            appearance: PDFAppearanceDraft(content: Data(path.utf8)),
+            appearance: PDFAppearanceDraft(content: Data(path.utf8) + Data(repeating: 32, count: 300)),
             colour: rgb, inkList: [points], lineWidth: 10)
     }
 
@@ -46,7 +46,25 @@ struct PDFExportChecks {
         }
     }
 
+    static func checkFlate() throws {
+        let digits = Array("123456789".utf8)
+        // zlib with big-endian Adler-32 0x091e01de, plus legacy raw DEFLATE.
+        let fixture: [UInt8] = [120,156,51,52,50,54,49,53,51,183,176,4,0,9,30,1,222]
+        let raw = Array(fixture.dropFirst(2).dropLast(4))
+        for stream in [fixture, raw, fixture + [13, 10]] {
+            let decoded = try PDFFlate.inflate(stream)
+            precondition(decoded == digits)
+        }
+        let compressed = PDFFlate.compress(Data(digits))
+        precondition(compressed?.suffix(4) == Data(fixture.suffix(4)))
+        for bad in [[], [1], Array(fixture.dropLast()), Array(fixture.dropLast()) + [0],
+                    fixture + [42], Array(raw.dropLast()), raw + [42]] {
+            precondition((try? PDFFlate.inflate(bad)) == nil)
+        }
+    }
+
     static func main() throws {
+        try checkFlate()
         checkEditablePaths()
         let input = URL(fileURLWithPath: CommandLine.arguments[1])
         let output = URL(fileURLWithPath: CommandLine.arguments[2])
@@ -70,10 +88,14 @@ struct PDFExportChecks {
         export.annotations.append(PDFAnnotationDraft(
             subtype: .stamp, name: "volti:7:0:stamp", layerID: 7, page: 0,
             bounds: CGRect(x: 140, y: 500, width: 50, height: 50),
-            appearance: PDFAppearanceDraft(content: Data("0 0.5 0 rg 140 500 50 50 re f".utf8)),
+            appearance: PDFAppearanceDraft(
+                content: Data("50 0 0 50 140 500 cm /Cue Do".utf8),
+                images: ["Cue": PDFImageDraft(width: 16, height: 16,
+                    rgb: Data(Array(repeating: [UInt8(0), 128, 0], count: 256).joined()),
+                    alpha: nil)]),
             contents: "Cue", stampName: "Approved"))
 
-        let delta = try PDFAnnotationWriter.update(for: file, export: export, compress: { _ in nil })
+        let delta = try PDFAnnotationWriter.update(for: file, export: export, compress: PDFFlate.compress)
         precondition(!delta.isEmpty && Data(file.bytes) == bytes)
         try (bytes + delta).write(to: output, options: .withoutOverwriting)
         let reopened = try PDFFile(url: output)
@@ -84,7 +106,7 @@ struct PDFExportChecks {
         precondition(reopened.catalog[PDFAnnotationWriter.markerKey]?.integer == previous + export.annotations.count)
         export.annotations[0].page = pages.count
         do {
-            _ = try PDFAnnotationWriter.update(for: file, export: export, compress: { _ in nil })
+            _ = try PDFAnnotationWriter.update(for: file, export: export, compress: PDFFlate.compress)
             preconditionFailure("Out-of-range page was silently accepted")
         } catch is PDFError {}
         let untouched = try Data(contentsOf: input)

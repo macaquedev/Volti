@@ -55,13 +55,11 @@ def score_fields(path):
 def check(tmp, reference=None):
     root = Path(__file__).resolve().parents[1]
     src = root / "Sources/Volti"
-    if sys.platform.startswith("linux"):
-        (tmp / "module.modulemap").write_text('module zlib [system] { header "/usr/include/zlib.h" export * link "z" }')
     sources = [src / "Import" / (name + ".swift") for name in ("Gzip", "Gzip+Encode", "Inflate", "BinaryPlist", "ForScoreMetadata")]
     sources.append(src / "Storage/MusicalKey.swift")
     binary = tmp / "check"
     sources += [src / "Collections" / (name + ".swift") for name in ("SetlistExport", "ForScoreFile")]
-    subprocess.run(["swiftc", "-I", tmp, *sources,
+    subprocess.run([root / "scripts/swiftc-zlib", *sources,
                     root / "Tests/SetlistExportChecks.swift", "-o", binary], check=True)
     args = [binary, tmp]
     if reference:

@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Apple's SDK provides the module. Linux supplies only zlib.h and libz.
+set -euo pipefail
+if [[ $(uname -s) != Linux ]]; then exec swiftc "$@"; fi
+exec swiftc -I "$(dirname "$0")/linux-zlib" "$@"

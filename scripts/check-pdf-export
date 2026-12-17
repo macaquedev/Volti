@@ -16,8 +16,8 @@ def build(binary, test="PDFExportChecks.swift", extra=()):
     files = [SWIFT / f"PDF/PDF{name}.swift" for name in
              ("AnnotationWriter", "ExportLayout", "File", "Lexer", "Object", "PageAssembly", "Security", "Update")]
     files += [SWIFT / name for name in ("Reader/PageNumbering.swift", "Reader/Annotation/AnnotationSpace.swift",
-                                        "Import/BinaryPlist.swift", "Import/Inflate.swift")]
-    subprocess.run(["swiftc", *files, *extra, ROOT / "Tests" / test, "-o", binary], check=True)
+                                        "Import/Inflate.swift")]
+    subprocess.run([ROOT / "scripts/swiftc-zlib", *files, *extra, ROOT / "Tests" / test, "-o", binary], check=True)
 
 
 def fixture(path):
@@ -102,6 +102,7 @@ def check_geometry(doc):
         assert len(ink) == 2
         pixels = page.get_pixmap()
         for a, y, rgb in zip(ink, (100, 200), ((1, 0, 0), (0, 0, 1))):
+            assert doc.xref_get_key(a.xref, "AP/N/Filter") == ("name", "/FlateDecode")
             assert len(a.vertices) == 1 and len(a.vertices[0]) == 3
             for point, x in zip(a.vertices[0], (100, 200, 300)):
                 shown = pdf.Point(point) * page.rotation_matrix
@@ -117,6 +118,9 @@ def check_geometry(doc):
     assert layers[text.get_oc()]["name"] == "Directions"
     stamp = page.load_annot("volti:7:0:stamp")
     assert stamp.type[1] == "Stamp" and stamp.info["content"] == "Cue" and stamp.info["name"] == "Approved"
+    image = int(doc.xref_get_key(stamp.xref, "AP/N/Resources/XObject/Cue")[1].split()[0])
+    assert doc.xref_get_key(image, "Filter") == ("name", "/FlateDecode")
+    assert doc.xref_stream(image) == bytes([0, 128, 0]) * 256
     return [a.info["id"] for a in page.annots() if a.type[1] == "Ink" and layers[a.get_oc()]["name"] == "Fresh ink"]
 
 

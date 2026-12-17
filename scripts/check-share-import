@@ -4,10 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-if [[ $(uname -s) == Linux ]]; then
-    echo 'module zlib [system] { header "/usr/include/zlib.h" export * link "z" }' >"$tmp/module.modulemap"
-fi
-swiftc -swift-version 6 -I "$tmp" \
+scripts/swiftc-zlib -swift-version 6 \
     Sources/Volti/Storage/MusicalKey.swift \
     Sources/Volti/Import/{BinaryPlist,ForScoreBackup,ForScoreMetadata,ForScoreShare,Gzip,Gzip+Encode,Inflate}.swift \
     Sources/Volti/Collections/{ForScoreFile,SetlistExport}.swift Tests/ShareImportChecks.swift -o "$tmp/check"
