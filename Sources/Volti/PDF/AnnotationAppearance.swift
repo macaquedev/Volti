@@ -69,7 +69,8 @@ enum AnnotationAppearance {
             }
         }
         if let primary = inkDraft(stroke, layerID: layerID, page: page, id: id, scale: scale,
-                                  clip: clip, rule: rule, ranges: ranges,
+                                  clip: clip, rule: rule, components: edges.isEmpty ? parts : [],
+                                  ranges: ranges,
                                   edgeSamples: ranges.isEmpty ? samples : nil) {
             drafts.insert(primary, at: 0)
         }
@@ -78,7 +79,7 @@ enum AnnotationAppearance {
 
     private static func inkDraft(
         _ stroke: PKStroke, layerID: Int64, page: Int, id: String, scale: CGFloat,
-        clip: CGPath?, rule: CGPathFillRule = .winding,
+        clip: CGPath?, rule: CGPathFillRule = .winding, components: [CGPath] = [],
         ranges: [ClosedRange<CGFloat>], edgeSamples: [InkSample]?
     ) -> PDFAnnotationDraft? {
         let full = CGFloat.zero...CGFloat(stroke.path.count - 1)
@@ -147,19 +148,22 @@ enum AnnotationAppearance {
             paths = notch.paths.map { ($0, notch.width) }
         } else {
             width = widthSum / CGFloat(count)
-            paths = spans.map { span in
-                var line: (points: [CGPoint], width: CGFloat)?
-                if spans.count == 1, let clip {
-                    line = PDFInkEdge.clippedLine(span.samples) { normal in
-                        guard let box = aligned(clip, normal: normal)?.boundingBoxOfPath,
+            let lines = clip.flatMap { clip in
+                PDFInkEdge.clippedLines(spans.map(\.samples)) { normal in
+                    let masks = spans.count == 1 ? [clip] : components
+                    guard masks.count == spans.count else { return [] }
+                    return masks.compactMap { mask in
+                        guard let box = aligned(mask, normal: normal)?.boundingBoxOfPath,
                               !box.isEmpty else { return nil }
                         return box.minY...box.maxY
                     }
                 }
-                return PDFAnnotationDraft.editablePath(line?.points ?? span.samples.map(\.location),
-                                                       trimStart: span.range.lowerBound > 0,
-                                                       trimEnd: span.range.upperBound < full.upperBound,
-                                                       width: line?.width ?? width)
+            }
+            paths = spans.enumerated().map { index, span in
+                PDFAnnotationDraft.editablePath(lines?.paths[index] ?? span.samples.map(\.location),
+                                                trimStart: span.range.lowerBound > 0,
+                                                trimEnd: span.range.upperBound < full.upperBound,
+                                                width: lines?.width ?? width)
             }
         }
         // All subpaths in an InkList share one border. A short tail must

@@ -42,6 +42,7 @@ struct PDFInkComponentChecks {
         precondition(dots.map(\.width) == [4, 4])
         precondition(dots.flatMap(\.paths) == [[CGPoint(x: 106, y: 100)], [CGPoint(x: 100, y: 106)]])
         checkClippedLine()
+        checkSplitBand()
         checkNotchedLine()
         checkProjectedSegments()
         checkIsolatedFragments()
@@ -142,26 +143,51 @@ struct PDFInkComponentChecks {
         print("PASS notched ink, shared width, cap clearances, winding, rotation and conservative fallback")
     }
 
+    static func checkSplitBand() {
+        let spans: [[PDFInkEdge.Sample]] = [120...200, 260...340].map { range in
+            range.map { (CGPoint(x: $0, y: 100), 16) }
+        }
+        let band = PDFInkEdge.clippedLines(spans) { _ in [96...110, 96...110] }
+        precondition(band?.width == 12, "Split spans should retain the shaved border")
+        precondition(band?.paths == spans.map { $0.map { CGPoint(x: $0.location.x, y: 102) } })
+        let vertical: [[PDFInkEdge.Sample]] = spans.map { $0.map { (CGPoint(x: -$0.location.y, y: $0.location.x), $0.width) } }
+        let rotated = PDFInkEdge.clippedLines(vertical) { _ in [96...110, 96...110] }
+        precondition(rotated?.paths == band?.paths.map { $0.map { CGPoint(x: -$0.y, y: $0.x) } })
+
+        // A union bounding box alone cannot identify different cuts.
+        precondition(PDFInkEdge.clippedLines(spans) { _ in [96...110] } == nil)
+        precondition(PDFInkEdge.clippedLines(spans) { _ in [96...110, 97...110] } == nil)
+        precondition(PDFInkEdge.clippedLines(spans) { _ in [96...110, 96...106] } == nil)
+        precondition(PDFInkEdge.clippedLines(spans) { _ in [92...110, 92...110] } == nil)
+        var changed = spans
+        changed[1] = changed[1].map { (CGPoint(x: $0.location.x, y: 101), 16) }
+        precondition(PDFInkEdge.clippedLines(changed) { _ in [96...110, 96...110] } == nil)
+        changed[1] = spans[1].map { ($0.location, 14) }
+        precondition(PDFInkEdge.clippedLines(changed) { _ in [96...110, 96...110] } == nil)
+        changed[1] = Array(spans[1].prefix(3))
+        precondition(PDFInkEdge.clippedLines(changed) { _ in [96...110, 96...110] } == nil)
+    }
+
     static func checkClippedLine() {
         let samples: [PDFInkEdge.Sample] = (0...200).map { (CGPoint(x: CGFloat($0), y: 100), 16) }
-        let line = PDFInkEdge.clippedLine(samples) { n in
+        let line = PDFInkEdge.clippedLines([samples]) { n in
             precondition(n == CGPoint(x: 0, y: 1))
-            return 96...110
+            return [96...110]
         }
         precondition(line?.width == 12)
-        precondition(line?.points.first == CGPoint(x: 0, y: 102))
-        precondition(line?.points.last == CGPoint(x: 200, y: 102))
-        let reversed = PDFInkEdge.clippedLine(samples.reversed()) { _ in -110 ... -96 }
-        precondition(reversed?.points.last == line?.points.first && reversed?.width == line?.width)
+        precondition(line?.paths[0].first == CGPoint(x: 0, y: 102))
+        precondition(line?.paths[0].last == CGPoint(x: 200, y: 102))
+        let reversed = PDFInkEdge.clippedLines([samples.reversed()]) { _ in [-110 ... -96] }
+        precondition(reversed?.paths[0].last == line?.paths[0].first && reversed?.width == line?.width)
         let diagonal: [PDFInkEdge.Sample] = [(.zero, 20), (CGPoint(x: 30, y: 40), 20)]
-        let shifted = PDFInkEdge.clippedLine(diagonal) { _ in -5...12 }
-        precondition(shifted?.points.first == CGPoint(x: -2, y: 1.5) && shifted?.width == 15)
-        precondition(PDFInkEdge.clippedLine(samples) { _ in 90...110 } == nil)
-        precondition(PDFInkEdge.clippedLine(samples) { _ in 92...97 } == nil)
+        let shifted = PDFInkEdge.clippedLines([diagonal]) { _ in [-5...12] }
+        precondition(shifted?.paths[0].first == CGPoint(x: -2, y: 1.5) && shifted?.width == 15)
+        precondition(PDFInkEdge.clippedLines([samples]) { _ in [90...110] } == nil)
+        precondition(PDFInkEdge.clippedLines([samples]) { _ in [92...97] } == nil)
         var irregular = samples
         irregular[1].width = 10
-        precondition(PDFInkEdge.clippedLine(irregular) { _ in 96...110 } == nil)
+        precondition(PDFInkEdge.clippedLines([irregular]) { _ in [96...110] } == nil)
         irregular[1] = (CGPoint(x: 1, y: 99), 16)
-        precondition(PDFInkEdge.clippedLine(irregular) { _ in 96...110 } == nil)
+        precondition(PDFInkEdge.clippedLines([irregular]) { _ in [96...110] } == nil)
     }
 }

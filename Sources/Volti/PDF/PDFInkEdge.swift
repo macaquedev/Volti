@@ -113,25 +113,39 @@ struct PDFInkEdge {
         ], width: width)
     }
 
-    /// A straight line can keep its centreline while losing a strip along
-    /// one side. Fit the editable border to the remaining nib. Project the
-    /// entire mask so a local notch never narrows a full-width line.
-    static func clippedLine(
-        _ samples: [Sample], maskExtent: (CGPoint) -> ClosedRange<CGFloat>?
-    ) -> (points: [CGPoint], width: CGFloat)? {
-        guard let first = samples.first, let normal = straightNormal(samples) else { return nil }
-        let centre = first.location.x * normal.x + first.location.y * normal.y
+    /// Fit the editable border to a shaved straight line. Project the
+    /// entire mask for one span so a local notch never narrows the line.
+    /// Split spans must share one centreline and matching mask bands.
+    static func clippedLines(
+        _ spans: [[Sample]], maskExtents: (CGPoint) -> [ClosedRange<CGFloat>]
+    ) -> Self? {
+        guard (1...8).contains(spans.count), let first = spans[0].first,
+              let normal = straightNormal(spans[0]) else { return nil }
+        func project(_ p: CGPoint) -> CGFloat { p.x * normal.x + p.y * normal.y }
+        let centre = project(first.location)
         let tolerance: CGFloat = 0.01
-        guard let extent = maskExtent(normal), extent.contains(centre) else { return nil }
+        let bands = maskExtents(normal)
+        guard bands.count == spans.count, let extent = bands.first, extent.contains(centre) else { return nil }
+        for other in bands.dropFirst() {
+            guard abs(other.lowerBound - extent.lowerBound) <= tolerance,
+                  abs(other.upperBound - extent.upperBound) <= tolerance else { return nil }
+        }
+        for span in spans.dropFirst() {
+            guard straightNormal(span) != nil, span.allSatisfy({
+                abs($0.width - first.width) <= tolerance && abs(project($0.location) - centre) <= tolerance
+            }) else { return nil }
+        }
         let low = max(centre - first.width / 2, extent.lowerBound)
         let high = min(centre + first.width / 2, extent.upperBound)
         let width = high - low
         guard width > tolerance, width < first.width - tolerance else { return nil }
         let offset = (low + high) / 2 - centre
-        let points = samples.map {
-            CGPoint(x: $0.location.x + normal.x * offset, y: $0.location.y + normal.y * offset)
+        let paths = spans.map { span in
+            span.map {
+                CGPoint(x: $0.location.x + normal.x * offset, y: $0.location.y + normal.y * offset)
+            }
         }
-        return (points, width)
+        return Self(paths: paths, width: width)
     }
 
     /// Only used if the normal sweep missed the entire mask. The minimum
