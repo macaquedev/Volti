@@ -377,14 +377,6 @@ struct RecordTool: View {
     @State private var working = false
 
     private var currentScore: Score? { library.score(id: tabs.active?.score.id) }
-    private var recordings: [DiskFile] {
-        let linked = Set(currentScore?.audioTracks ?? [])
-        return recorder.recordings.filter { file in
-            let track = ScoreTrack.file(file.name)
-            guard linked.contains(track) || references?.contains(track) == false else { return false }
-            return query.isEmpty || file.recordingTitle.localizedStandardContains(query)
-        }
-    }
 
     @Environment(ShellModel.self) private var shell
     @State private var showingList = false
@@ -486,7 +478,12 @@ struct RecordTool: View {
     }
 
     private var list: some View {
-        let visible = recordings
+        let linkedNames = currentScore?.linkedPrivateAudioNames ?? []
+        let visible = recorder.recordings.filter { file in
+            let track = ScoreTrack.file(file.name)
+            guard linkedNames.contains(file.name) || references?.contains(track) == false else { return false }
+            return query.isEmpty || file.recordingTitle.localizedStandardContains(query)
+        }
         return VStack(spacing: 0) {
             CardHeader(title: "Recordings", topInset: 10, horizontalInset: 10, height: 64) {
                 EmptyView()
@@ -511,14 +508,14 @@ struct RecordTool: View {
                     if editing {
                         selectionRow(file)
                     } else {
-                        row(file)
+                        row(file, linked: linkedNames.contains(file.name))
                     }
                 }
             }
             .darkPanelList()
             .contentMargins(.bottom, editing ? 64 : 0, for: .scrollContent)
         }
-        .overlay(alignment: .bottomTrailing) { if editing { actions(visible) } }
+        .overlay(alignment: .bottomTrailing) { if editing { actions(visible, linkedNames: linkedNames) } }
         .background { if let file = renaming { renamePrompt(file) } }
         .disabled(working || app.restoringLibrary)
         .onChange(of: currentScore?.id) { marked.removeAll() }
@@ -544,11 +541,11 @@ struct RecordTool: View {
         .panelListRow(insetLeading: 16, selected: selected)
     }
 
-    private func actions(_ visible: [DiskFile]) -> some View {
+    private func actions(_ visible: [DiskFile], linkedNames: Set<String>) -> some View {
         // A replacement at the same URL must not inherit the previous selection.
         let chosen = visible.filter { marked[$0.url] == $0 }
         let single = chosen.count == 1 ? chosen.first : nil
-        let linked = single.map { currentScore?.audioTracks.contains(.file($0.name)) == true } ?? false
+        let linked = single.map { linkedNames.contains($0.name) } ?? false
         let unlinked = single.map { references?.contains(.file($0.name)) == false } ?? false
         return HStack(spacing: 12) {
             HStack(spacing: 12) {
@@ -670,10 +667,9 @@ struct RecordTool: View {
         }
     }
 
-    private func row(_ file: DiskFile) -> some View {
+    private func row(_ file: DiskFile, linked: Bool) -> some View {
         let isPlaying = playing == file && player.isPlaying
         let name = file.name
-        let linked = currentScore?.audioTracks.contains(.file(name)) == true
         return HStack(spacing: 14) {
             Button {
                 player.stop()

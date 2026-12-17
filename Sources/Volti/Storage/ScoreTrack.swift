@@ -76,6 +76,14 @@ extension Array where Element == ScoreTrack {
 }
 
 extension Score {
+    /// The recordings list matches the full private filename, including its generated prefix.
+    var linkedPrivateAudioNames: Set<String> {
+        Set(audioTracks.compactMap { track -> String? in
+            guard case .file(let name) = track else { return nil }
+            return name
+        })
+    }
+
     var audioTracks: [ScoreTrack] {
         get { (try? ScoreTrack.decode(audioData)) ?? [] }
         set {

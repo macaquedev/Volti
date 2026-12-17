@@ -1,7 +1,15 @@
 import Foundation
 
 enum SettingsKeys { static let ignoreArticles = "ignoreArticles" }
-struct Score { var title: String; var audioData: Data? }
+struct Score {
+    var title: String
+    var stored: Data?
+    var onRead: () -> Void = {}
+    var audioData: Data? {
+        get { onRead(); return stored }
+        set { stored = newValue }
+    }
+}
 
 struct AudioFileItem: Identifiable, Hashable, Sendable {
     let id: ScoreTrack
@@ -65,8 +73,24 @@ enum AudioFilesPickerChecks {
         precondition(ids == [74, 75, 74, 74])
     }
 
+    static func checkRecordingLinks() {
+        var reads = 0
+        var score = Score(title: "Practice", onRead: { reads += 1 })
+        let name = "12345678-Recording 1.m4a"
+        score.audioTracks = [.file(name), .document("Recording 2.m4a"), .music(74)]
+        let linked = score.linkedPrivateAudioNames
+        precondition(linked == [name])
+        precondition(!linked.contains(name.uppercased()) && !linked.contains("Recording 1.m4a"))
+        precondition(reads == 1)
+        score.audioTracks = [.file("Recording 2.m4a")]
+        precondition(score.linkedPrivateAudioNames == ["Recording 2.m4a"] && reads == 2)
+        score.audioData = Data([0xFF])
+        precondition(score.linkedPrivateAudioNames.isEmpty && reads == 3)
+    }
+
     @MainActor
     static func main() throws {
+        checkRecordingLinks()
         checkMusicCover()
         let first = AudioFileItem("01 Adagio.m4a", artist: "Study", album: "Duet")
         let last = AudioFileItem("02 Pulse.m4a", artist: "Study", album: "Duet")
