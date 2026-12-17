@@ -25,6 +25,7 @@ enum StatusBarChecks {
             precondition(scheme(panel: .settings(.root)) == panels)
             precondition(scheme(.tools, panel: .settings(.root)) == panels)
             precondition(scheme(.scores) == nil && scheme() == .light)
+            precondition(scheme(.search) == panels)
             // System dark after Tools closes must not inherit the light reader's clock.
             for panel in [ShellPanel.backups, .libraries, .services, .filters, .metadata(scoreIDs: [1], tab: .properties),
                           .tool(.notes), .tool(.dashboard)] {
@@ -103,6 +104,10 @@ enum StatusBarChecks {
             menus.show(.tools, docked: true)
             precondition(!needsBacking(.dark))
         }
+        menus.show(.search, docked: false)
+        precondition(needsBacking(.dark, docked: false) && needsBacking(.dark, dimmed: true))
+        precondition(!needsBacking(.light) && !needsBacking(.dark, panel: .settings(.root)))
+        precondition(!needsBacking(.dark, sharing: true) && !needsBacking(.dark, displayOptions: true))
         print("PASS: exposed status indicators with Best Fit, hidden controls and docked menus")
     }
 

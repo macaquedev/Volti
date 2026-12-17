@@ -116,8 +116,9 @@ extension Theme {
     static func needsStatusBackdrop(scheme: ColorScheme, menu: ToolbarMenu?, docked: Bool,
                                     dimmed: Bool, panel: ShellPanel?, sharing: Bool, displayOptions: Bool) -> Bool {
         if case .services? = panel { return false }
-        return scheme == .dark && docked && menu?.isSidebar == true &&
-            !dimmed && !sharing && !displayOptions && panel?.dimsBackdrop != true
+        guard scheme == .dark, !sharing, !displayOptions, panel?.dimsBackdrop != true else { return false }
+        // Search changes the clock before the rising sheet reaches the status bar.
+        return menu == .search || (docked && menu?.isSidebar == true && !dimmed)
     }
 
     /// UIKit derives the status glyphs from the presentation scheme. Follow the
@@ -132,6 +133,7 @@ extension Theme {
         if let editorScheme = panel?.editorScheme { return editorScheme }
         if case .services? = panel { return panelScheme ?? systemScheme }
         if sharing || panel?.dimsBackdrop == true { return panelScheme ?? systemScheme }
+        if menu == .search { return panelScheme ?? systemScheme }
         if menu != nil && menu != .audio { return panelScheme }
         if let annotations, annotations.isEditing {
             if annotations.showsLayers { return panelScheme ?? systemScheme }
