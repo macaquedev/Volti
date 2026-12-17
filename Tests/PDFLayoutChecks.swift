@@ -110,6 +110,11 @@ struct PDFLayoutChecks {
         let zoom = PDFValue.real(1.75)
         let shared = PDFValue.reference(seed.add(.array([rotated, xyz, .integer(115), .integer(507), zoom])))
         let action = PDFValue.reference(seed.add(.dictionary(PDFDictionary(["S": .name("GoTo"), "D": shared]))))
+        let fit = PDFValue.name("FitR")
+        let box: [PDFValue] = [.integer(100), .integer(760), .integer(200), .integer(850)]
+        let rectangle = PDFValue.array([target, fit] + box)
+        let region = PDFValue.reference(seed.add(rectangle))
+        let jump = PDFValue.reference(seed.add(.dictionary(PDFDictionary(["S": .name("GoTo"), "D": region]))))
         let links: [PDFDictionary] = [
             PDFDictionary(["Dest": .array([target, xyz, .integer(100), .integer(850), .null])]),
             PDFDictionary(["A": action]),
@@ -120,12 +125,20 @@ struct PDFLayoutChecks {
             PDFDictionary(["A": .dictionary(PDFDictionary([
                 "S": .name("GoToR"), "F": .text("other.pdf"), "D": .array([.integer(0), xyz, .integer(0), .null, zoom])
             ]))]),
+            PDFDictionary(["A": .dictionary(PDFDictionary([
+                "S": .name("GoToR"), "F": .text("other.pdf"), "D": .array([.integer(4), fit] + box)
+            ]))]),
+            PDFDictionary(["Dest": .array([target, fit, box[0], box[1], box[2]])]),
+            PDFDictionary(["Dest": .array([target, fit, box[0], box[1], box[2], .null])]),
+            PDFDictionary(["Dest": .array([target, fit, box[0], box[1], .name("Bad"), box[3]])]),
+            PDFDictionary(["Dest": .array([target, fit, box[2], box[1], box[0], box[3]])]),
             PDFDictionary(["Dest": .text("Chorus")]),
             PDFDictionary(["Dest": .array([target, xyz, .integer(100), .integer(850)])]),
             PDFDictionary(["Dest": .array([target, .name("Fit")])]),
             PDFDictionary(["Dest": .array([target, xyz, .integer(0), .integer(1), .integer(-1)])]),
         ]
-        let annotations = links.map { fields -> PDFValue in
+        let regions = [PDFDictionary(["Dest": rectangle]), PDFDictionary(["A": jump]), PDFDictionary(["Dest": region])]
+        let annotations = (links + regions).map { fields -> PDFValue in
             var link = fields
             link["Subtype"] = .name("Link")
             link["Rect"] = .rect(CGRect(x: 20, y: 100, width: 30, height: 10))
@@ -136,6 +149,7 @@ struct PDFLayoutChecks {
         seed.replace(source.reference, with: .dictionary(page))
         let bytes = file.bytes + seed.serialized(file: file, baseLength: file.bytes.count, trailer: PDFDictionary())
         let input = try PDFFile(bytes: Array(bytes))
+        var failures: [String] = []
         for mode in [PDFExportAspect.standard, .original] {
             let delta = try PDFAnnotationWriter.update(for: input, export: PDFAnnotationExport(aspect: mode), compress: { _ in nil })
             let output = try PDFFile(bytes: Array(bytes + delta))
@@ -157,6 +171,21 @@ struct PDFLayoutChecks {
             precondition(result[1]["A"]?.reference != nil && changed?.reference != nil)
             precondition(output.resolve(shared) == input.resolve(shared) && output.resolve(action) == input.resolve(action))
             for i in 4..<links.count { precondition(output.resolve(annotations[i]) == input.resolve(annotations[i])) }
+
+            // The 400 × 950 target scales by 800/950. Standard adds a 138 pt left inset.
+            let inset = standard ? 138.0 : 0
+            let expected = [84.2105 + inset, 640, 168.4211 + inset, 715.7895]
+            for link in result.dropFirst(links.count) {
+                let entry = link["Dest"] ?? output.resolve(link["A"]).dictionary?["D"]
+                let values = output.resolve(entry).array!
+                precondition(values.count == 6 && values[0] == target && values[1] == fit)
+                let actual = values.dropFirst(2).compactMap(\.double)
+                if actual.count != 4 || !zip(actual, expected).allSatisfy({ abs($0 - $1) < 0.001 }) {
+                    failures.append("\(mode) FitR \(actual) expected \(expected)")
+                }
+            }
+            precondition(output.resolve(region) == rectangle && output.resolve(jump) == input.resolve(jump))
         }
+        precondition(failures.isEmpty, failures.joined(separator: "\n"))
     }
 }

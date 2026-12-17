@@ -80,7 +80,7 @@ struct PDFExportLayout {
         return PDFPageEntry(reference: page.reference, dictionary: dictionary, geometry: drawing)
     }
 
-    /// Explicit local XYZ coordinates use the target's default user space.
+    /// Explicit local XYZ and FitR coordinates use the target's default user space.
     /// The content matrix already accounts for the retained page rotation.
     private static func placeDestination(
         in link: inout PDFDictionary, file: PDFFile, layouts: [PDFReference: PDFExportLayout], update: inout PDFUpdate
@@ -90,24 +90,35 @@ struct PDFExportLayout {
             original.reference == nil ? value : .reference(update.add(value))
         }
         func placed(_ destination: PDFValue) -> PDFValue? {
-            guard var values = file.resolve(destination).array, values.count == 5,
-                  let page = values[0].reference, let target = layouts[page],
-                  file.resolve(values[1]).name == "XYZ" else { return nil }
+            guard var values = file.resolve(destination).array, values.count >= 2,
+                  let page = values[0].reference, let target = layouts[page] else { return nil }
             // Never reinterpret a missing reference as an explicit null.
             func operand(_ value: PDFValue) -> PDFValue? {
                 guard let ref = value.reference else { return value }
                 return try? file.fetch(ref).value
             }
-            guard let zoom = operand(values[4]) else { return nil }
-            if zoom != .null {
-                guard let value = zoom.double, value.isFinite, value >= 0 else { return nil }
+            let coordinates: ClosedRange<Int>
+            switch file.resolve(values[1]).name {
+            case "XYZ" where values.count == 5:
+                guard let zoom = operand(values[4]) else { return nil }
+                if zoom != .null {
+                    guard let value = zoom.double, value.isFinite, value >= 0 else { return nil }
+                }
+                coordinates = 2...3
+            case "FitR" where values.count == 6:
+                // Unlike XYZ, FitR requires all four edges of a nonempty rectangle.
+                guard let left = operand(values[2])?.double, let bottom = operand(values[3])?.double,
+                      let right = operand(values[4])?.double, let top = operand(values[5])?.double,
+                      left < right, bottom < top else { return nil }
+                coordinates = 2...5
+            default: return nil
             }
             var changed = false
-            for index in 2...3 {
+            for index in coordinates {
                 guard let coordinate = operand(values[index]) else { return nil }
                 if coordinate == .null { continue }
                 guard let number = coordinate.double else { return nil }
-                let moved = number * target.scale + (index == 2 ? target.dx : target.dy)
+                let moved = number * target.scale + (index.isMultiple(of: 2) ? target.dx : target.dy)
                 guard moved.isFinite else { return nil }
                 if moved != number {
                     values[index] = .number(moved)
