@@ -31,6 +31,7 @@ struct SetlistItem: Equatable {
     var setlistID: Int64
     let scoreID: Int64?
     var placeholder: String?
+    var placeholderTitle: String? { placeholder }
     var position = 0
 }
 
@@ -49,6 +50,39 @@ enum SortKey {
         calls += 1
         return ReferenceSortKey.ordered(scores, ignoreArticles: ignoreArticles)
     }
+}
+
+private func checkPickerAdditions() {
+    let a = Score(id: 1, title: "A"), b = Score(id: 2, title: "B")
+    let repeated = SetlistItem(setlistID: 10, scoreID: 1)
+    let cue = SetlistItem(setlistID: 10, scoreID: nil, placeholder: "Cue")
+    let original = [repeated, repeated, cue].map(DraftItem.init)
+    var draft = original
+    var selected: UUID? = draft[1].id
+    func add(_ scores: [Score]) {
+        DraftItem.add(scores, in: 10, to: &draft, replacing: &selected)
+    }
+
+    add([b, a])
+    precondition(draft.map(\.scoreID) == [1, 2, 1, nil] && selected == nil)
+    precondition(draft[0] == original[0] && draft[3] == original[2])
+    add([b, b])
+    precondition(draft.map(\.scoreID) == [1, 2, 1, nil, 2, 2] && Set(draft.map(\.id)).count == 6)
+    selected = draft[3].id
+    add([a])
+    precondition(draft.map(\.scoreID) == [1, 2, 1, 1, 2, 2] && selected == nil)
+    selected = draft[1].id
+    add([])
+    precondition(draft.map(\.scoreID) == [1, 1, 1, 2, 2] && selected == nil)
+    let before = draft
+    add([])
+    selected = original[1].id
+    add([b])
+    precondition(draft == before && selected == original[1].id)
+    selected = draft[0].id
+    add([a, Score(id: nil, title: "Missing")])
+    precondition(draft == before && selected == draft[0].id)
+    precondition(original.map(\.record) == [repeated, repeated, cue])
 }
 
 extension LibraryModel {
@@ -213,6 +247,7 @@ extension LibraryModel {
     }
 
     func checkSetlistItems() {
+        checkPickerAdditions()
         updateIndexes([Score(id: 1, title: "A"), Score(id: 2, title: "B")])
         let first = SetlistItem(setlistID: 10, scoreID: 1, position: 2)
         let repeated = SetlistItem(setlistID: 10, scoreID: 1)

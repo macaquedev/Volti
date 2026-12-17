@@ -31,7 +31,11 @@ struct SetlistEditor: View {
         HStack(spacing: 0) {
             currentPane
             Rectangle().fill(Theme.panel.separator).frame(width: 1).ignoresSafeArea()
-            ScorePickerPane(setlistID: setlist.id, added: Set(draft.compactMap(\.scoreID)), onAdd: add, onDone: save)
+            ScorePickerPane(setlistID: setlist.id, added: Set(draft.compactMap(\.scoreID)), onAdd: { [draft, selected] scores in
+                // An Add All confirmation belongs to the exact draft and occurrence that opened it.
+                guard self.draft == draft, self.selected == selected else { return }
+                add(scores)
+            }, onDone: save)
         }
         .background(Theme.panel.sidebar.ignoresSafeArea())
         .panelSurface()
@@ -156,16 +160,9 @@ struct SetlistEditor: View {
         }
     }
 
-    /// With a setlist item selected, the next library tap replaces it, as in forScore.
     private func add(_ scores: [Score]) {
-        guard let id = setlist.id else { return }
-        let new = scores.map { DraftItem(SetlistItem(setlistID: id, scoreID: $0.id, position: 0)) }
-        if let selected, scores.count == 1, let index = draft.firstIndex(where: { $0.id == selected }) {
-            draft[index] = new[0]
-        } else {
-            draft.append(contentsOf: new)
-        }
-        selected = nil
+        guard !saving, let id = setlist.id else { return }
+        DraftItem.add(scores, in: id, to: &draft, replacing: &selected)
     }
 
     private func addCurrent() {
@@ -186,6 +183,19 @@ private struct DraftItem: Identifiable, Equatable {
     var placeholderTitle: String? { record.placeholderTitle }
 
     init(_ record: SetlistItem) { self.record = record }
+
+    /// Replace exactly one occurrence in manual order. Confirming zero matches removes it.
+    static func add(_ scores: [Score], in setlistID: Int64, to draft: inout [Self], replacing selected: inout UUID?) {
+        guard scores.allSatisfy({ $0.id != nil }) else { return }
+        let additions = scores.map { Self(SetlistItem(setlistID: setlistID, scoreID: $0.id, position: 0)) }
+        if let target = selected {
+            guard let index = draft.firstIndex(where: { $0.id == target }) else { return }
+            draft.replaceSubrange(index...index, with: additions)
+            selected = nil
+        } else {
+            draft.append(contentsOf: additions)
+        }
+    }
 }
 
 enum SetlistItemSort: String, CaseIterable, Identifiable {

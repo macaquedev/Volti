@@ -29,7 +29,8 @@ src=Sources/Volti
             /^    private func updateIndexes/,$p' "$src/Library/LibraryModel.swift"
     sed -n '/^enum SetlistSort:/,/^}/p' "$src/Menus/Setlists/SetlistsMenuState.swift"
     sed -n '/^extension LibraryModel {/,/^}/p' "$src/Menus/Setlists/SetlistBrowser.swift"
-    sed -n '/^enum SetlistItemSort:/,/^}/p' "$src/Menus/Setlists/SetlistEditor.swift"
+    sed -n '/^private struct DraftItem:/,/^}/p
+            /^enum SetlistItemSort:/,/^}/p' "$src/Menus/Setlists/SetlistEditor.swift"
     cat "$src/Reader/ButtonValue.swift"
     sed -n '/^extension LibraryModel {/,/^}/p' "$src/Reader/PageButton.swift"
     echo 'extension Score {'

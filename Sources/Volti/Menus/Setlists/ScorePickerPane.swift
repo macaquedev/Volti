@@ -43,12 +43,41 @@ struct ScorePickerPane: View {
     let onDone: () -> Void
     @AppStorage("setlistEditor.pickerSegment") private var segment = PickerSegment.allScores
     @State private var sort = ScoreSort.title
+    @State private var askingAddAll = false
+    @State private var addAllRequest: UUID?
 
     var body: some View {
         ScorePickerList(context: .setlist(setlistID), segment: $segment, sort: $sort,
                         isSelected: added.contains, select: { onAdd([$0]) }) { _, back, scores in
             topBar(back: back, scores: scores)
         }
+    }
+
+    private func addAllButton(_ scores: [Score]?) -> some View {
+        Button {
+            guard scores != nil, !askingAddAll else { return }
+            addAllRequest = UUID()
+            askingAddAll = true
+        } label: { PickerCapsuleIcon(symbol: "checkmark.circle") }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Add All")
+            .accessibilityIdentifier("menu.setlist.editor.addAll")
+            .disabled(scores == nil)
+            .background {
+                // PanelPrompt clears its presentation binding before invoking submit.
+                let request = addAllRequest
+                PanelPrompt(isPresented: $askingAddAll, title: "Add All", message: "Are you sure?",
+                            action: "Add All", destructive: true, style: .actionSheet) { _ in
+                    guard let scores, let request, request == addAllRequest else { return }
+                    addAllRequest = nil
+                    onAdd(scores)
+                }
+            }
+            .onChange(of: scores) { addAllRequest = nil }
+            .onDisappear {
+                addAllRequest = nil
+                askingAddAll = false
+            }
     }
 
     private func topBar(back: (() -> Void)?, scores: [Score]?) -> some View {
@@ -60,10 +89,7 @@ struct ScorePickerPane: View {
             Spacer()
             if scores != nil || segment == .setlists {
                 PickerCapsule {
-                    Button { onAdd(scores ?? []) } label: { PickerCapsuleIcon(symbol: "checkmark.circle") }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Add All")
-                        .accessibilityIdentifier("menu.setlist.editor.addAll")
+                    addAllButton(scores)
                     Menu {
                         Section("Sorting") {
                             Picker("Sorting", selection: $sort) {
