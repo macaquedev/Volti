@@ -41,7 +41,9 @@ struct SearchSettingsPage: View {
                 } row: { category in
                     SearchCategoryToggle(category: category)
                         .padding(.leading, 20)
+                        .padding(.trailing, 11)
                 }
+                .padding(.trailing, 12)
             }
             SettingsGroup(header: "Bookmarks") {
                 SettingsToggleRow(title: "Search PDF text for title", isOn: $bookmarkTextSearch)

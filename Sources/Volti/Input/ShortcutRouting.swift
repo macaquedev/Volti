@@ -11,7 +11,10 @@ extension AppModel {
             return .annotation(turns: ShortcutStore.shared.allowsTurnsWhileEditing)
         }
         // A card owns Escape. Libraries still accepts Find over its parent menu.
-        if shell.panels.panel != nil, shell.panels.sharing == nil { return .card }
+        if let panel = shell.panels.panel, shell.panels.sharing == nil {
+            if case .libraries = panel { return .card }
+            return .blocked
+        }
         return settings.performanceMode ? .performance : .reader
     }
 

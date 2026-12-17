@@ -232,7 +232,7 @@ private struct GestureLink: View {
     }
 }
 
-private struct GestureActionIcon: View {
+struct SettingsActionIcon: View {
     let action: GestureAction
     @Environment(\.settingsTint) private var tint
 
@@ -309,7 +309,7 @@ struct GestureActionsPage: View {
             set: { if $0 { selection = action.rawValue } }
         ), hasIcon: true) {
             HStack(spacing: 15) {
-                GestureActionIcon(action: action)
+                SettingsActionIcon(action: action)
                 Text(action.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
             }
         }

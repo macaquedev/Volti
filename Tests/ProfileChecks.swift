@@ -90,7 +90,7 @@ enum ProfileChecks {
         settings.showTurnIndicators = true
         settings.multiPagePartialTurns = true
         store.allowsTurnsWhileEditing = true
-        store.removeAll(from: .search)
+        loadLegacyOverrides([.search: []])
         precondition(store.add(find, to: .nextPage) == nil)
         let bindings = prefs.data(forKey: "shortcuts.bindings")!
 
@@ -111,7 +111,7 @@ enum ProfileChecks {
         checkStage()
         prefs.set(GestureAction.off.rawValue, forKey: ReaderGesture.hold.key)
         prefs.set([String](), forKey: ignored)
-        store.removeAll(from: .nextPage)
+        loadLegacyOverrides([.search: [], .nextPage: []])
         SettingsProfiles.create(named: "Unconfigured", to: settings)
         precondition(ReaderGesture.allCases.map(\.selection) == [.off, .off, .shortcut(.annotate), .off, .off])
         precondition(prefs.object(forKey: SettingsKeys.gestureDoubleTap) == nil && prefs.object(forKey: ignored) == nil)

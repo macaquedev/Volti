@@ -32,6 +32,13 @@ enum UIKeyCommand {
 
 enum GestureIcon { case twoTap, threeTap, hold, twoHold, threeHold }
 
+@MainActor
+func loadLegacyOverrides(_ groups: [ShortcutAction: [KeyBinding]]) {
+    let raw = Dictionary(uniqueKeysWithValues: groups.map { ($0.key.rawValue, $0.value) })
+    TestPreferences.standard.set(try! JSONEncoder().encode(raw), forKey: "shortcuts.bindings")
+    ShortcutStore.shared.reload()
+}
+
 @main
 enum STGProfiles {
     @MainActor static func main() {
@@ -77,7 +84,7 @@ enum STGProfiles {
         prefs.set("actions,scores", forKey: SearchCategory.orderKey)
         settings.rightToLeft = true
         checkTurns(reversed: true)
-        shortcuts.removeAll(from: .previousPage)
+        loadLegacyOverrides([.previousPage: []])
         precondition(shortcuts.add(.arrowRight, to: .goBack) == nil)
         settings.rightToLeft = false
         precondition(shortcuts.action(for: .arrowRight) == .goBack)
@@ -99,7 +106,7 @@ enum STGProfiles {
             precondition(smartKeys.allSatisfy { prefs.object(forKey: $0) == nil })
             checkTurns(reversed: false)
             precondition(!ShortcutAction.reflow.isAvailable && !ShortcutAction.notes.isAvailable)
-            precondition(shortcuts.action(for: pedal) == nil && !shortcuts.isCustomised(.nextPage))
+            precondition(shortcuts.action(for: pedal) == nil && shortcuts.bindings(for: .nextPage).custom.isEmpty)
         }
         SettingsProfiles.apply(named: "Initial", to: settings)
         precondition(prefs.object(forKey: "shortcuts.bindings") == nil)
@@ -183,7 +190,6 @@ private func checkAnnotationShortcuts() {
     precondition(full[.command("0")] == nil && full[.command("x")] == nil)
     precondition(full[.command("r", shift: true)] == nil && full[KeyBinding("1")] == nil)
     precondition(store.action(for: .command("r")) == .refresh)
-    store.removeAll(from: .refresh)
     precondition(store.add(.command("r"), to: .nextPage) == nil)
     precondition(map(9) == full)
     store.allowsTurnsWhileEditing = true
@@ -204,16 +210,60 @@ private func checkShortcutRouting() {
                           ("l", .setlists), ("a", .annotate), ("i", .importScores)] {
         precondition(store.action(for: .command(key)) == action)
     }
-    precondition(store.add(find, to: .nextPage) == .search)
-    precondition(!store.isCustomised(.nextPage))
-    store.removeAll(from: .search)
+    let q = KeyBinding("q")
+    let w = KeyBinding("w")
+    precondition(store.add(q, to: .previousPage) == nil)
+    precondition(store.add(w, to: .previousPage) == nil)
+    precondition(store.add(w, to: .goBack) == .previousPage)
+    precondition(store.add(q, to: .previousPage) == .previousPage)
+    store.reload()
+    precondition(store.bindings(for: .previousPage).custom == [q, w])
+    precondition(store.action(for: .arrowLeft) == .previousPage && store.action(for: q) == .previousPage)
+    store.remove(nil, from: .previousPage, expected: [q])
+    precondition(store.bindings(for: .previousPage).custom == [q, w])
+    store.remove(q, from: .previousPage, expected: [q, w])
+    precondition(store.action(for: q) == nil && store.action(for: w) == .previousPage)
+    precondition(store.add(q, to: .goBack) == nil && store.action(for: q) == .goBack)
+    store.rightToLeft = true
+    precondition(store.action(for: .arrowRight) == .previousPage && store.action(for: .arrowLeft) == .nextPage)
+    store.remove(w, from: .previousPage, expected: [w])
+    precondition(store.action(for: w) == nil && store.action(for: .arrowRight) == .previousPage)
+    store.rightToLeft = false
+    precondition(store.add(.arrowLeft, to: .previousPage) == nil)
+    precondition(store.add(.arrowLeft, to: .goBack) == .previousPage)
+    precondition(store.add(.arrowRight, to: .partialTurns) == nil)
+    precondition(store.add(find, to: .partialTurns) == nil)
+    store.reload()
+    precondition(store.action(for: .arrowRight) == .partialTurns && store.action(for: find) == .partialTurns)
+    precondition(store.action(for: .arrowDown) == .nextPage && store.action(for: .arrowUp) == .previousPage)
+    precondition(store.action(for: .arrowLeft) == .previousPage)
+    precondition(Set(store.allBindings).count == store.allBindings.count)
+    store.remove(nil, from: .partialTurns, expected: [.arrowRight, find])
+    precondition(store.action(for: .arrowRight) == .nextPage && store.action(for: find) == .search)
+    store.remove(.arrowLeft, from: .previousPage, expected: [.arrowLeft])
+    precondition(store.bindings(for: .previousPage).custom.isEmpty && store.action(for: .arrowLeft) == .previousPage)
+    print("PASS: individual removal, stale menu, custom priority, keyboard defaults, direction and clear")
+
+    loadLegacyOverrides([.search: []])
     precondition(store.add(find, to: .nextPage) == nil)
     precondition(store.add(find, to: .nextPage) == .nextPage)
     store.reload()
-    precondition(store.bindings(for: .search).isEmpty && store.action(for: find) == .nextPage)
+    precondition(store.bindings(for: .search).defaults.isEmpty && store.action(for: find) == .nextPage)
     precondition(store.action(for: filter) == .filters && store.action(for: .arrowRight) == .nextPage)
     precondition(Set(store.allBindings).count == store.allBindings.count)
 
+    // A disabled action can explicitly acquire its own default. Keep that key
+    // removable and protected from reassignment even after a profile reload.
+    for initial in [[KeyBinding](), [q, find]] {
+        loadLegacyOverrides([.search: initial])
+        if initial.isEmpty { precondition(store.add(find, to: .search) == nil) }
+        else { store.remove(q, from: .search, expected: initial) }
+        store.reload()
+        precondition(store.bindings(for: .search).custom == [find])
+        precondition(store.add(find, to: .partialTurns) == .search)
+        store.remove(find, from: .search, expected: [find])
+        precondition(store.action(for: find) == nil)
+    }
     precondition(ReaderGesture.allCases.map(\.selection) == [.off, .off, .shortcut(.annotate), .off, .off])
     precondition(ReaderGesture.allCases.map(\.icon) == [.twoTap, .threeTap, .hold, .twoHold, .threeHold])
     prefs.set(ShortcutAction.search.rawValue, forKey: ReaderGesture.twoTap.key)

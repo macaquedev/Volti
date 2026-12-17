@@ -63,7 +63,7 @@ enum ReaderKeyMode: Equatable {
     }
 }
 
-/// Key bindings per action. Defaults apply until an action is edited; removing a default stores an empty override.
+/// Each profile stores custom keys alongside any inherited shortcuts.
 @MainActor
 @Observable
 final class ShortcutStore {
@@ -96,49 +96,75 @@ final class ShortcutStore {
         allowsTurnsWhileEditing = UserDefaults.standard.bool(forKey: Self.annotationTurnsKey)
     }
 
-    func bindings(for action: ShortcutAction) -> [KeyBinding] {
-        overrides[action.rawValue] ?? defaults(for: action)
+    struct Bindings {
+        let defaults: [KeyBinding]
+        var custom: [KeyBinding]
     }
 
-    // Only the two unmodified horizontal defaults follow the reading direction.
-    // An explicit assignment always wins, even after a profile or direction change.
-    private func defaults(for action: ShortcutAction) -> [KeyBinding] {
-        guard action == .previousPage || action == .nextPage else { return action.defaultBindings }
-        return action.defaultBindings.compactMap { key in
-            guard key == .arrowLeft || key == .arrowRight else { return key }
-            let opposite: KeyBinding = key == .arrowLeft ? .arrowRight : .arrowLeft
-            let choices = rightToLeft ? [opposite, key] : [key, opposite]
-            return choices.first { candidate in
-                !overrides.contains { owner, keys in owner != action.rawValue && keys.contains(candidate) }
-            }
+    func bindings(for action: ShortcutAction) -> Bindings {
+        let defaults = action.defaultBindings
+        var directed = defaults
+        if let first = defaults.first, first == .arrowLeft || first == .arrowRight {
+            directed[0] = first == .arrowLeft ? .arrowRight : .arrowLeft
         }
+        let current = rightToLeft ? directed : defaults
+        guard let saved = overrides[action.rawValue] else {
+            return Bindings(defaults: current, custom: [])
+        }
+        // Existing profiles store the defaults at the time of assignment as a prefix.
+        // Prefix-free overrides (including an empty list) explicitly disable them.
+        guard overrides[disabledKey(for: action)] == nil,
+              saved.starts(with: defaults) || saved.starts(with: directed) else {
+            return Bindings(defaults: [], custom: saved)
+        }
+        return Bindings(defaults: current, custom: Array(saved.dropFirst(defaults.count)))
     }
 
-    func isCustomised(_ action: ShortcutAction) -> Bool { overrides[action.rawValue] != nil }
-
-    // Build once per edit or profile reload. Keep the first owner in display order
-    // if a saved override collides with another binding or a newly added default.
     private func rebuildRouting() {
         var keys: [KeyBinding] = []
         var owners: [KeyBinding: ShortcutAction] = [:]
-        for action in ShortcutAction.allCases {
-            for key in bindings(for: action) where owners[key] == nil {
-                keys.append(key)
-                owners[key] = action
+        func claim(_ key: KeyBinding, for action: ShortcutAction) {
+            guard owners[key] == nil else { return }
+            keys.append(key)
+            owners[key] = action
+        }
+        let groups = ShortcutAction.allCases.map { ($0, bindings(for: $0)) }
+        for (action, bindings) in groups {
+            for key in bindings.custom { claim(key, for: action) }
+        }
+        for (action, bindings) in groups {
+            for key in bindings.defaults { claim(key, for: action) }
+        }
+        // Old profiles can disable just one turn direction. Use a free opposite
+        // arrow only if the remaining default has been claimed by a shortcut.
+        for (action, bindings) in groups where action == .previousPage || action == .nextPage {
+            if let arrow = bindings.defaults.first, owners[arrow] != action {
+                claim(arrow == .arrowLeft ? .arrowRight : .arrowLeft, for: action)
             }
         }
         routing = (keys, owners)
     }
 
-    /// Returns the action already using the binding, in which case nothing changes.
+    /// An explicit assignment can shadow a default, but never another assignment.
     @discardableResult
     func add(_ binding: KeyBinding, to action: ShortcutAction) -> ShortcutAction? {
-        if let owner = self.action(for: binding) { return owner }
-        store(bindings(for: action) + [binding], for: action)
+        if let owner = self.action(for: binding), bindings(for: owner).custom.contains(binding) { return owner }
+        var group = bindings(for: action)
+        group.custom.append(binding)
+        store(group, for: action)
         return nil
     }
 
-    func removeAll(from action: ShortcutAction) { store([], for: action) }
+    func remove(_ key: KeyBinding?, from action: ShortcutAction, expected: [KeyBinding]) {
+        var group = bindings(for: action)
+        guard group.custom == expected, !expected.isEmpty else { return }
+        if let key {
+            group.custom.removeAll { $0 == key }
+        } else {
+            group.custom.removeAll()
+        }
+        store(group, for: action)
+    }
 
     func reset() {
         overrides = [:]
@@ -150,8 +176,16 @@ final class ShortcutStore {
 
     var allBindings: [KeyBinding] { routing.bindings }
 
-    private func store(_ bindings: [KeyBinding], for action: ShortcutAction) {
-        if bindings == defaults(for: action) { overrides[action.rawValue] = nil } else { overrides[action.rawValue] = bindings }
+    // Older readers ignore unknown dictionary keys. Mark explicit-only groups
+    // so adding their original key back cannot silently re-enable defaults.
+    private func disabledKey(for action: ShortcutAction) -> String { "disabled." + action.rawValue }
+
+    private func store(_ group: Bindings, for action: ShortcutAction) {
+        let inherits = !group.defaults.isEmpty || action.defaultBindings.isEmpty
+        var updated = overrides
+        updated[action.rawValue] = inherits && group.custom.isEmpty ? nil : group.defaults + group.custom
+        updated[disabledKey(for: action)] = inherits || group.custom.isEmpty ? nil : []
+        overrides = updated
         persist()
     }
 

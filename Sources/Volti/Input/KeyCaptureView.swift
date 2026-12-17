@@ -5,7 +5,7 @@ import UIKit
 /// hardware key, including pedal keys that would normally turn a page.
 struct KeyCaptureView: UIViewRepresentable {
     let isActive: Bool
-    var commands: [KeyBinding] = []
+    var commands: [KeyBinding]?
     let onKey: (KeyBinding) -> Void
 
     func makeUIView(context: Context) -> CaptureView { CaptureView() }
@@ -17,7 +17,11 @@ struct KeyCaptureView: UIViewRepresentable {
     }
 
     final class CaptureView: UIView {
-        var commands: [KeyBinding] = []
+        // Listening for every press still needs to claim standard commands,
+        // otherwise UIKit can consume shortcuts such as Command-F before delivery.
+        private static let standardCommands = ShortcutAction.allCases.flatMap(\.defaultBindings)
+            .filter { $0.modifierFlags.contains(.command) }
+        var commands: [KeyBinding]?
         var onKey: (KeyBinding) -> Void = { _ in }
         var active = false {
             didSet { if active != oldValue { refreshFocus() } }
@@ -36,8 +40,8 @@ struct KeyCaptureView: UIViewRepresentable {
         }
 
         override var keyCommands: [UIKeyCommand]? {
-            guard active, !commands.isEmpty else { return nil }
-            return commands.map { $0.keyCommand(action: #selector(receive(_:))) }
+            guard active else { return nil }
+            return (commands ?? Self.standardCommands).map { $0.keyCommand(action: #selector(receive(_:))) }
         }
 
         @objc private func receive(_ command: UIKeyCommand) {
@@ -45,7 +49,7 @@ struct KeyCaptureView: UIViewRepresentable {
         }
 
         override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
-            guard active, commands.isEmpty,
+            guard active, commands == nil,
                   let key = presses.compactMap(\.key).first(where: { !$0.charactersIgnoringModifiers.isEmpty }) else {
                 super.pressesBegan(presses, with: event)
                 return

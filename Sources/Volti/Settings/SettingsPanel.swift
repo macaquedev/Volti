@@ -124,7 +124,7 @@ struct SettingsSubpage: View {
 private extension SettingsRoute {
     var usesCardLayout: Bool {
         switch self {
-        case .about, .popUpMenus, .gestures, .gesture, .faceGestures, .midi, .sorting, .pdfAnnotations, .pencil, .annotationTools,
+        case .search, .shortcuts, .about, .popUpMenus, .gestures, .gesture, .faceGestures, .midi, .sorting, .pdfAnnotations, .pencil, .annotationTools,
              .accessibility, .advanced, .linkSize, .metronome, .controls, .menus, .itemMetadata,
              .setlistMetadata, .theme, .themePresets, .iconWeight: true
         default: false
