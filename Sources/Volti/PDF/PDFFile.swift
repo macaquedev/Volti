@@ -105,11 +105,17 @@ final class PDFFile {
         guard visited.insert(offset).inserted, visited.count < 512 else { return }
         var lexer = PDFLexer(bytes: bytes, position: offset)
         lexer.skipWhitespace()
-        let section: PDFDictionary
+        var section: PDFDictionary
         if lexer.peekKeyword() == "xref" {
             section = try readTable(&lexer)
-            if let stream = section["XRefStm"]?.integer, stream > 0, stream < bytes.count {
-                try? loadXRef(at: stream, visited: &visited, isNewest: false)
+            // A hybrid stream supplements this table. Following its /Prev here
+            // would install the older trailer before this revision's /Root.
+            if let stream = section["XRefStm"]?.integer, stream > 0, stream < bytes.count,
+               visited.insert(stream).inserted, visited.count < 512,
+               let supplement = try? readXRefStream(at: stream) {
+                for (key, value) in supplement.entries where key != "Prev" && section[key] == nil {
+                    section[key] = value
+                }
             }
         } else {
             section = try readXRefStream(at: lexer.position)

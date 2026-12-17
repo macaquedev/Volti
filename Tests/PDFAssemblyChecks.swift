@@ -2,7 +2,56 @@ import Foundation
 
 @main
 struct PDFAssemblyChecks {
+    /// The initial table reserves 4. A subsequent hybrid revision supplies
+    /// its value in object stream 5 and switches to the new catalog.
+    private static func checkHybridReferences(streamPrev: Bool, tableFree: Bool = false) throws {
+        var bytes = Data("%PDF-1.7\n".utf8)
+        func append(_ text: String) { bytes.append(contentsOf: text.utf8) }
+        func object(_ number: Int, _ body: String) -> String {
+            let row = String(format: "%010d 00000 n\r\n", bytes.count)
+            append("\(number) 0 obj\n\(body)\nendobj\n")
+            return row
+        }
+        let catalog = object(1, "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [] /D << /BaseState /ON >> >> >>")
+        let pages = object(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
+        let page = object(3, "<< /Type /Page /Parent 2 0 R /Resources << >> /MediaBox [0 0 100 100] >>")
+        let previous = bytes.count
+        append("xref\n0 5\n0000000004 65535 f\r\n" + catalog + pages + page + "0000000000 00000 f\r\n")
+        append("trailer\n<< /Root 1 0 R /Size 5 >>\nstartxref\n\(previous)\n%%EOF\n")
+        let objects = object(5, "<< /Type /ObjStm /N 1 /First 4 /Length 8 >>\nstream\n4 0 /OFF\nendstream")
+        let supplement = bytes.count
+        let prev = streamPrev ? " /Prev \(previous)" : ""
+        let stream = object(6, "<< /Type /XRef /Size 8 /Index [4 1] /W [1 1 1] /Length 3\(prev) >>\nstream\n\u{2}\u{5}\u{0}\nendstream")
+        let updated = object(7, "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [] /D << /BaseState 4 0 R >> >> >>")
+        let table = bytes.count
+        let rows = tableFree ? "4 4\n0000000000 00001 f\r\n" : "5 3\n"
+        append("xref\n0 1\n0000000000 65535 f\r\n" + rows + objects + stream + updated)
+        append("trailer\n<< /Root 7 0 R /Size 8 /XRefStm \(supplement) /Prev \(previous) >>\nstartxref\n\(table)\n%%EOF\n")
+        let original = bytes
+        func state() throws -> PDFValue {
+            let file = try PDFFile(bytes: Array(bytes))
+            precondition(file.catalogReference?.number == 7)
+            let pages = try file.pages()
+            precondition(pages.count == 1)
+            return file.resolve(file.optionalContent.defaults["BaseState"])
+        }
+        let initial = try state()
+        precondition(initial == (tableFree ? .null : .name("OFF")))
+        guard !tableFree else { return }
+        for freed in [false, true] {
+            bytes = original
+            let row = freed ? "0000000000 00001 f\r\n" : object(4, "/ON")
+            let offset = bytes.count
+            append("xref\n4 1\n\(row)trailer\n<< /Root 7 0 R /Size 8 /Prev \(table) >>\nstartxref\n\(offset)\n%%EOF\n")
+            let current = try state()
+            precondition(current == (freed ? .null : .name("ON")))
+        }
+    }
+
     static func main() throws {
+        try checkHybridReferences(streamPrev: false)
+        try checkHybridReferences(streamPrev: true)
+        try checkHybridReferences(streamPrev: true, tableFree: true)
         try checkNamedLinks()
         let urls = CommandLine.arguments.dropFirst().map { URL(fileURLWithPath: $0) }
         let first = try PDFFile(url: urls[0])
