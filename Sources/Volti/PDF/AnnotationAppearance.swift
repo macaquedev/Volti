@@ -69,14 +69,17 @@ enum AnnotationAppearance {
         let paths = spans.map { span in
             PDFAnnotationDraft.editablePath(span.samples.map(\.location),
                                             trimStart: span.range.lowerBound > 0,
-                                            trimEnd: span.range.upperBound < full.upperBound, radius: width / 2)
+                                            trimEnd: span.range.upperBound < full.upperBound, width: width)
         }
+        // All subpaths in an InkList share one border. A short tail must
+        // not thin a longer surviving stroke during a colour edit.
+        let editableWidth = paths.lazy.map { $0.width }.max() ?? width
         let marker = stroke.ink.inkType == .marker || stroke.ink.inkType == .monoline
         return PDFAnnotationDraft(
             subtype: .ink, name: name(layerID: layerID, page: page, kind: "ink:\(index)"), layerID: layerID, page: page,
             bounds: bounds,
             appearance: PDFAppearanceDraft(content: Data(content.utf8), opacity: min(1, colour.alpha), multiply: marker),
-            colour: [colour.red, colour.green, colour.blue], inkList: paths, lineWidth: Double(width))
+            colour: [colour.red, colour.green, colour.blue], inkList: paths.map { $0.points }, lineWidth: Double(editableWidth))
     }
 
     private static func inkSamples(_ stroke: PKStroke, in range: ClosedRange<CGFloat>,

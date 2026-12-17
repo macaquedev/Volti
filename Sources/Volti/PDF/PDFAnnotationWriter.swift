@@ -23,8 +23,11 @@ struct PDFAnnotationDraft: Sendable {
     var stampName: String?
     var clockwiseRotation = 0
 
-    static func editablePath(_ points: [CGPoint], trimStart: Bool, trimEnd: Bool, radius: CGFloat) -> [CGPoint] {
-        guard !points.isEmpty else { return [] }
+    static func editablePath(
+        _ points: [CGPoint], trimStart: Bool, trimEnd: Bool, width: CGFloat
+    ) -> (points: [CGPoint], width: CGFloat) {
+        guard let first = points.first, let last = points.last else { return ([], width) }
+        let radius = width / 2
         var start = 0, end = points.count - 1
         func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat { hypot(a.x - b.x, a.y - b.y) }
         if trimStart {
@@ -36,8 +39,20 @@ struct PDFAnnotationDraft: Sendable {
         if start == end {
             // Some editors drop one-vertex curves. A tiny distinct second
             // vertex also survives the writer's rounding to PDF units.
-            let dot = points[(points.count - 1) / 2]
-            return [dot, CGPoint(x: dot.x + 0.01, y: dot.y)]
+            // A clipped fragment shorter than its round caps must also
+            // narrow on regeneration. Anchor at the uncut tip or midway
+            // between two cuts. Leave genuine single-point dots full size.
+            let length = distance(first, last)
+            let dot: CGPoint
+            var diameter = width
+            if length > 0, trimStart && trimEnd {
+                dot = CGPoint(x: (first.x + last.x) / 2, y: (first.y + last.y) / 2)
+                diameter = min(width, length)
+            } else {
+                dot = trimStart ? last : first
+                if length > 0 { diameter = min(width, 2 * length) }
+            }
+            return ([dot, CGPoint(x: dot.x + 0.01, y: dot.y)], diameter)
         }
 
         // Discard redundant samples on straight runs without joining spans.
@@ -62,7 +77,7 @@ struct PDFAnnotationDraft: Sendable {
             errorBound = 0
         }
         result.append(points[end])
-        return result
+        return (result, width)
     }
 }
 

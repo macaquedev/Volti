@@ -19,7 +19,7 @@ struct PDFExportChecks {
     /// Editors redraw /InkList after a style change, without the original appearance.
     static func checkEditablePaths() {
         func path(_ points: [CGPoint], trim: Bool = false) -> [CGPoint] {
-            PDFAnnotationDraft.editablePath(points, trimStart: trim, trimEnd: trim, radius: 2)
+            PDFAnnotationDraft.editablePath(points, trimStart: trim, trimEnd: trim, width: 4).points
         }
         let line = (0...10).map { CGPoint(x: $0, y: 0) }
         precondition(path(line) == [line[0], line[10]])
@@ -27,6 +27,18 @@ struct PDFExportChecks {
         precondition(path(line + line.dropLast().reversed()) == [line[0], line[10], line[0]])
         let dot = path([line[0]])
         precondition(dot.count == 2 && dot[0] != dot[1])
+
+        let short = [line[0], line[1]]
+        let both = PDFAnnotationDraft.editablePath(short, trimStart: true, trimEnd: true, width: 4)
+        precondition(both.points.first?.x == 0.5 && both.width == 1)
+        for start in [false, true] {
+            let one = PDFAnnotationDraft.editablePath(short, trimStart: start, trimEnd: !start, width: 4)
+            precondition(one.points.first == (start ? short.last : short.first) && one.width == 2)
+        }
+        let nib = PDFAnnotationDraft.editablePath([line[0]], trimStart: true, trimEnd: true, width: 4)
+        precondition(nib.width == 4 && nib.points == dot)
+        let long = PDFAnnotationDraft.editablePath(line, trimStart: true, trimEnd: true, width: 4)
+        precondition(long.width == 4)
 
         // At a one-unit sample stride, checking only the newest point can
         // flatten this whole arc, displacing its midpoint by eight units.
@@ -116,6 +128,16 @@ struct PDFExportChecks {
             export.annotations.append(ink(page: page, y: 100, rgb: [1, 0, 0]))
             export.annotations.append(ink(page: page, y: 200, rgb: [0, 0, 1]))
         }
+        // A narrow lasso lifted twelve units from the middle of a thick
+        // horizontal stroke. The AP clips it exactly until an editor rebuilds it.
+        let span = (500...512).map { CGPoint(x: $0, y: 300) }
+        let short = PDFAnnotationDraft.editablePath(span, trimStart: true, trimEnd: true, width: 24)
+        export.annotations.append(PDFAnnotationDraft(
+            subtype: .ink, name: "volti:7:1:short", layerID: 7, page: 1,
+            bounds: CGRect(x: 487, y: 287, width: 38, height: 26),
+            appearance: PDFAppearanceDraft(content: Data(
+                "500 288 12 24 re W n 1 0 0 RG 24 w 1 J 500 300 m 512 300 l S".utf8)),
+            colour: [1, 0, 0], inkList: [short.points], lineWidth: Double(short.width)))
         // One partially erased diagonal on the cropped, rotated fourth page.
         export.annotations.append(PDFAnnotationDraft(
             subtype: .ink, name: "volti:7:3:split", layerID: 7, page: 3,
