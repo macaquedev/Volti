@@ -8,6 +8,72 @@ struct PDFInkEdge {
     let paths: [[CGPoint]]
     let width: CGFloat
 
+    /// A straight, monotone nib entirely covers this rectangle even at the
+    /// narrowest part of its pressure profile. The allowance covers AP rounding.
+    static func rectangularSupport(_ samples: [Sample]) -> (bounds: CGRect, horizontal: Bool)? {
+        guard let first = samples.first?.location, let last = samples.last?.location, first != last,
+              samples.allSatisfy({ $0.width.isFinite && $0.location.x.isFinite && $0.location.y.isFinite }),
+              let width = samples.lazy.map(\.width).min(), width > 0.004 else { return nil }
+        let horizontal = first.y == last.y
+        guard horizontal || first.x == last.x else { return nil }
+        func along(_ point: CGPoint) -> CGFloat { horizontal ? point.x : point.y }
+        let increasing = along(last) > along(first)
+        guard samples.allSatisfy({ horizontal ? $0.location.y == first.y : $0.location.x == first.x }),
+              zip(samples, samples.dropFirst()).allSatisfy({
+                  increasing ? along($0.location) < along($1.location) : along($0.location) > along($1.location)
+              }) else { return nil }
+        let start = min(along(first), along(last)) + 0.002
+        let length = abs(along(last) - along(first)) - 0.004
+        guard start.isFinite, length.isFinite, length > 0 else { return nil }
+        let breadth = width - 0.004
+        let bounds = horizontal
+            ? CGRect(x: start, y: first.y - breadth / 2, width: length, height: breadth)
+            : CGRect(x: first.x - breadth / 2, y: start, width: breadth, height: length)
+        return (bounds, horizontal)
+    }
+
+    struct RectangularBands: Sendable {
+        let regions: [CGRect]
+        let horizontal: Bool
+
+        /// Lay parallel tracks inside two independently proven visible bands.
+        /// Gaps between tracks cover PDF-coordinate rounding and prevent the
+        /// editor from applying opacity twice even if it paints each separately.
+        func packed(forScale scale: Double) -> PDFInkEdge? {
+            guard regions.count == 2, scale.isFinite, scale > 0 else { return nil }
+            let clearance = 0.002 + 0.004 / scale
+            let bands = regions.map {
+                ($0.insetBy(dx: clearance, dy: clearance), horizontal ? $0.midY : $0.midX)
+            }.sorted { $0.1 < $1.1 }
+            let lower = bands[0].0, upper = bands[1].0
+            guard !lower.isEmpty, !upper.isEmpty,
+                  horizontal ? lower.maxY < upper.minY : lower.maxX < upper.minX else { return nil }
+            let thicknesses = bands.map { horizontal ? $0.0.height : $0.0.width }
+            let width = min(thicknesses[0], thicknesses[1])
+            let pitch = width + clearance
+            let capacity = thicknesses.map { floor(($0 + clearance) / pitch) }
+            guard capacity.allSatisfy({ (1...11).contains($0) }), capacity.reduce(0, +) <= 12,
+                  width * scale >= 0.1,
+                  zip(thicknesses, capacity).allSatisfy({ $0 - ($1 * pitch - clearance) <= width / 2 })
+            else { return nil }
+            var paths: [[CGPoint]] = []
+            for ((band, centre), count) in zip(bands, capacity) {
+                let count = Int(count)
+                let start = (horizontal ? band.minX : band.minY) + width / 2
+                let end = (horizontal ? band.maxX : band.maxY) - width / 2
+                guard end - start > clearance else { return nil }
+                let first = centre - CGFloat(count - 1) * pitch / 2
+                for lane in 0..<count {
+                    let cross = first + CGFloat(lane) * pitch
+                    paths.append(horizontal
+                        ? [CGPoint(x: start, y: cross), CGPoint(x: end, y: cross)]
+                        : [CGPoint(x: cross, y: start), CGPoint(x: cross, y: end)])
+                }
+            }
+            return PDFInkEdge(paths: paths, width: width)
+        }
+    }
+
     /// Each continuous centreline range belongs to one connected component.
     /// Leave complex or ambiguous masks on the ordinary single-annotation path.
     static func edgeComponents(

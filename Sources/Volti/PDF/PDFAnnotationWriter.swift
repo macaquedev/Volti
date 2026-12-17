@@ -20,6 +20,7 @@ struct PDFAnnotationDraft: Sendable {
     var colour: [Double]?
     var inkList: [[CGPoint]] = []
     var lineWidth: Double?
+    var inkBands: PDFInkEdge.RectangularBands?
     var fontSize: Double?
     var fontFamily: String?
     var textBounds: CGRect?
@@ -317,13 +318,15 @@ enum PDFAnnotationWriter {
         if draft.appearance.multiply { annotation["BM"] = .name("Multiply") }
         switch draft.subtype {
         case .ink:
-            annotation["InkList"] = .array(draft.inkList.map { points in
+            let packed = draft.inkBands?.packed(forScale: scale)
+            let paths = packed?.paths ?? draft.inkList
+            annotation["InkList"] = .array(paths.map { points in
                 .array(points.flatMap { point -> [PDFValue] in
                     let user = geometry.user(point)
                     return [.rounded(.real(user.x)), .rounded(.real(user.y))]
                 })
             })
-            if let width = draft.lineWidth {
+            if let width = packed.map({ Double($0.width) }) ?? draft.lineWidth {
                 // Okular edits /Border. An existing /BS takes precedence over those edits
                 // on reopen, so use one width that both Okular and MuPDF can update.
                 annotation["Border"] = .array([.integer(0), .integer(0), .rounded(.real(width * scale))])

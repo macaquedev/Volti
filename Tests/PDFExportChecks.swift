@@ -127,6 +127,65 @@ struct PDFExportChecks {
             colour: [1, 1, 0], inkList: line.paths, lineWidth: Double(line.width))
     }
 
+    /// One connected even-odd lasso mask with a punched-out centre.
+    /// Its cross sections through an interrupted, pressure-varying nib
+    /// have unequal widths despite both edges belonging to one stroke.
+    static func pressureHoleDraft() -> PDFAnnotationDraft {
+        let samples: [PDFInkEdge.Sample] = (100...400).map { x in
+            (CGPoint(x: x, y: 600), x <= 340 ? 24 : 20)
+        }
+        let bounds = CGRect(x: 80, y: 584, width: 340, height: 32)
+        let edge = PDFInkEdge.project(samples, bounds: bounds) { a, b in
+            return [(a, CGPoint(x: a.x, y: 597)), (CGPoint(x: b.x, y: 609), b)]
+        }!.clippingSegments { [($0, $1)] }!
+        precondition(edge.paths.count == 2 && edge.width == 7)
+        let paths = edge.paths.map {
+            PDFAnnotationDraft.editablePath($0, trimStart: true, trimEnd: true, width: edge.width).points
+        }
+        let support = PDFInkEdge.rectangularSupport(samples)!
+        precondition(support.horizontal)
+        let punched = CGRect(x: 85, y: 597, width: 330, height: 12)
+        let regions = [
+            CGRect(x: 85, y: 584, width: 330, height: punched.minY - 584),
+            CGRect(x: 85, y: punched.maxY, width: 330, height: 616 - punched.maxY),
+        ].map { $0.intersection(support.bounds) }
+        let bands = PDFInkEdge.RectangularBands(regions: regions, horizontal: support.horizontal)
+        let packed = bands.packed(forScale: 0.7)!
+        precondition(packed.paths.count == 8)
+        let radius = packed.width / 2
+        for path in packed.paths {
+            let footprint = CGRect(x: path[0].x - radius, y: path[0].y - radius,
+                                   width: path[1].x - path[0].x + 2 * radius, height: packed.width)
+            precondition(regions.contains { $0.contains(footprint) })
+        }
+        precondition(zip(packed.paths, packed.paths.dropFirst()).allSatisfy {
+            $1[0].y - $0[0].y > packed.width
+        })
+        let vertical = samples.map { (CGPoint(x: $0.location.y, y: $0.location.x), $0.width) }
+        precondition(PDFInkEdge.rectangularSupport(vertical)?.horizontal == false)
+        let turnedBands = PDFInkEdge.RectangularBands(regions: regions.map {
+            CGRect(x: $0.minY, y: $0.minX, width: $0.height, height: $0.width)
+        }, horizontal: false)
+        precondition(turnedBands.packed(forScale: 0.7)?.paths == packed.paths.map {
+            $0.map { CGPoint(x: $0.y, y: $0.x) }
+        })
+        precondition(PDFInkEdge.rectangularSupport(samples.reversed())?.bounds == support.bounds)
+        precondition(PDFInkEdge.rectangularSupport(samples + [samples[0]]) == nil)
+        precondition(bands.packed(forScale: 0.01) == nil)
+        let tooWide = PDFInkEdge.RectangularBands(regions: [regions[0].insetBy(dx: 0, dy: -5), regions[1]],
+                                                  horizontal: true)
+        precondition(tooWide.packed(forScale: 0.7) == nil)
+        let content = """
+            80 584 340 32 re 85 597 330 12 re W* n
+            1 1 0 RG 1 J 24 w 100 600 m 340 600 l S
+            20 w 340 600 m 400 600 l S
+            """
+        return PDFAnnotationDraft(
+            subtype: .ink, name: "volti:7:1:pressure-hole", layerID: 7, page: 1, bounds: bounds,
+            appearance: PDFAppearanceDraft(content: Data(content.utf8), opacity: 0.5),
+            colour: [1, 1, 0], inkList: paths, lineWidth: Double(edge.width), inkBands: bands)
+    }
+
     static func checkFlate() throws {
         let digits = Array("123456789".utf8)
         // zlib with big-endian Adler-32 0x091e01de, plus legacy raw DEFLATE.
@@ -269,6 +328,7 @@ struct PDFExportChecks {
         }
         export.annotations.append(notchedDraft())
         export.annotations.append(edgeDraft())
+        export.annotations.append(pressureHoleDraft())
         export.annotations += fragmentDrafts()
         // A narrow lasso lifted twelve units from the middle of a thick
         // horizontal stroke. The AP clips it exactly until an editor rebuilds it.

@@ -14,6 +14,7 @@ SPLIT_ID = "volti:7:3:split"
 PIECES = ("piece-0", "piece-1", "tap")
 SHORT_ID = "volti:7:1:short"
 NOTCH_ID = "volti:7:2:notch"
+PRESSURE_HOLE_ID = "volti:7:1:pressure-hole"
 EDGE_ID = "volti:7:1:edge"
 SHAPES = {"Square": 400, "Circle": 640}
 BLEND_IDS = ("volti:7:2:multiply", "volti:7:2:normal")
@@ -32,9 +33,10 @@ def fixture(path):
         for rotation in (0, 90, 180, 270, 0):
             page = doc.new_page(width=630, height=860)
             page.insert_text((110, 680), "Source page")
-            if rotation == 180:
+            if rotation in (90, 180):
                 # Use the same compositing path for source glyphs before and after adding Multiply ink.
                 doc.xref_set_key(page.xref, "Group", "<</S/Transparency/CS/DeviceRGB>>")
+            if rotation == 180:
                 # After crop and rotation the black bar covers x=100..150, y=225..320.
                 page.draw_rect(pdf.Rect(400, 450, 450, 545), color=None, fill=(0, 0, 0))
             page.set_cropbox(pdf.Rect(50, 70, 550, 770))
@@ -86,7 +88,7 @@ def export(binary, source, output):
     validate(output)
     with pdf.open(source) as before, pdf.open(output) as after:
         old, new = objects(before), objects(after)
-        assert len(new) == len(old) + 19 + 4 * len(SHAPES)
+        assert len(new) == len(old) + 20 + 4 * len(SHAPES)
         assert old.items() <= new.items(), "An existing annotation changed"
         # A preserved dictionary alone does not prove the imported note still paints.
         original_page = before[0]
@@ -119,7 +121,7 @@ def check_geometry(doc):
         scale = page.rect.width / 1000
         ink = [a for a in page.annots() if a.type[1] == "Ink" and layers[a.get_oc()]["name"] == "Fresh ink"]
         if i == 1:
-            ink = [a for a in ink if a.info["id"] not in (SHORT_ID, EDGE_ID, *PIECES)]
+            ink = [a for a in ink if a.info["id"] not in (SHORT_ID, EDGE_ID, PRESSURE_HOLE_ID, *PIECES)]
         if i == 2:
             ink = [a for a in ink if a.info["id"] not in (*BLEND_IDS, NOTCH_ID)]
         if i == 3:
@@ -287,6 +289,54 @@ def edit_edge(path):
                 stripe.set_colors(stroke=(0, 1, 0))
                 stripe.update()
                 doc.saveIncr()
+
+
+def edit_pressure_hole(path):
+    """Probe both interior bands and the erased strip after native Ink redraw."""
+    original_coverage = None
+    for edited in (False, True):
+        with pdf.open(path) as doc:
+            page = doc[1]
+            ink = page.load_annot(PRESSURE_HOLE_ID)
+            assert ink.type[1] == "Ink" and ink.opacity == 0.5
+            assert len(ink.vertices) == 8
+            scale = page.rect.width / 1000
+            image = page.get_pixmap(matrix=pdf.Matrix(8, 8),
+                                    clip=pdf.Rect(140, 580, 400, 620) * pdf.Matrix(scale, scale))
+
+            def sample(x, y):
+                return image.pixel(round(x * scale * 8) - image.x, round(y * scale * 8) - image.y)
+
+            samples = {(x, y): sample(x, y) for x, y in
+                       ((220, 592.5), (220, 600), (220, 608), (220, 609.5), (370, 607), (370, 609.5))}
+            assert samples[(220, 600)] == (255, 255, 255)
+            for x, y in ((220, 592.5), (220, 609.5), (370, 609.5)):
+                expected = (128, 255, 128) if edited else (255, 255, 128)
+                assert max(abs(a - b) for a, b in zip(samples[x, y], expected)) <= 2
+            if not edited:
+                kind, ref = doc.xref_get_key(ink.xref, "AP/N/Resources/XObject/Fm0")
+                assert kind == "xref"
+                assert doc.xref_stream(int(ref.split()[0])) == (
+                    b"80 584 340 32 re 85 597 330 12 re W* n\n"
+                    b"1 1 0 RG 1 J 24 w 100 600 m 340 600 l S\n"
+                    b"20 w 340 600 m 400 600 l S"
+                ), "Exact ink appearance changed"
+                original_coverage = image.samples[2::3]
+                for key in ((220, 608), (370, 607)):
+                    assert samples[key] == (255, 255, 255), (key, samples[key])
+                ink.set_colors(stroke=(0, 1, 0))
+                ink.update(opacity=ink.opacity)
+                doc.saveIncr()
+            else:
+                edited_coverage = image.samples[0::3]
+                assert min(edited_coverage) >= 126, "Some lanes applied opacity twice"
+                assert all(original < 255 or new >= 253
+                           for original, new in zip(original_coverage, edited_coverage, strict=True)), (
+                    "Ink grew outside its original appearance")
+                for key in ((220, 608), (370, 607)):
+                    assert samples[key] == (255, 255, 255), (key, samples[key])
+                print("PASS: eight editable runs preserve the partial erasure and opacity")
+    validate(path)
 
 
 def edit_short_fragment(path):
@@ -531,6 +581,7 @@ def main():
             edit_notch(editable)
             edit_edge(editable)
             edit_short_fragment(editable)
+            edit_pressure_hole(editable)
             edit_pieces(editable)
             rewritten = edit(editable)
             export(binary, rewritten, root / f"reopened-{compressed}.pdf")

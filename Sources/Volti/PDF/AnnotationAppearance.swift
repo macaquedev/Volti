@@ -165,10 +165,14 @@ enum AnnotationAppearance {
         // Each erased gap must also exist in InkList, independently of the AP clip.
         let width: CGFloat
         let paths: [(points: [CGPoint], width: CGFloat)]
+        var bands: PDFInkEdge.RectangularBands?
         if let edge, let clip {
             bounds = bounds.intersection(clip.boundingBoxOfPath)
             guard !bounds.isEmpty else { return [] }
             width = edge.width
+            if edge.paths.count == 2, let edgeSamples {
+                bands = rectangularBands(edgeSamples, mask: clip.normalized(using: rule), editableWidth: width)
+            }
             paths = edge.paths.map {
                 PDFAnnotationDraft.editablePath($0, trimStart: true, trimEnd: true, width: width)
             }
@@ -223,7 +227,28 @@ enum AnnotationAppearance {
             subtype: .ink, name: id, layerID: layerID, page: page,
             bounds: bounds,
             appearance: PDFAppearanceDraft(content: Data(content.utf8), opacity: min(1, colour.alpha), multiply: marker),
-            colour: [colour.red, colour.green, colour.blue], inkList: paths.map { $0.points }, lineWidth: Double(editableWidth))]
+            colour: [colour.red, colour.green, colour.blue], inkList: paths.map { $0.points },
+            lineWidth: Double(editableWidth), inkBands: bands)]
+    }
+
+    private static func rectangularBands(_ samples: [InkSample], mask: CGPath,
+                                         editableWidth: CGFloat) -> PDFInkEdge.RectangularBands? {
+        guard let support = PDFInkEdge.rectangularSupport(samples) else { return nil }
+        let rectangle = CGPath(rect: support.bounds, transform: nil)
+        let parts = rectangle.intersection(mask).componentsSeparated(using: .winding)
+        guard parts.count == 2 else { return nil }
+        let boxes = parts.map(\.boundingBoxOfPath)
+        for (part, box) in zip(parts, boxes) {
+            // Bounding boxes alone would bridge a notch, interior hole, or slanted cut.
+            guard !box.isEmpty, CGPath(rect: box, transform: nil).subtracting(part).isEmpty else { return nil }
+            guard support.horizontal
+                ? box.minX == support.bounds.minX && box.maxX == support.bounds.maxX
+                : box.minY == support.bounds.minY && box.maxY == support.bounds.maxY
+            else { return nil }
+        }
+        let smallest = boxes.map { support.horizontal ? $0.height : $0.width }.min() ?? 0
+        guard smallest < editableWidth - 0.01 else { return nil }
+        return PDFInkEdge.RectangularBands(regions: boxes, horizontal: support.horizontal)
     }
 
     private static func aligned(_ mask: CGPath, normal: CGPoint) -> CGPath? {
