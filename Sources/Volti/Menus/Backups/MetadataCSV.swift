@@ -6,7 +6,7 @@ enum MetadataCSV {
                           "Rating", "Difficulty", "Duration", "Tempo", "Key"]
 
     static func export(_ scores: [Score]) -> String {
-        let rows = scores.map { score in
+        let rows = scores.filter { !$0.isBookmark }.map { score in
             [score.filename, score.title, score.composer ?? "", score.genres ?? "", score.tags ?? "",
              score.labels ?? "", score.reference ?? "", score.rating == 0 ? "" : "\(score.rating)",
              score.difficulty == 0 ? "" : "\(score.difficulty)",
@@ -16,19 +16,14 @@ enum MetadataCSV {
         return ([columns] + rows).map { $0.map(escape).joined(separator: ",") }.joined(separator: "\r\n") + "\r\n"
     }
 
-    static func writeExport(_ scores: [Score]) throws -> URL {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("Volti Metadata.csv")
-        try export(scores).write(to: url, atomically: true, encoding: .utf8)
-        return url
-    }
-
     /// Returns updated copies of the scores named in the CSV.
     static func apply(_ text: String, to scores: [Score]) -> [Score] {
-        let table = parse(text)
+        let table = DelimitedText.csv.parse(text)
         guard let header = table.first else { return [] }
         let index = Dictionary(header.enumerated().map { ($1.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
         guard let filenameColumn = index["filename"] else { return [] }
-        let byName = Dictionary(scores.map { ($0.filename.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
+        let byName = Dictionary(scores.lazy.filter { !$0.isBookmark }.map { ($0.filename.lowercased(), $0) },
+                                uniquingKeysWith: { first, _ in first })
         return table.dropFirst().compactMap { row in
             func value(_ column: String) -> String? {
                 guard let position = index[column.lowercased()], position < row.count else { return nil }
@@ -51,43 +46,11 @@ enum MetadataCSV {
     }
 
     private static func escape(_ field: String) -> String {
-        guard field.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" }) else { return field }
-        return "\"" + field.replacingOccurrences(of: "\"", with: "\"\"") + "\""
-    }
-
-    static func parse(_ text: String) -> [[String]] {
-        var rows: [[String]] = []
-        var row: [String] = []
-        var field = ""
-        var quoted = false
-        var iterator = text.makeIterator()
-        var pending: Character?
-        while let character = pending ?? iterator.next() {
-            pending = nil
-            if quoted {
-                if character == "\"" {
-                    if let next = iterator.next() {
-                        if next == "\"" { field.append("\"") } else { quoted = false; pending = next }
-                    } else {
-                        quoted = false
-                    }
-                } else {
-                    field.append(character)
-                }
-                continue
-            }
-            switch character {
-            case "\"": quoted = true
-            case ",": row.append(field); field = ""
-            case "\n", "\r\n", "\r":
-                row.append(field); field = ""
-                if row.contains(where: { !$0.isEmpty }) { rows.append(row) }
-                row = []
-            default: field.append(character)
-            }
+        // CSV punctuation is defined by scalar, even when Swift groups CRLF
+        // or punctuation followed by a combining mark into one Character.
+        guard field.unicodeScalars.contains(where: { $0 == "," || $0 == "\"" || $0 == "\n" || $0 == "\r" }) else {
+            return field
         }
-        row.append(field)
-        if row.contains(where: { !$0.isEmpty }) { rows.append(row) }
-        return rows
+        return "\"" + field.replacingOccurrences(of: "\"", with: "\"\"", options: .literal) + "\""
     }
 }

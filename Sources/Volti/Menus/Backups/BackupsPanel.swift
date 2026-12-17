@@ -1,35 +1,50 @@
+import GRDB
 import SwiftUI
 import UniformTypeIdentifiers
+
+private struct BackupTransfer: Transferable {
+    let backup: BackupFile
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(exportedContentType: .data) { item in
+            try await BackupStore.shared.transferData(for: item.backup)
+        }
+        .suggestedFileName { $0.backup.url.lastPathComponent }
+    }
+}
 
 private enum BackupsRoute: Hashable {
     case recentlyDeleted, recentlyUpdated
 }
 
 struct BackupsPanel: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.scenePhase) private var scenePhase
     @State private var path: [BackupsRoute] = []
+    @State private var updates: [CropBackup] = []
 
     var body: some View {
         NavigationStack(path: $path) {
-            BackupsRoot(path: $path)
+            BackupsRoot(path: $path, updatedCount: updates.count)
                 .navigationDestination(for: BackupsRoute.self) { route in
                     switch route {
                     case .recentlyDeleted: RecentlyDeletedView { path.removeLast() }
-                    case .recentlyUpdated: RecentlyUpdatedView { path.removeLast() }
+                    case .recentlyUpdated: RecentlyUpdatedView(backups: $updates) { path.removeLast() }
                     }
                 }
         }
         .tint(Theme.panel.accent)
-    }
-}
-
-extension LibraryModel {
-    static let recentWindow: TimeInterval = 7 * 24 * 60 * 60
-
-    var recentlyUpdatedScores: [Score] {
-        let cutoff = Date().addingTimeInterval(-Self.recentWindow)
-        return scores
-            .filter { $0.modifiedAt > cutoff && $0.modifiedAt.timeIntervalSince($0.addedAt) > 60 }
-            .sorted { $0.modifiedAt > $1.modifiedAt }
+        .task(id: scenePhase) {
+            guard scenePhase == .active else { return }
+            let observation = ValueObservation.tracking { db in try CropBackup.available(db) }
+            do {
+                for try await snapshot in observation.values(in: app.store.dbQueue) {
+                    updates = snapshot
+                }
+            } catch {
+                if !Task.isCancelled { app.errorMessage = error.localizedDescription }
+            }
+        }
     }
 }
 
@@ -37,19 +52,20 @@ private struct BackupsRoot: View {
     private static let contentInset: CGFloat = 20
 
     @Binding var path: [BackupsRoute]
+    let updatedCount: Int
     @Environment(AppModel.self) private var app
     @Environment(LibraryModel.self) private var library
     @Environment(ShellModel.self) private var shell
     @State private var backups: [BackupFile] = []
     @State private var isEditing = false
-    @State private var selection = Set<URL>()
+    @State private var selection = Set<BackupFile.ID>()
     @State private var working = false
     @State private var chosen: BackupFile?
     @State private var restoring: BackupFile?
     @State private var renaming: BackupFile?
     @State private var newName = ""
     @State private var importingCSV = false
-    @State private var csvURL: URL?
+    @State private var csvFile: ExportedFile?
     @State private var message: String?
     @State private var importingForScore = false
     @State private var forScoreProgress: (done: Int, total: Int)?
@@ -70,7 +86,7 @@ private struct BackupsRoot: View {
             List {
                 Section {
                     itemRow("Recently Deleted", symbol: "trash", count: library.trashedScores.count, route: .recentlyDeleted)
-                    itemRow("Recently Updated", symbol: "archivebox", count: library.recentlyUpdatedScores.count, route: .recentlyUpdated)
+                    itemRow("Recently Updated", symbol: "archivebox", count: updatedCount, route: .recentlyUpdated)
                 } header: {
                     header("Items")
                 }
@@ -100,11 +116,13 @@ private struct BackupsRoot: View {
         }
         .overlay(alignment: .bottom) { bottomButton }
         .cardPage()
+        .disabled(working || forScoreProgress != nil)
         .onAppear(perform: reload)
         .confirmationDialog(chosen?.name ?? "", isPresented: Binding(get: { chosen != nil }, set: { if !$0 { chosen = nil } }), titleVisibility: .visible) {
             if let backup = chosen {
                 Button("Restore\u{2026}") { restoring = backup }
-                ShareLink(item: backup.url) { Text("Share") }
+                ShareLink(item: BackupTransfer(backup: backup),
+                          preview: SharePreview(backup.url.lastPathComponent)) { Text("Share") }
                 Button("Rename") { newName = backup.name; renaming = backup }
                 Button("Delete", role: .destructive) { delete([backup]) }
             }
@@ -159,8 +177,8 @@ private struct BackupsRoot: View {
         }
         .accessibilityLabel("CSV")
         .accessibilityIdentifier("menu.backups.csv")
-        .sheet(item: Binding(get: { csvURL.map(ShareableURL.init) }, set: { if $0 == nil { csvURL = nil } })) { shareable in
-            ActivityView(items: [shareable.url])
+        .sheet(item: $csvFile) { file in
+            ActivityView(file: file)
         }
     }
 
@@ -211,7 +229,7 @@ private struct BackupsRoot: View {
     }
 
     private func backupRow(_ backup: BackupFile) -> some View {
-        let isSelected = selection.contains(backup.url)
+        let isSelected = selection.contains(backup.id)
         return HStack(spacing: 14) {
             if isEditing { SelectionCircle(isSelected: isSelected) }
             VStack(alignment: .leading, spacing: 2) {
@@ -225,13 +243,13 @@ private struct BackupsRoot: View {
         .contentShape(Rectangle())
         .onTapGesture {
             if isEditing {
-                if isSelected { selection.remove(backup.url) } else { selection.insert(backup.url) }
+                if isSelected { selection.remove(backup.id) } else { selection.insert(backup.id) }
             } else {
                 chosen = backup
             }
         }
         .accessibilityAddTraits(.isButton)
-        .draggable(backup.url)
+        .externalDragDrop { $0.draggable(BackupTransfer(backup: backup)) }
         .accessibilityIdentifier("menu.backups.row.\(backup.name)")
         .panelListRow()
         .swipeActions(edge: .trailing) {
@@ -243,7 +261,7 @@ private struct BackupsRoot: View {
     private var bottomButton: some View {
         if isEditing {
             PillTextButton(title: "Delete", isEnabled: !selection.isEmpty) {
-                delete(backups.filter { selection.contains($0.url) })
+                delete(backups.filter { selection.contains($0.id) })
             }
             .padding(.bottom, 20)
         } else {
@@ -264,7 +282,10 @@ private struct BackupsRoot: View {
         }
     }
 
-    private func reload() { backups = BackupStore.shared.list() }
+    private func reload() {
+        backups = BackupStore.shared.list()
+        selection.formIntersection(backups.map(\.id))
+    }
 
     private func create() {
         working = true
@@ -277,7 +298,7 @@ private struct BackupsRoot: View {
     }
 
     private func delete(_ doomed: [BackupFile]) {
-        BackupStore.shared.delete(doomed)
+        do { try BackupStore.shared.delete(doomed) } catch { message = error.localizedDescription }
         selection = []
         reload()
     }
@@ -289,11 +310,12 @@ private struct BackupsRoot: View {
     }
 
     private func restore(_ backup: BackupFile) {
-        let queue = app.store.dbQueue
+        working = true
         Task {
+            defer { working = false; reload() }
             do {
-                try await BackupStore.shared.restore(backup, into: queue)
-                await app.rescan()
+                try await app.restoreLibrary(backup)
+                selection = []
                 message = "Restored \(backup.name)."
             } catch {
                 message = error.localizedDescription
@@ -303,13 +325,14 @@ private struct BackupsRoot: View {
 
     private func importForScore(_ url: URL) {
         let importer = ForScoreImporter(store: app.store, collections: app.collections)
+        guard !app.restoringLibrary else { return }
         forScoreProgress = (0, 0)
-        Task {
+        app.services.libraryAccess.startImport {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             do {
                 let summary = try await importer.importBackup(at: url) { done, total in
-                    Task { @MainActor in forScoreProgress = (done, total) }
+                    Task { @MainActor in if forScoreProgress != nil { forScoreProgress = (done, total) } }
                 }
                 message = summary.text
             } catch {
@@ -320,7 +343,10 @@ private struct BackupsRoot: View {
     }
 
     private func exportCSV() {
-        do { csvURL = try MetadataCSV.writeExport(library.scoresByTitle) } catch { message = error.localizedDescription }
+        do {
+            let csv = MetadataCSV.export(library.scoresByTitle)
+            csvFile = try ExportedFile(data: Data(csv.utf8), title: "Volti Metadata", kind: .csv)
+        } catch { message = error.localizedDescription }
     }
 
     private func importCSV(_ url: URL) {
@@ -332,23 +358,20 @@ private struct BackupsRoot: View {
         }
         let originals = library.scores
         let updated = MetadataCSV.apply(text, to: originals)
-        Task {
+        app.services.libraryAccess.startImport {
             await app.save(updated, originals: originals)
             message = "Updated \(updated.count) \(updated.count == 1 ? "score" : "scores") from the CSV."
         }
     }
 }
 
-struct ShareableURL: Identifiable {
-    let url: URL
-    var id: URL { url }
-}
-
-struct ActivityView: UIViewControllerRepresentable {
-    let items: [Any]
+private struct ActivityView: UIViewControllerRepresentable {
+    let file: ExportedFile
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
-        UIActivityViewController(activityItems: items, applicationActivities: nil)
+        let controller = UIActivityViewController(activityItems: [file.url], applicationActivities: nil)
+        controller.completionWithItemsHandler = { [file] _, _, _, _ in file.discard() }
+        return controller
     }
 
     func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
@@ -394,7 +417,7 @@ private struct RecentlyDeletedView: View {
                     .frame(minHeight: 60)
                     .panelListRow()
                     .swipeActions(edge: .trailing) {
-                        Button("Delete", systemImage: "trash", role: .destructive) { pendingPurge = [score] }
+                        DeleteSwipeButton { pendingPurge = [score] }
                     }
                 }
                 if library.trashedScores.isEmpty {
@@ -437,43 +460,137 @@ private struct RecentlyDeletedView: View {
 }
 
 private struct RecentlyUpdatedView: View {
+    @Binding var backups: [CropBackup]
     let onBack: () -> Void
     @Environment(AppModel.self) private var app
-    @Environment(LibraryModel.self) private var library
     @Environment(ShellModel.self) private var shell
+    @State private var isEditing = false
+    @State private var selection: Set<String> = []
+    @State private var recovering: CropBackup?
+    @State private var pendingDelete: [CropBackup] = []
+    @State private var working = false
 
     var body: some View {
         VStack(spacing: 0) {
-            CardHeader(title: "Recently Updated") {
+            CardHeader(title: "Recently Updated", topInset: 10, height: 64) {
                 CircleIconButton(symbol: "chevron.left", label: "Back", action: onBack)
             } trailing: {
-                CircleIconButton(symbol: "xmark", label: "Close", action: shell.dismissPanel)
-            }
-            List {
-                ForEach(library.recentlyUpdatedScores) { score in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(score.title).font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
-                        Text("Updated \(score.modifiedAt.formatted(date: .abbreviated, time: .shortened))")
-                            .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
+                if isEditing {
+                    CircleIconButton(symbol: "checkmark", label: "Done", tint: .white, fill: Theme.status.destructive) {
+                        setEditing(false)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        app.open(score)
-                        shell.dismissPanel()
-                    }
-                    .panelListRow()
+                } else {
+                    PillTextButton(title: "Edit", isEnabled: !backups.isEmpty) { setEditing(true) }
+                    CircleIconButton(symbol: "xmark", label: "Close", action: shell.dismissPanel)
                 }
-                if library.recentlyUpdatedScores.isEmpty {
-                    Text("Scores whose PDF changed in the last 7 days appear here.")
-                        .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
-                        .listRowSeparator(.hidden)
-                        .panelListRow()
+            }
+            .padding(.horizontal, -6)
+            List {
+                ForEach(backups) { backup in
+                    if let score = app.library.score(id: backup.scoreID) {
+                        row(backup, title: score.title)
+                    }
                 }
             }
             .darkPanelList()
-            .contentMargins(.horizontal, 20, for: .scrollContent)
+            .contentMargins(.top, 42, for: .scrollContent)
+            .contentMargins(.bottom, isEditing ? 64 : 0, for: .scrollContent)
+        }
+        .overlay(alignment: .bottom) {
+            if isEditing { deleteButton.padding(.bottom, 10) }
         }
         .cardPage()
+        .disabled(working)
+        .onChange(of: backups) {
+            selection.formIntersection(backups.map(\.id))
+            if backups.isEmpty { setEditing(false) }
+        }
+        .background {
+            // PanelPrompt clears its binding before it runs the selected action.
+            let target = recovering
+            PanelPrompt(isPresented: Binding(
+                get: { recovering != nil }, set: { if !$0 { recovering = nil } }
+            ), title: "Recover Item", action: "Restore Original", destructive: true,
+                        alternative: .init(title: "Keep Both") { _ in
+                            restore(target, keepBoth: true)
+                        }) { _ in restore(target, keepBoth: false) }
+        }
+    }
+
+    private func row(_ backup: CropBackup, title: String) -> some View {
+        let selected = selection.contains(backup.id)
+        let days = backup.daysRemaining()
+        let remaining = days == 1 ? "1 day" : "\(days) days"
+        let date = backup.createdAt.formatted(date: .numeric, time: .shortened)
+        return Button {
+            if isEditing {
+                selection.formSymmetricDifference([backup.id])
+            } else {
+                recovering = backup
+            }
+        } label: {
+            HStack(spacing: 12) {
+                if isEditing { SelectionCircle(isSelected: selected) }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: "\(title) (automatic backup)")
+                        .font(.system(size: 17)).foregroundStyle(Theme.panel.primaryText)
+                    Text(verbatim: "\(date) - \(remaining) remaining")
+                        .font(.system(size: 15)).foregroundStyle(Theme.panel.secondaryText)
+                }
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                Spacer(minLength: 0)
+            }
+            .multilineTextAlignment(.leading)
+            .padding(.vertical, 14)
+            .padding(.horizontal, 16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("menu.backups.updated.\(backup.scoreID)")
+        .panelListRow(selected: selected)
+        .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] - 16 }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if !isEditing {
+                DeleteSwipeButton { delete([backup]) }
+            }
+        }
+    }
+
+    private var deleteButton: some View {
+        CircleIconButton(symbol: "trash", label: "Delete") {
+            pendingDelete = backups.filter { selection.contains($0.id) }
+        }
+        .disabled(selection.isEmpty)
+        .confirmationDialog("Delete permanently?", isPresented: Binding(
+            get: { !pendingDelete.isEmpty }, set: { if !$0 { pendingDelete = [] } }
+        ), titleVisibility: .visible, presenting: pendingDelete) { doomed in
+            Button("Delete", role: .destructive) { delete(doomed) }
+        } message: { _ in
+            Text("The selected automatic backups will be removed.")
+        }
+    }
+
+    private func setEditing(_ editing: Bool) {
+        withAnimation(Motion.editToggle) { isEditing = editing }
+        selection = []
+        pendingDelete = []
+    }
+
+    private func delete(_ backups: [CropBackup]) {
+        perform { try await app.store.deleteCropBackups(backups) }
+    }
+
+    private func restore(_ backup: CropBackup?, keepBoth: Bool) {
+        guard let backup else { return }
+        perform { try await app.services.restoreCropBackup(backup, keepBoth: keepBoth, from: app) }
+    }
+
+    private func perform(_ action: @escaping @MainActor () async throws -> Void) {
+        guard !working else { return }
+        working = true
+        Task {
+            defer { working = false }
+            do { try await action() } catch { app.errorMessage = error.localizedDescription }
+        }
     }
 }
