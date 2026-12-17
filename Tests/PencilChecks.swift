@@ -7,6 +7,17 @@ struct PencilChecks {
         precondition(Pref.Exit.allCases.map(\.rawValue) == ["Short", "Long", "Never"])
         precondition(Pref.Tap.allCases.map(\.rawValue) == ["Preset picker", "Undo", "Off"])
         precondition(Pref.Swipe.allCases.map(\.rawValue) == ["Undo/redo", "Previous/next preset", "Off"])
+        precondition(Pref.exit.key == "setting.pencilAutoExit")
+        precondition(Pref.tap.key == "setting.pencilHoverTap")
+        precondition(Pref.swipe.key == "setting.pencilHoverSwipe")
+        for raw in [nil, "", "unknown"] as [String?] {
+            precondition(Pref.exit.resolve(raw) == .never)
+            precondition(Pref.tap.resolve(raw) == .presets)
+            precondition(Pref.swipe.resolve(raw) == .history)
+        }
+        precondition(Pref.exit.resolve("Short") == .short)
+        precondition(Pref.tap.resolve("Off") == .off)
+        precondition(Pref.swipe.resolve("Off") == .off)
         var session = PencilActivity()
         precondition(session.delay == nil)
         for mode in Pref.Exit.allCases {

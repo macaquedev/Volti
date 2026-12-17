@@ -1,14 +1,25 @@
 import Foundation
 
 enum PencilPreferences {
-    static let exit = "setting.pencilAutoExit"
+    struct Choice<Value: RawRepresentable & Sendable>: Sendable where Value.RawValue == String {
+        let key: String
+        let fallback: Value
+
+        func resolve(_ raw: String?) -> Value {
+            raw.flatMap(Value.init(rawValue:)) ?? fallback
+        }
+
+        var current: Value { resolve(UserDefaults.standard.string(forKey: key)) }
+    }
+
+    static let exit = Choice(key: "setting.pencilAutoExit", fallback: Exit.never)
     static let tilt = "setting.pencilTilt"
     static let pressure = "setting.pencilPressure"
     static let anyTime = "setting.pencilSwitchAnyTime"
     static let hover = "setting.pencilHover"
-    static let tap = "setting.pencilHoverTap"
+    static let tap = Choice(key: "setting.pencilHoverTap", fallback: Tap.presets)
     static let pinch = "setting.pencilHoverPinch"
-    static let swipe = "setting.pencilHoverSwipe"
+    static let swipe = Choice(key: "setting.pencilHoverSwipe", fallback: Swipe.history)
 
     enum Exit: String, CaseIterable {
         case short = "Short", long = "Long", never = "Never"

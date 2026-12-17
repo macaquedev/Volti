@@ -4,14 +4,14 @@ struct PencilPage: View {
     private typealias Preferences = PencilPreferences
     @AppStorage(SettingsKeys.pencilAutoAnnotate) private var autoEnter = true
     @AppStorage(SettingsKeys.preventFingerDrawing) private var preventFingerDrawing = false
-    @AppStorage(Preferences.exit) private var exit = Preferences.Exit.never
+    @AppStorage(Preferences.exit.key) private var exit = Preferences.exit.fallback
     @AppStorage(Preferences.tilt) private var tilt = true
     @AppStorage(Preferences.pressure) private var pressure = true
     @AppStorage(Preferences.anyTime) private var anyTime = false
     @AppStorage(Preferences.hover) private var hover = true
-    @AppStorage(Preferences.tap) private var tap = Preferences.Tap.presets
+    @AppStorage(Preferences.tap.key) private var tap = Preferences.tap.fallback
     @AppStorage(Preferences.pinch) private var pinch = true
-    @AppStorage(Preferences.swipe) private var swipe = Preferences.Swipe.history
+    @AppStorage(Preferences.swipe.key) private var swipe = Preferences.swipe.fallback
     @State private var choosingExit = false
 
     private let tint = Theme.settingsTint.annotation

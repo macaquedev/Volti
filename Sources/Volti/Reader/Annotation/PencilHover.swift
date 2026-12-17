@@ -45,22 +45,14 @@ final class PencilHover: NSObject, UIGestureRecognizerDelegate {
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if gestureRecognizer is UIHoverGestureRecognizer { return true }
         guard !indicator.isHidden, model.isEditing else { return false }
-        if gestureRecognizer is UITapGestureRecognizer { return tapAction != .off }
-        if gestureRecognizer is UISwipeGestureRecognizer { return swipeAction != .off }
+        if gestureRecognizer is UITapGestureRecognizer { return PencilPreferences.tap.current != .off }
+        if gestureRecognizer is UISwipeGestureRecognizer { return PencilPreferences.swipe.current != .off }
         return PencilPreferences.enabled(PencilPreferences.pinch)
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
         gestureRecognizer is UIHoverGestureRecognizer && other is UIHoverGestureRecognizer
-    }
-
-    private var tapAction: PencilPreferences.Tap {
-        UserDefaults.standard.string(forKey: PencilPreferences.tap).flatMap(PencilPreferences.Tap.init(rawValue:)) ?? .presets
-    }
-
-    private var swipeAction: PencilPreferences.Swipe {
-        UserDefaults.standard.string(forKey: PencilPreferences.swipe).flatMap(PencilPreferences.Swipe.init(rawValue:)) ?? .history
     }
 
     func hide() {
@@ -84,7 +76,7 @@ final class PencilHover: NSObject, UIGestureRecognizerDelegate {
     }
 
     @objc private func tapped() {
-        switch tapAction {
+        switch PencilPreferences.tap.current {
         case .presets: NotificationCenter.default.post(name: .pencilPresetPicker, object: model)
         case .undo: model.undoManager?.undo()
         case .off: break
@@ -93,7 +85,7 @@ final class PencilHover: NSObject, UIGestureRecognizerDelegate {
 
     @objc private func swiped(_ gesture: UISwipeGestureRecognizer) {
         let forward = gesture.direction == .right
-        switch swipeAction {
+        switch PencilPreferences.swipe.current {
         case .history:
             if forward { model.undoManager?.redo() } else { model.undoManager?.undo() }
         case .presets:

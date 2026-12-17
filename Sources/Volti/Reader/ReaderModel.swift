@@ -82,8 +82,7 @@ final class ReaderModel: Identifiable {
     func beginAnnotating(pencil: Bool = false) {
         guard let annotations, renderer != nil, onAnnotate(self) else { return }
         guard !annotations.isEditing else { return }
-        let exit = UserDefaults.standard.string(forKey: PencilPreferences.exit).flatMap(PencilPreferences.Exit.init(rawValue:))
-        pencilActivity.exit = pencil ? (exit ?? .never) : .never
+        pencilActivity.exit = pencil ? PencilPreferences.exit.current : .never
         annotations.beginEditing(page: physicalPage)
     }
 
