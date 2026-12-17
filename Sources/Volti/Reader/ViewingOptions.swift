@@ -89,6 +89,22 @@ struct ViewingOptions: Equatable, Sendable {
         }
     }
 
+    /// Resolve a single-finger drag on a fitting portrait sheet. Return nil for a tap.
+    func fingerTurn(startFraction: CGFloat, translation: CGSize, duration: TimeInterval) -> TurnDirection? {
+        let horizontal = abs(translation.width) > abs(translation.height)
+        let motion = horizontal ? horizontalOffset(translation.width) : translation.height
+        let distance = abs(motion)
+        guard distance >= 35, distance >= 60 * duration else { return nil }
+
+        // Slow drags from the margins use the starting side. Flicks and central
+        // drags follow the dominant axis. Both cutoffs are approximate iPad measurements.
+        if distance < 500 * duration {
+            if startFraction <= 0.285 { return horizontalTurn(.previous) }
+            if startFraction >= 0.715 { return horizontalTurn(.next) }
+        }
+        return motion < 0 ? .next : .previous
+    }
+
     func horizontalOffset(_ x: CGFloat) -> CGFloat {
         rightToLeft ? -x : x
     }

@@ -31,7 +31,13 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private var resizeGhost: PageCanvas?
     private var curlTurn: (view: PageCurlView, settle: () -> Void)?
     private var draggedCurl: (direction: TurnDirection, returnTo: ReadingPosition)?
-    private lazy var curlPan = UIPanGestureRecognizer(target: self, action: #selector(handleCurlPan(_:)))
+    private struct FingerDrag {
+        weak var canvas: PageCanvas?
+        let start: CGPoint
+        let time: TimeInterval
+    }
+    private var fingerDrag: FingerDrag?
+    private lazy var pagePan = UIPanGestureRecognizer(target: self, action: #selector(handlePagePan(_:)))
     private var editor: AnnotationEditorView?
     private var ruler: AnnotationRuler?
     private var annotations: AnnotationModel? { model.annotations }
@@ -859,6 +865,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
                 // A short release fails the hold immediately. A completed hold owns the touch.
                 tap.require(toFail: hold)
                 doubleTap.require(toFail: hold)
+                pagePan.require(toFail: hold)
             } else {
                 // Keep multi-finger taps enabled during annotation for Undo and Redo.
                 let multi = UITapGestureRecognizer(target: self, action: #selector(handleMultiTap(_:)))
@@ -868,9 +875,12 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             }
         }
 
-        curlPan.delegate = self
-        view.addGestureRecognizer(curlPan)
-        readerGestures.append(curlPan)
+        pagePan.maximumNumberOfTouches = 1
+        pagePan.delegate = self
+        tap.require(toFail: pagePan)
+        doubleTap.require(toFail: pagePan)
+        view.addGestureRecognizer(pagePan)
+        readerGestures.append(pagePan)
 
         for (direction, selector) in [
             (UISwipeGestureRecognizer.Direction.left, #selector(handleSwipeLeft)),
@@ -879,7 +889,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             let swipe = UISwipeGestureRecognizer(target: self, action: selector)
             swipe.direction = direction
             swipe.delegate = self
-            swipe.require(toFail: curlPan)
+            swipe.require(toFail: pagePan)
             view.addGestureRecognizer(swipe)
             readerGestures.append(swipe)
         }
@@ -892,7 +902,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         guard !taps.menuVisible else { return false }
-        if (gestureRecognizer === curlPan || gestureRecognizer is UISwipeGestureRecognizer),
+        if (gestureRecognizer === pagePan || gestureRecognizer is UISwipeGestureRecognizer),
            canvas?.isDividerTouch(touch.view) == true { return false }
         // Links keep the reader’s one-finger hold. Buttons own their edit gesture.
         var target = touch.view
@@ -902,6 +912,11 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
                 return hold.minimumPressDuration > 0 && hold.numberOfTouchesRequired == 1 && touch.type != .pencil
             }
             target = candidate.superview
+        }
+        if gestureRecognizer === pagePan {
+            fingerDrag = touch.type == .direct && pagePan.numberOfTouches == 0
+                ? FingerDrag(canvas: canvas, start: touch.location(in: view), time: touch.timestamp)
+                : nil
         }
         return true
     }
@@ -936,14 +951,35 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         if let hold = gestureRecognizer as? UILongPressGestureRecognizer, hold.minimumPressDuration == 0 {
             return !options.performanceMode && (UserDefaults.standard.object(forKey: SettingsKeys.pencilAutoAnnotate) as? Bool ?? true)
         }
-        return gestureRecognizer !== curlPan || curlStart() != nil
+        return gestureRecognizer !== pagePan || curlStart() != nil || canDragPage
+    }
+
+    private var canDragPage: Bool {
+        guard allowsSwiping, let canvas, fingerDrag?.canvas === canvas, !canvas.isZoomed,
+              let app, app.isActive, app.tabs.active === model, !app.blocksExternalNavigation else { return false }
+        let layout = layout(half: position.half)
+        return !layout.isLandscape && !layout.scrollsBeforeTurning(contentHeight: canvas.contentSize.height, zoomed: false)
+    }
+
+    private func finishPageDrag(_ pan: UIPanGestureRecognizer) {
+        guard canDragPage, let drag = fingerDrag, !taps.menuVisible else { return }
+        let end = pan.location(in: view)
+        let delta = CGSize(width: end.x - drag.start.x, height: end.y - drag.start.y)
+        let fraction = drag.start.x / max(1, view.bounds.width)
+        let duration = ProcessInfo.processInfo.systemUptime - drag.time
+        if let direction = options.fingerTurn(startFraction: fraction, translation: delta, duration: duration) {
+            turn(direction)
+        } else {
+            handleTap(atFraction: fraction)
+        }
     }
 
     private func curlStart() -> (direction: TurnDirection, origin: PageCurlView.Origin, target: ReadingPosition)? {
         guard allowsSwiping, options.pageTransition == .curl, curlTurn == nil, let canvas, !canvas.isZoomed,
               !layout(half: false).scrollsPages else { return nil }
-        let translation = curlPan.translation(in: view)
-        let location = curlPan.location(in: view)
+        let translation = pagePan.translation(in: view)
+        guard abs(translation.x) > abs(translation.y) else { return nil }
+        let location = pagePan.location(in: view)
         let start = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
         let bounds = view.bounds
         let nearTop = start.y < bounds.height * Self.curlCornerFraction
@@ -959,10 +995,12 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         return nil
     }
 
-    @objc private func handleCurlPan(_ pan: UIPanGestureRecognizer) {
+    @objc private func handlePagePan(_ pan: UIPanGestureRecognizer) {
         switch pan.state {
         case .began:
+            pendingTap?.cancel()
             guard let start = curlStart() else { return }
+            fingerDrag = nil
             let returnTo = position
             show(start.target, direction: start.direction, draggedFrom: start.origin)
             if curlTurn != nil { draggedCurl = (start.direction, returnTo) }
@@ -970,6 +1008,8 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         case .changed:
             trackCurl(pan)
         case .ended, .cancelled, .failed:
+            if pan.state == .ended, fingerDrag != nil { finishPageDrag(pan) }
+            fingerDrag = nil
             releaseCurl(pan)
         default:
             break

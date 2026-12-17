@@ -359,6 +359,7 @@ struct ReaderChecks {
         checkPageNumbers()
         checkSeekBar()
         checkTurnDirection()
+        checkFingerSwipes()
         checkPageTurns()
         checkButtonSettings()
         let order = SearchCategory.ordered("tags,invalid,scores,tags")
@@ -651,6 +652,38 @@ struct ReaderChecks {
             precondition(options.horizontalOffset(leading - trailing) < 0)
         }
         print("Horizontal tap, performance mode, swipe and drag directions passed")
+    }
+
+    static func checkFingerSwipes() {
+        for rtl in [false, true] {
+            let options = ViewingOptions(rightToLeft: rtl)
+            func swipe(_ x: CGFloat, _ dx: CGFloat, _ dy: CGFloat, _ seconds: Double) -> TurnDirection? {
+                options.fingerTurn(startFraction: x / 1024, translation: CGSize(width: dx, height: dy),
+                                   duration: seconds)
+            }
+
+            // Upright 1024 pt iPad. Slow swipes from the margins keep their side.
+            let left: TurnDirection = rtl ? .next : .previous
+            let right = left.flipped
+            precondition(swipe(198, 0, -294, 0.75) == left)
+            precondition(swipe(876, 0, 294, 0.75) == right)
+            precondition(swipe(208, -120, 0, 0.44) == left)
+            precondition(swipe(870, 100, 0, 0.34) == right)
+            precondition(swipe(198, 0, -294, 0.195) == .next)
+            precondition(swipe(876, 0, 294, 0.195) == .previous)
+            precondition(swipe(208, -120, 0, 0.15) == right)
+            precondition(swipe(874, 120, 0, 0.14) == left)
+            precondition(swipe(482, 0, -294, 0.75) == .next)
+            precondition(swipe(484, 0, 294, 0.75) == .previous)
+            precondition(swipe(718, 0, 290, 0.75) == .previous)
+            precondition(swipe(360, 268, -218, 0.61) == left)
+            precondition(swipe(484, -332, 0, 0.9) == right)
+            precondition(swipe(488, 0, -34, 0.24) == nil)
+            precondition(swipe(488, 0, -35, 0.32) == .next)
+            precondition(swipe(522, -34, 0, 0.32) == nil)
+            precondition(swipe(522, -36, 0, 0.32) == right)
+        }
+        print("Finger swipes, side drags and short releases passed")
     }
 
     static func checkSeekBar() {
