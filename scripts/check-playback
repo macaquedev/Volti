@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -f "$tmp/check-playback"; rmdir "$tmp"' EXIT
-swiftc -swift-version 6 Sources/Volti/Audio/{AutoturnCounter,PlaybackSettings,LinkedTrackKey}.swift Sources/Volti/Storage/ScoreTrack.swift \
+swiftc -whole-module-optimization -swift-version 6 Sources/Volti/Audio/{AutoturnCounter,PlaybackSettings,LinkedTrackKey}.swift Sources/Volti/Storage/ScoreTrack.swift \
     Sources/Volti/Reader/{PlaybackQueue,ScorePlayback}.swift \
     Sources/Volti/Library/{ReaderWindowRequest,SetlistResume}.swift Tests/PlaybackChecks.swift -o "$tmp/check-playback"
 "$tmp/check-playback"
