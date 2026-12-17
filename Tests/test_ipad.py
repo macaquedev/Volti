@@ -7,7 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, call, patch
 
 scripts = Path(__file__).resolve().parents[1] / "scripts"
 with patch.object(sys, "path", [str(scripts), *sys.path]):
@@ -37,7 +37,10 @@ class InputTests(unittest.IsolatedAsyncioTestCase):
             "exceptions": dict(PyMobileDevice3Exception=RuntimeError),
             "remote.core_device.device_info": dict(DeviceInfoService=service(self.info),
                                                    select_display=lambda info: info["displays"][0]),
-            "remote.core_device.hid_service": dict(IndigoHIDService=service(self.hid)),
+            "remote.core_device.hid_service": dict(
+                IndigoHIDService=service(self.hid),
+                DIGITIZER_EVENT_START="start", DIGITIZER_EVENT_POSITION="move", DIGITIZER_EVENT_END="end",
+            ),
             "remote.core_device.screen_capture_service": dict(ScreenCaptureService=service(self.core)),
             "services.dvt.instruments.dvt_provider": dict(DvtProvider=service(object())),
             "services.dvt.instruments.screenshot": dict(Screenshot=service(self.dvt)),
@@ -75,6 +78,26 @@ class InputTests(unittest.IsolatedAsyncioTestCase):
                 await self.send(line)
         self.assertEqual(self.hid.drag.await_count, 1)
         self.hid.tap.assert_not_awaited()
+
+    @patch("ipad.asyncio.sleep", new_callable=AsyncMock)
+    async def test_hold_then_drag(self, pause):
+        await self.send("drag 512 1366 1536 0 --steps 2 --duration .5 --hold .85")
+        self.assertEqual(self.hid.send_digitizer.await_args_list, [
+            call(.25, .5, "start"), call(.5, .25, "move"), call(.75, 0, "move"), call(.75, 0, "end"),
+        ])
+        self.assertEqual(pause.await_args_list, [call(.85), call(.25), call(.25), call(.12)])
+        self.hid.drag.assert_not_awaited()
+        with self.assertRaisesRegex(ValueError, "outside"):
+            await self.send("drag 512 1366 2048 0 --hold .7")
+        self.assertEqual(self.hid.send_digitizer.await_count, 4)
+
+    @patch("ipad.asyncio.sleep", new_callable=AsyncMock)
+    async def test_failed_drag_releases_at_last_accepted_point(self, pause):
+        self.hid.send_digitizer.side_effect = [None, None, TimeoutError(), None]
+        with self.assertRaises(TimeoutError):
+            await self.send("drag 512 1366 1536 0 --steps 2 --hold .85")
+        self.hid.send_digitizer.assert_awaited_with(.5, .25, "end")
+        self.device.close.assert_awaited_once()
 
     async def test_uncalibrated_or_invalid_display(self):
         display = dict(DISPLAY, currentMode={"size": [1600, 1200]}, currentOrientation="rot0")
@@ -117,6 +140,7 @@ class InputTests(unittest.IsolatedAsyncioTestCase):
 
     def test_parse_before_connect(self):
         for args in ("tap 1 2 --hold nan", "tap 1 2 --hold 1 --double", "drag 1 2 3 4 --steps 0",
+                     "drag 1 2 3 4 --hold nan", "drag 1 2 3 4 --hold 1 --second 1 2 3 4",
                      "drag 1 2 3 4 --duration -1", "tap 1 2 --rotation 45"):
             with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 ipad.parse_args(args.split())

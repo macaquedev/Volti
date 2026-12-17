@@ -80,6 +80,29 @@ def touch_points(display, pixels, rotation):
     return tuple(points)
 
 
+async def held_drag(hid, points, args):
+    """Keep contact through long-press recognition and the drop."""
+    from pymobiledevice3.remote.core_device.hid_service import (
+        DIGITIZER_EVENT_END, DIGITIZER_EVENT_POSITION, DIGITIZER_EVENT_START,
+    )
+
+    x, y, end_x, end_y = points
+    last = (x, y)
+    await hid.send_digitizer(*last, DIGITIZER_EVENT_START)
+    try:
+        await asyncio.sleep(args.hold)
+        for step in range(1, args.steps + 1):
+            await asyncio.sleep(args.duration / args.steps)
+            t = step / args.steps
+            position = (x + (end_x - x) * t, y + (end_y - y) * t)
+            await hid.send_digitizer(*position, DIGITIZER_EVENT_POSITION)
+            last = position
+        # Give the drop target a moment to accept the dragged item.
+        await asyncio.sleep(0.12)
+    finally:
+        await hid.send_digitizer(*last, DIGITIZER_EVENT_END)
+
+
 async def gesture(device, args):
     from pymobiledevice3.remote.core_device.device_info import DeviceInfoService, select_display
     from pymobiledevice3.remote.core_device.hid_service import IndigoHIDService
@@ -91,7 +114,9 @@ async def gesture(device, args):
         pixels.extend([args.x2, args.y2, *(args.second or [])])
     points = touch_points(display, pixels, args.rotation)
     async with IndigoHIDService(device) as hid:
-        if args.command == "drag":
+        if args.command == "drag" and args.hold:
+            await held_drag(hid, points, args)
+        elif args.command == "drag":
             await hid.drag(*points[:4], steps=args.steps, duration=args.duration, second=points[4:] or None)
         else:
             await hid.tap(*points, hold=args.hold)
@@ -156,7 +181,9 @@ def parse_args(argv=None):
     drag.add_argument("y2", type=int)
     drag.add_argument("--duration", type=seconds, default=0.3, help="drag time in seconds (default 0.3)")
     drag.add_argument("--steps", type=int, default=20, help="number of interpolated moves (default 20)")
-    drag.add_argument("--second", type=int, nargs=4, metavar=("X", "Y", "X2", "Y2"),
+    mode = drag.add_mutually_exclusive_group()
+    mode.add_argument("--hold", type=seconds, help="long-press for this many seconds before dragging")
+    mode.add_argument("--second", type=int, nargs=4, metavar=("X", "Y", "X2", "Y2"),
                       help="second finger start and end pixels for a pinch")
     args = parser.parse_args(argv)
     args.command = args.command or "items"
