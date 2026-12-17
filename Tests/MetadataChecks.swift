@@ -741,7 +741,10 @@ enum MetadataChecks {
         second.filename = "Other, \"QA\".pdf"
         second.tags = "A\r\nB\nC"
         let scores = [first, second]
-        let csv = MetadataCSV.export(scores)
+        // Fixed legacy input remains independent of the forScore writer.
+        let csv = "Filename,Title,Composers,Reference,Tags\r\n"
+            + "Score.pdf,\"First\r\nSecond\",\"A,\u{301}B\"\"\u{301}C\",\"𝄞, \"\"Café\"\"\n日本語\rB♭\",\r\n"
+            + "\"Other, \"\"QA\"\".pdf\",Score,,,\"A\r\nB\nC\"\r\n"
         precondition(csv.contains("\"First\r\nSecond\""))
         precondition(MetadataCSV.apply(csv, to: scores) == scores)
         let withBOM = String(decoding: [0xEF, 0xBB, 0xBF] + csv.utf8, as: UTF8.self)
@@ -841,12 +844,13 @@ enum MetadataChecks {
         var changed = sample
         changed.title = "Café, 日本語; 𝄞\t\"B♭\"\r\nSecond"
         changed.tags = "Comma,\u{301}semicolon;\u{301}tab\tmark"
-        let legacy = MetadataCSV.export([changed])
+        let legacy = "Filename,Title,Composers,Genres,Tags,Labels,Reference,Rating,Difficulty,Duration,Tempo,Key\r\n"
+            + "Score.pdf,\"Café, 日本語; 𝄞\t\"\"B♭\"\"\r\nSecond\",,,\"Comma,\u{301}semicolon;\u{301}tab\tmark\",,,2,,1:23,88,B♭ minor\r\n"
         let legacyPlan = try! MetadataCSV.plan(Data(legacy.utf8), to: [sample])
         precondition(legacyPlan.edits == [changed] && !legacyPlan.isForScore)
         for encoding in MetadataCSV.Encoding.allCases {
             for separator in MetadataCSV.Separator.allCases {
-                let data = try! MetadataCSV.exportData([changed], encoding: encoding, separator: separator)
+                let data = try! MetadataCSV.prepareExport([changed], activeID: nil, encoding: encoding, separator: separator).data
                 let text: String
                 switch encoding {
                 case .utf8:
@@ -912,13 +916,30 @@ enum MetadataChecks {
         let header = "Filename,Title,Start Page (Bookmark),End Page (Bookmark),Composers,Genres,Tags,Labels,Reference,Rating,Difficulty,Minutes,Seconds,keysf,keymi"
         let parent = "Score.pdf,Score,,,,,,,,2,0,1,23,-5,1"
         let child = "Score.pdf,Part,2,3,,,,,,0,0,,,,"
+        func format(_ input: [Score], _ id: Int64? = nil, separator: MetadataCSV.Separator = .comma) -> MetadataCSV.Export {
+            try! MetadataCSV.prepareExport(input, activeID: id, encoding: .utf8, separator: separator)
+        }
         func exported(_ input: [Score]) -> String {
-            String(decoding: try! MetadataCSV.exportData(input, encoding: .utf8, separator: .comma), as: UTF8.self)
+            String(decoding: format(input).data, as: UTF8.self)
         }
         precondition(exported(scores) == header + "\n" + parent + "\n" + child + "\n")
         precondition(exported([item, page]) == header + "\n")
-        precondition(MetadataCSV.exportWarning([item, page]) != nil)
-        precondition(MetadataCSV.exportWarning(scores) == nil)
+        precondition(format([item, page]).warning != nil && format(scores).warning == nil)
+        var later = sample
+        later.lastPage = 2
+        let reviewed = format([sample, item])
+        precondition(reviewed == format([later, item]))
+        precondition(reviewed != format([sample, item], 2))
+        precondition(reviewed != format([sample, item], separator: .semicolon))
+        var other = item
+        other.id = 4
+        let replaced = format([sample, other])
+        precondition(reviewed.data == replaced.data && reviewed != replaced)
+        later.addedAt = sample.addedAt.addingTimeInterval(60)
+        precondition(reviewed != format([later, item]))
+        other = item
+        other.title = "Later"
+        precondition(reviewed != format([sample, other]))
         func preview(_ rows: [String]) -> MetadataCSV.Plan {
             try! MetadataCSV.plan(([header] + rows).joined(separator: "\n"), to: scores)
         }
@@ -1008,7 +1029,7 @@ enum MetadataChecks {
         var unusual = sample
         unusual.musicalKey = "D# major"
         let special = exported([unusual])
-        precondition(special.hasSuffix(",-10,0\n") && MetadataCSV.exportWarning([unusual]) != nil)
+        precondition(special.hasSuffix(",-10,0\n") && format([unusual]).warning != nil)
         let preserved = try! MetadataCSV.plan(special, to: [unusual])
         precondition(preserved.edits.isEmpty && preserved.unsupportedKeyCount == 1)
         let cleared = try! MetadataCSV.plan(special, to: [sample])

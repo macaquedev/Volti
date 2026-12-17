@@ -9,14 +9,13 @@ struct MetadataCSVMenu: View {
     @AppStorage("setting.csv.encoding") private var encoding = MetadataCSV.Encoding.utf8
     @AppStorage("setting.csv.separator") private var separator = MetadataCSV.Separator.comma
     @State private var showingSettings = false
-    @State private var exportNotice: String?
+    @State private var pendingExport: MetadataCSV.Export?
 
     var body: some View {
         Menu {
             Section("Metadata › CSV") {
                 Button("Export", systemImage: "tray.and.arrow.up") {
-                    if let warning = MetadataCSV.exportWarning(library.visibleEntries) { exportNotice = warning }
-                    else { export() }
+                    export()
                 }
                 Button("Import", systemImage: "tray.and.arrow.down", action: importFiles)
             }
@@ -41,12 +40,12 @@ struct MetadataCSVMenu: View {
             }
         }
         .alert("CSV Export", isPresented: Binding(
-            get: { exportNotice != nil }, set: { if !$0 { exportNotice = nil } }
-        )) {
+            get: { pendingExport != nil }, set: { if !$0 { pendingExport = nil } }
+        ), presenting: pendingExport) { review in
             Button("Cancel", role: .cancel) {}
-            Button("Export") { export() }
-        } message: {
-            Text(exportNotice ?? "")
+            Button("Export") { export(confirming: review) }
+        } message: { review in
+            Text(review.warning ?? "")
         }
     }
 
@@ -73,12 +72,22 @@ struct MetadataCSVMenu: View {
         .background(Theme.panel.card)
     }
 
-    private func export() {
+    private func export(confirming review: MetadataCSV.Export? = nil) {
         guard !app.restoringLibrary, delivery == nil else { return }
         do {
             let entries = SortKey.ordered(library.visibleEntries, ignoreArticles: library.ignoreArticles)
-            let data = try MetadataCSV.exportData(entries, encoding: encoding, separator: separator)
-            let file = try ExportedFile(data: data, title: "Export", kind: separator == .tab ? .tsv : .csv)
+            let current = try MetadataCSV.prepareExport(entries, activeID: library.membership.activeID,
+                                                        encoding: encoding, separator: separator)
+            if let review {
+                guard current == review else {
+                    app.errorMessage = "The library or CSV settings changed. Start the export again."
+                    return
+                }
+            } else if current.warning != nil {
+                pendingExport = current
+                return
+            }
+            let file = try ExportedFile(data: current.data, title: "Export", kind: current.separator == .tab ? .tsv : .csv)
             delivery = ShareDelivery(content: .file(file), print: false)
         } catch {
             app.errorMessage = error.localizedDescription

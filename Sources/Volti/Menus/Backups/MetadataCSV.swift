@@ -63,10 +63,23 @@ enum MetadataCSV {
         return result
     }
 
-    static func exportWarning(_ scores: [Score]) -> String? {
-        let rows = exportRows(scores)
-        let omitted = scores.lazy.filter(\.isItemBookmark).count - rows.lazy.filter { $0.2 != nil }.count
-        let keys = rows.lazy.filter { signature($0.0.musicalKey).unsupported }.count
+    /// The fields sent to the share sheet and the warning describe the same export.
+    /// The identities keep an open confirmation from switching libraries or generations.
+    struct Export: Equatable {
+        struct Source: Equatable {
+            let id: Int64?
+            let addedAt: Date
+            let sha256: String
+        }
+
+        let activeID: Int64?
+        let sources: [Source]
+        let separator: Separator
+        let data: Data
+        let warning: String?
+    }
+
+    private static func exportWarning(omitted: Int, keys: Int) -> String? {
         var warnings: [String] = []
         if omitted > 0 {
             let subject = omitted == 1 ? "1 bookmark needs" : "\(omitted) bookmarks need"
@@ -79,10 +92,17 @@ enum MetadataCSV {
         return warnings.isEmpty ? nil : warnings.joined(separator: "\n")
     }
 
-    static func exportData(_ scores: [Score], encoding: Encoding, separator: Separator) throws -> Data {
+    static func prepareExport(_ scores: [Score], activeID: Int64?, encoding: Encoding,
+                              separator: Separator) throws -> Export {
         var rows = [forScoreColumns]
+        var sources: [Export.Source] = []
+        var omitted = scores.lazy.filter(\.isItemBookmark).count
+        var unsupported = 0
         for (score, name, bounds) in exportRows(scores) {
+            sources.append(.init(id: score.id, addedAt: score.addedAt, sha256: score.sha256))
+            if bounds != nil { omitted -= 1 }
             let key = signature(score.musicalKey)
+            if key.unsupported { unsupported += 1 }
             let duration = score.durationSeconds
             let metadata = [score.composer, score.genres, score.tags, score.labels, score.reference].map { $0 ?? "" }
             var row = [name, score.title, bounds.map { String($0.lowerBound) } ?? "",
@@ -94,27 +114,15 @@ enum MetadataCSV {
             rows.append(row)
         }
         let text = encode(rows, separator: separator.scalar, newline: "\n")
+        let data: Data
         switch encoding {
-        case .utf8: return Data(text.utf8)
+        case .utf8: data = Data(text.utf8)
         case .utf16:
-            guard let data = text.data(using: .utf16LittleEndian) else { throw PlanError.invalidEncoding }
-            return Data([0xff, 0xfe]) + data
+            guard let bytes = text.data(using: .utf16LittleEndian) else { throw PlanError.invalidEncoding }
+            data = Data([0xff, 0xfe]) + bytes
         }
-    }
-
-    static func export(_ scores: [Score]) -> String {
-        export(scores, separator: ",")
-    }
-
-    private static func export(_ scores: [Score], separator: Unicode.Scalar) -> String {
-        let rows = scores.filter { !$0.isBookmark }.map { score in
-            [score.filename, score.title, score.composer ?? "", score.genres ?? "", score.tags ?? "",
-             score.labels ?? "", score.reference ?? "", score.rating == 0 ? "" : "\(score.rating)",
-             score.difficulty == 0 ? "" : "\(score.difficulty)",
-             score.durationSeconds.map(MetadataValues.formatDuration) ?? "",
-             score.tempo.map(String.init) ?? "", score.musicalKey ?? ""]
-        }
-        return encode([columns] + rows, separator: separator, newline: "\r\n")
+        return Export(activeID: activeID, sources: sources, separator: separator, data: data,
+                      warning: exportWarning(omitted: omitted, keys: unsupported))
     }
 
     private static func encode(_ rows: [[String]], separator: Unicode.Scalar, newline: String) -> String {
