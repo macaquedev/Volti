@@ -164,6 +164,19 @@ struct PDFExportChecks {
         precondition(images[0] == images[1] && Set(images).count == 3)
     }
 
+    static func checkStreamBody(_ file: PDFFile) throws {
+        var update = PDFUpdate(file: file)
+        let payload = Data([0, 255, 13, 10])
+        let ref = update.addStream(PDFDictionary(["Length": .integer(1), "Label": .text("test")]), data: payload)
+        let delta = update.serialized(file: file, baseLength: file.bytes.count, trailer: PDFDictionary())
+        let reopened = try PDFFile(bytes: file.bytes + delta)
+        precondition(reopened.usesXRefStreams == file.usesXRefStreams)
+        let stream = try reopened.fetch(ref, includingStream: true).stream!
+        precondition(stream.data == payload && stream.dictionary["Label"] == .text("test"))
+        // The encrypted fixture uses AES with a 16-byte IV and one padded block.
+        precondition(stream.dictionary["Length"]?.integer == (file.isEncrypted ? 32 : payload.count))
+    }
+
     static func main() throws {
         try checkFlate()
         checkEditablePaths()
@@ -171,6 +184,7 @@ struct PDFExportChecks {
         let output = URL(fileURLWithPath: CommandLine.arguments[2])
         let bytes = try Data(contentsOf: input)
         let file = try PDFFile(bytes: Array(bytes))
+        try checkStreamBody(file)
         let pages = try file.pages()
         precondition(pages.count == 5)
         var export = PDFAnnotationExport(layers: [

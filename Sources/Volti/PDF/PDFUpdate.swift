@@ -38,13 +38,20 @@ struct PDFUpdate {
 
     mutating func writeStream(_ reference: PDFReference, dictionary: PDFDictionary, data: Data) {
         let data = security?.encrypt(data, reference: reference, isStream: true) ?? data
+        let stream = Self.streamBody(dictionary, data: data) { body($0, reference) }
+        objects.append((reference, stream))
+    }
+
+    // Length counts the stored bytes, including encryption overhead for ordinary
+    // streams. Cross-reference streams always use the plain serializer.
+    private static func streamBody(_ dictionary: PDFDictionary, data: Data, serialize: (PDFValue) -> Data) -> Data {
         var dictionary = dictionary
         dictionary["Length"] = .integer(data.count)
-        var body = body(.dictionary(dictionary), reference)
-        body.append(contentsOf: Array("\nstream\n".utf8))
-        body.append(data)
-        body.append(contentsOf: Array("\nendstream".utf8))
-        objects.append((reference, body))
+        var output = serialize(.dictionary(dictionary))
+        output.append(contentsOf: "\nstream\n".utf8)
+        output.append(data)
+        output.append(contentsOf: "\nendstream".utf8)
+        return output
     }
 
     /// Writes a new version of an existing object.
@@ -133,12 +140,9 @@ struct PDFUpdate {
         dictionary["Type"] = .name("XRef")
         dictionary["W"] = .array([.integer(1), .integer(offsetWidth), .integer(2)])
         dictionary["Index"] = .array(index)
-        dictionary["Length"] = .integer(rows.count)
         var output = Data("\(number) 0 obj\n".utf8)
-        output.append(PDFSerializer.data(.dictionary(dictionary)))
-        output.append(contentsOf: Array("\nstream\n".utf8))
-        output.append(rows)
-        output.append(contentsOf: Array("\nendstream\nendobj\n".utf8))
+        output.append(streamBody(dictionary, data: rows, serialize: PDFSerializer.data))
+        output.append(contentsOf: "\nendobj\n".utf8)
         return output
     }
 }

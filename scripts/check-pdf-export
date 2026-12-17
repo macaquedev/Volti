@@ -332,6 +332,12 @@ def main():
         binary = root / "pdf-checks"
         build(binary)
         fixture(root / "source.pdf")
+        # An encrypted increment still needs a readable, unencrypted xref stream.
+        protected = root / "protected.pdf"
+        subprocess.run(["qpdf", "--object-streams=generate", "--encrypt", "", "fixture", "128",
+                        "--use-aes=y", "--", root / "source.pdf", protected], check=True)
+        subprocess.run([binary, protected, root / "protected-export.pdf"], check=True)
+        validate(root / "protected-export.pdf")
         for compressed in (False, True):
             source = root / "source.pdf"
             if compressed:
