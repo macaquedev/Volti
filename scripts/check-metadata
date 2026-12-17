@@ -6,24 +6,35 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 src=Sources/Volti
 {
+    sed -n '/^enum SettingsKeys {/,/^}/p' "$src/Settings/SettingsPages.swift"
     # Keep the actual Score fields and category accessors, omitting database methods.
     sed -e '/^import GRDB/d' -e 's/, FetchableRecord, MutablePersistableRecord//' \
         -e '/^    static var available:/,/^}/c\
 }' -e '/^struct PageFlag/,$d' "$src/Storage/Score.swift"
     sed -n '/^enum MarginZoom {/,/^}/p' "$src/Reader/CropGeometry.swift"
+    sed -n '/^enum ScoresSegment:/,/^}/p' "$src/Menus/Scores/ScoresMenuState.swift"
+    sed -n '/^enum ScoreLayout:/,/^}/p' "$src/Menus/Scores/ScoresMenuState.swift"
+    sed -n '/^struct PageBookmark:/,/^}/p' "$src/Collections/Setlist.swift" |
+        sed -e 's/, FetchableRecord, MutablePersistableRecord//' -e '/func didInsert/d'
+    sed '/^    static var items:/,/^    }/d' "$src/Menus/Bookmarks/BookmarksMenuState.swift"
     sed -n '/^extension String {/,/^}/p' "$src/Menus/Scores/ScoreActions.swift"
     cat <<'SWIFT'
 struct LibraryModel {
-    let setlists: [(id: Int64?, isFolder: Bool)] = []
+    var setlists: [(id: Int64?, isFolder: Bool)] = []
     struct Item { let scoreID: Int64? }
-    func items(in id: Int64) -> [Item] { [] }
+    var itemsBySetlist: [Int64: [Item]] = [:]
+    func unsortedItems(in id: Int64) -> [Item] { itemsBySetlist[id] ?? [] }
 }
 struct ScoreStore {
-    func setFirstPageNumber(_ first: Int, for id: Int64) async throws { fatalError() }
+    let saveNumber: @Sendable (Int, Score) throws -> Void
+    func setFirstPageNumber(_ first: Int, for score: Score) async throws { try saveNumber(first, score) }
 }
 SWIFT
 } >"$tmp/Models.swift"
-swiftc -swift-version 6 "$tmp/Models.swift" "$src/Reader/PageNumbering.swift" "$src/Storage/MusicalKey.swift" \
-    "$src"/Menus/Metadata/Metadata{Editor,Input,Lists}.swift "$src/Menus/Backups/MetadataCSV.swift" \
-    "$src/Menus/Scores/ScoreRowDetails.swift" Tests/MetadataChecks.swift -o "$tmp/check"
+swiftc -whole-module-optimization -swift-version 6 "$tmp/Models.swift" "$src/Reader/PageNumbering.swift" "$src/Storage/MusicalKey.swift" "$src/Storage/ScoreTrack.swift" "$src/Settings/MIDICommand.swift" \
+    "$src"/Menus/Metadata/Metadata{Editor,Input,Lists,Properties}.swift "$src/Menus/Metadata/PDFDocumentInfo.swift" "$src/Menus/Backups/MetadataCSV.swift" "$src/Import/DelimitedText.swift" \
+    "$src/Library/SortKey.swift" "$src/Menus/Search/SearchCategoryNames.swift" \
+    "$src/Menus/Setlists/SetlistContentFilter.swift" "$src/Menus/Scores/ScoreFilter.swift" \
+    "$src/Settings/ViewingEnums.swift" "$src/Menus/Common/MenuSection.swift" "$src/Menus/Scores/ScoreListDerived.swift" \
+    "$src/Menus/Scores/ScoreSelection.swift" "$src/Menus/Scores/ScoreRowDetails.swift" Tests/{Metadata,BookmarkMenu}Checks.swift -o "$tmp/check"
 "$tmp/check"

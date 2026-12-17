@@ -1,6 +1,21 @@
 import Foundation
 import Observation
 
+/// Display strings and glyphs can change independently of stored field IDs.
+struct MetadataDescriptor: Equatable, Sendable {
+    static let ringsSymbol = "circle.grid.2x1"
+
+    let defaultTitle: String
+    var title: String
+    var symbol: String
+
+    init(_ title: String, _ symbol: String) {
+        self.defaultTitle = title
+        self.title = title
+        self.symbol = symbol
+    }
+}
+
 enum MetadataField: String, CaseIterable, Identifiable, Codable {
     case title, composers, genres, tags, labels, reference, rating, difficulty, duration, tempo, key
 
@@ -34,8 +49,11 @@ enum MetadataField: String, CaseIterable, Identifiable, Codable {
         }
     }
 
-    func adjacent(backwards: Bool) -> Self? {
-        let fields = Self.allCases.filter {
+    /// The category picker and batch Add apply to the same list-valued fields.
+    var category: FilterCategory? { FilterCategory(rawValue: rawValue) }
+
+    func adjacent(backwards: Bool, in visible: [Self] = Self.allCases) -> Self? {
+        let fields = visible.filter {
             if case .text = $0.property { return $0 != .key }
             return false
         }
@@ -43,37 +61,25 @@ enum MetadataField: String, CaseIterable, Identifiable, Codable {
         return fields[(index + (backwards ? fields.count - 1 : 1)) % fields.count]
     }
 
-    var label: String {
+    var defaultDescriptor: MetadataDescriptor {
         switch self {
-        case .title: "Title"
-        case .composers: "Composers"
-        case .genres: "Genres"
-        case .tags: "Tags"
-        case .labels: "Labels"
-        case .reference: "Reference"
-        case .rating: "Rating"
-        case .difficulty: "Difficulty"
-        case .duration: "Duration"
-        case .tempo: "Tempo"
-        case .key: "Key"
+        case .title: .init("Title", "a.circle")
+        case .composers: .init("Composers", "signature")
+        case .genres: .init("Genres", "theatermasks")
+        case .tags: .init("Tags", MetadataDescriptor.ringsSymbol)
+        case .labels: .init("Labels", "tag")
+        case .reference: .init("Reference", "person.text.rectangle")
+        case .rating: .init("Rating", "star")
+        case .difficulty: .init("Difficulty", "circle")
+        case .duration: .init("Duration", "timer")
+        case .tempo: .init("Tempo", "metronome")
+        case .key: .init("Key", "tuningfork")
         }
     }
 
-    var symbol: String {
-        switch self {
-        case .title: "a.circle"
-        case .composers: "signature"
-        case .genres: "theatermasks"
-        case .tags: "circle.grid.2x1"
-        case .labels: "tag"
-        case .reference: "person.text.rectangle"
-        case .rating: "star"
-        case .difficulty: "circle"
-        case .duration: "timer"
-        case .tempo: "metronome"
-        case .key: "tuningfork"
-        }
-    }
+    var descriptor: MetadataDescriptor { MetadataProperties.shared.descriptor(for: self) }
+    var label: String { descriptor.title }
+    var symbol: String { descriptor.symbol }
 }
 
 /// Values shown in the editor; for several scores a field starts empty unless they all agree.
@@ -122,25 +128,112 @@ struct MetadataValues: Codable, Equatable {
     }
 
     func apply(_ fields: Set<MetadataField>, adding: Set<MetadataField>, to score: inout Score) {
+        var batch = [score]
+        apply(fields, adding: adding, to: &batch)
+        score = batch[0]
+    }
+
+    /// Prepare each applied field once. Only Add depends on the individual score.
+    func apply(_ fields: Set<MetadataField>, adding: Set<MetadataField>, to scores: inout [Score]) {
         func optional(_ text: String) -> String? { text.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty }
+        func replace<T>(_ key: WritableKeyPath<Score, T>, with value: T) {
+            for index in scores.indices { scores[index][keyPath: key] = value }
+        }
         for field in fields {
-            func list(_ text: String, current: [String]) -> String? {
-                adding.contains(field) ? MetadataLists.adding(Score.values(in: text), to: current) : optional(text)
+            func list(_ text: String, _ key: WritableKeyPath<Score, String?>) {
+                guard adding.contains(field) else { return replace(key, with: optional(text)) }
+                let additions = Score.values(in: text)
+                guard !additions.isEmpty else { return }
+                for index in scores.indices {
+                    let original = scores[index][keyPath: key]
+                    scores[index][keyPath: key] = MetadataLists.adding(
+                        additions, to: Score.values(in: original), preserving: original)
+                }
             }
             switch field {
-            case .title: if let value = optional(title) { score.title = value }
-            case .composers: score.composer = list(composers, current: score.composerList)
-            case .genres: score.genres = list(genres, current: score.genreList)
-            case .tags: score.tags = list(tags, current: score.tagList)
-            case .labels: score.labels = list(labels, current: score.labelList)
-            case .reference: score.reference = optional(reference)
-            case .rating: score.rating = rating
-            case .difficulty: score.difficulty = difficulty
-            case .duration: score.durationSeconds = Self.parseDuration(duration)
-            case .tempo: score.tempo = Int(tempo.trimmingCharacters(in: .whitespaces)).flatMap { $0 > 0 ? $0 : nil }
-            case .key: score.musicalKey = optional(key)
+            case .title: if let value = optional(title) { replace(\.title, with: value) }
+            case .composers: list(composers, \.composer)
+            case .genres: list(genres, \.genres)
+            case .tags: list(tags, \.tags)
+            case .labels: list(labels, \.labels)
+            case .reference: replace(\.reference, with: optional(reference))
+            case .rating: replace(\.rating, with: rating)
+            case .difficulty: replace(\.difficulty, with: difficulty)
+            case .duration: replace(\.durationSeconds, with: Self.parseDuration(duration))
+            case .tempo: replace(\.tempo, with: Int(tempo.trimmingCharacters(in: .whitespaces)).flatMap { $0 > 0 ? $0 : nil })
+            case .key: replace(\.musicalKey, with: optional(key))
             }
         }
+    }
+}
+
+/// Item fields use one-based physical PDF pages. Keep incomplete input local until Save.
+struct ItemPageField {
+    private let original: String
+    var text: String {
+        didSet { applied = text != original }
+    }
+    var applied = false
+
+    init(_ index: Int) {
+        original = String(index + 1)
+        text = original
+    }
+
+    var hasChanges: Bool { applied && text != original }
+
+    var index: Int? {
+        let value = applied ? text : original
+        guard value.allSatisfy({ $0.isASCII && $0.isNumber }), let number = Int(value), number > 0 else { return nil }
+        return number - 1
+    }
+}
+
+struct ItemPageDraft {
+    var start: ItemPageField
+    var end: ItemPageField
+
+    init?(_ score: Score) {
+        guard score.isItemBookmark, let first = score.bookmarkStart, let last = score.bookmarkEnd,
+              first >= 0, first <= last, last < Int.max else { return nil }
+        start = ItemPageField(first)
+        end = ItemPageField(last)
+    }
+
+    struct Resolution {
+        enum Update: Equatable {
+            case unchanged
+            case item(ClosedRange<Int>)
+            case page(Int)
+        }
+
+        let update: Update
+        let invalidStart: Bool
+        let invalidEnd: Bool
+
+        var previewRange: ClosedRange<Int>? {
+            if case .item(let range) = update { return range }
+            return nil
+        }
+    }
+
+    func resolve(in pageCount: Int) -> Resolution {
+        let first = start.index
+        let last = end.index
+        // A reversed range marks Start. A blank End leaves the saved range intact.
+        let invalidEnd = (last ?? -1) >= pageCount
+        guard let first, first < pageCount, first <= (last ?? first) else {
+            return Resolution(update: .unchanged, invalidStart: true, invalidEnd: invalidEnd)
+        }
+        let update: Resolution.Update
+        if let last, !invalidEnd {
+            update = .item(first...last)
+        } else if end.applied, end.text == "0" {
+            update = .page(first)
+        } else {
+            update = .unchanged
+        }
+        return Resolution(update: update, invalidStart: false, invalidEnd: invalidEnd)
     }
 }
 
@@ -156,28 +249,64 @@ final class MetadataEditor {
     }
     var applied: Set<MetadataField> = []
     var adding: Set<MetadataField> = []
-    var previewPage: Int
+    var itemPages: ItemPageDraft?
+    /// Steps through pages of one score, or through the selected scores in a batch.
+    var previewIndex: Int
+    let previewBytes: Int64
+    var previewScore: Score? {
+        let index = isSingle ? 0 : previewIndex
+        guard scores.indices.contains(index) else { return nil }
+        let entry = scores[index]
+        // In a mixed batch the selected parent and its Item share a cover.
+        // Keep an Item's own range when the parent is outside this selection.
+        guard !isSingle, entry.isItemBookmark, let id = entry.parentScoreID,
+              let parent = scores.first(where: { $0.id == id }) else { return entry }
+        return (try? document(for: entry, parent: parent)) ?? entry
+    }
     var marginZoom: Double
+    var libraries: LibraryMembershipDraft
     var setlistMembership: [Int64: Bool] = [:]
-    var audioFilename: String?
-    var midiProgram: Int?
-    var midiChannel: Int?
+    var audioTracks: [ScoreTrack]
+    private let originalMIDI: ScoreMIDI
+    var midi: ScoreMIDI
+    var batchMIDI: MIDIBatchDraft
+    var midiAddRequest = 0
 
-    init(scores: [Score], library: LibraryModel) {
+    init(scores: [Score], library: LibraryModel, libraryScores: [Int64: Set<Int64>] = [:]) {
         self.scores = scores
         original = MetadataValues.common(scores)
         values = original
         let first = scores.first
-        previewPage = first?.numbering.previewPage ?? 0
+        itemPages = scores.count == 1 ? ItemPageDraft(scores[0]) : nil
+        previewIndex = scores.count == 1 ? scores[0].numbering.previewPage : 0
+        previewBytes = scores.reduce(Int64(0)) { total, score in
+            total + min(Int64.max - total, max(0, score.fileSize))
+        }
         marginZoom = MarginZoom.clamped(first?.marginZoom ?? 1)
-        audioFilename = first?.audioFilename
-        midiProgram = first?.midiProgram
-        midiChannel = first?.midiChannel
+        audioTracks = first?.audioTracks ?? []
+        originalMIDI = scores.count == 1 ? scores[0].midi : ScoreMIDI()
+        midi = originalMIDI
+        batchMIDI = MIDIBatchDraft(scores.count > 1 ? scores.map { score -> ScoreMIDI? in
+            let value = score.midi
+            // Invalid stored data can also project to an empty draft.
+            if value == ScoreMIDI(), score.midiData != nil || score.midiChannel != nil || score.midiProgram != nil {
+                return nil
+            }
+            return value
+        } : [])
         let ids = Set(scores.compactMap(\.id))
+        // A bookmark inherits its parent's libraries. A mixed selection must
+        // not change just the physical subset while editing shared fields.
+        let editableIDs: Set<Int64> = scores.contains(where: \.isBookmark) ? [] : ids
+        libraries = LibraryMembershipDraft(itemIDs: editableIDs, members: libraryScores)
         for setlist in library.setlists where !setlist.isFolder {
             guard let setlistID = setlist.id else { continue }
-            let members = Set(library.items(in: setlistID).compactMap(\.scoreID))
-            setlistMembership[setlistID] = !ids.isEmpty && ids.isSubset(of: members)
+            let items = library.unsortedItems(in: setlistID)
+            if ids.count == 1, let id = ids.first {
+                setlistMembership[setlistID] = items.contains { $0.scoreID == id }
+            } else {
+                setlistMembership[setlistID] = !ids.isEmpty && ids.isSubset(of: Set(items.compactMap(\.scoreID)))
+            }
         }
         originalMembership = setlistMembership
     }
@@ -185,22 +314,41 @@ final class MetadataEditor {
     @ObservationIgnored private var originalMembership: [Int64: Bool] = [:]
 
     var isSingle: Bool { scores.count == 1 }
+    var visibleFields: [MetadataField] {
+        isSingle ? MetadataField.allCases : MetadataField.allCases.filter { $0 != .title }
+    }
+
+    func setAudioTracks(_ selection: [ScoreTrack]) {
+        guard isSingle else { return }
+        var seen = Set<ScoreTrack>()
+        audioTracks = selection.filter { seen.insert($0).inserted }
+    }
+
+    /// File operations commit independently of the metadata draft. Keep the
+    /// optimistic save baseline in sync without applying staged link changes.
+    func audioFilesChanged(_ renamed: [ScoreTrack: ScoreTrack], _ removed: Set<ScoreTrack>) {
+        guard isSingle else { return }
+        let saved = scores[0].audioTracks
+        let updated = saved.remappingTracks(renamed, removing: removed)
+        if saved != updated { scores[0].audioTracks = updated }
+        audioTracks = audioTracks.remappingTracks(renamed, removing: removed)
+    }
 
     /// Unlike the other fields, the offset takes effect as soon as the user chooses Set.
     func setPageNumber(_ text: String, store: ScoreStore) async throws {
-        guard isSingle, let id = scores[0].id else { return }
-        let numbering = PageNumbering(first: Int(text), count: scores[0].pageCount)
-        if numbering.first != scores[0].numbering.first {
-            try await store.setFirstPageNumber(numbering.first, for: id)
+        guard isSingle, let score = scores.first, !score.isBookmark, score.id != nil else { return }
+        let numbering = PageNumbering(first: Int(text), count: score.pageCount)
+        if numbering.first != score.numbering.first {
+            try await store.setFirstPageNumber(numbering.first, for: score)
             scores[0].firstPageNumber = numbering.first
         }
-        previewPage = numbering.previewPage
+        previewIndex = numbering.previewPage
     }
 
     func toggle(_ field: MetadataField) {
         if !applied.contains(field) {
             applied.insert(field)
-        } else if !isSingle, [.composers, .genres, .tags, .labels].contains(field), !adding.contains(field) {
+        } else if !isSingle, field.category != nil, !adding.contains(field) {
             adding.insert(field)
         } else {
             applied.remove(field)
@@ -210,7 +358,15 @@ final class MetadataEditor {
 
     private func markChangedFields(from old: MetadataValues) {
         for field in MetadataField.allCases where field.property.differs(old, values) {
-            if field.property.differs(original, values) {
+            // A mixed text field displays an empty placeholder. Typing only
+            // whitespace must not implicitly select Replace and clear every score.
+            let restoredBlank: Bool
+            if !isSingle, case .text(let key) = field.property, original[keyPath: key].isEmpty {
+                restoredBlank = values[keyPath: key].allSatisfy(\.isWhitespace)
+            } else {
+                restoredBlank = false
+            }
+            if !restoredBlank && field.property.differs(original, values) {
                 applied.insert(field)
             } else {
                 applied.remove(field)
@@ -227,6 +383,11 @@ final class MetadataEditor {
         let formatted = field.editing(input, previous: previous)
         if formatted != previous { values[keyPath: key] = formatted }
         return formatted
+    }
+
+    /// A disappearing row can finish editing after Tab has moved to another field.
+    func endEditing(_ field: MetadataField) {
+        if focusedField == field { focus(nil) }
     }
 
     func focus(_ field: MetadataField?) {
@@ -260,25 +421,145 @@ final class MetadataEditor {
             // Restoring a mixed, empty field must not clear all the selected scores.
             fields.remove(field)
         }
-        return scores.map { score in
-            var copy = score
-            committed.apply(fields, adding: adding, to: &copy)
-            if isSingle {
-                copy.marginZoom = MarginZoom.clamped(marginZoom)
-                copy.audioFilename = audioFilename
-                copy.midiProgram = midiProgram
-                copy.midiChannel = midiChannel
+        var updated = scores
+        committed.apply(fields, adding: adding, to: &updated)
+        if isSingle {
+            let score = scores[0]
+            if !score.isBookmark { updated[0].marginZoom = MarginZoom.clamped(marginZoom) }
+            if audioTracks != score.audioTracks { updated[0].audioTracks = audioTracks }
+            if midi != originalMIDI { updated[0].midi = midi }
+        } else if batchMIDI.hasChanges {
+            for index in updated.indices {
+                let value = scores[index].midi
+                let next = batchMIDI.applying(to: value)
+                if next != value { updated[index].midi = next }
             }
-            return copy
         }
+        return updated
+    }
+
+    func document(for score: Score, parent: Score?) throws -> Score {
+        guard score.isBookmark else { return score }
+        guard let parent, !parent.isBookmark, let id = parent.id, id == score.parentScoreID,
+              parent.sha256 == score.sha256, parent.addedAt == score.parentAddedAt,
+              parent.filename == score.parentFilename, parent.legacyPDFLength == score.legacyPDFLength
+        else { throw CocoaError(.fileReadUnknown) }
+        return parent
+    }
+
+    /// Only write the editable endpoints. Storage rechecks the original range and
+    /// parent identity, and updates derived page counts and reader positions.
+    func scoresForSaving(parent: Score?) throws -> [Score] {
+        var updated = updatedScores()
+        guard isSingle, scores[0].isItemBookmark else { return updated }
+        let document = try document(for: scores[0], parent: parent)
+        guard let itemPages else { return updated }
+        switch itemPages.resolve(in: document.pageCount).update {
+        case .unchanged:
+            break
+        case .item(let range):
+            updated[0].bookmarkStart = range.lowerBound
+            updated[0].bookmarkEnd = range.upperBound
+        case .page(let first):
+            updated[0].bookmarkStart = first
+            updated[0].bookmarkEnd = nil
+        }
+        return updated
     }
 
     var hasUnsavedChanges: Bool {
-        setlistMembership != originalMembership || updatedScores() != scores
+        itemPages?.start.hasChanges == true || itemPages?.end.hasChanges == true ||
+        libraries.hasChanges || setlistMembership != originalMembership || updatedScores() != scores
     }
 
-    var membershipChanges: (added: [Int64], removed: [Int64]) {
-        let changed = setlistMembership.filter { originalMembership[$0.key] != $0.value }
-        return (changed.filter(\.value).map(\.key), changed.filter { !$0.value }.map(\.key))
+    var membershipChanges: [Int64: Bool] {
+        setlistMembership.filter { originalMembership[$0.key] != $0.value }
+    }
+}
+
+enum MetadataOpenTarget {
+    case preview, newTab
+
+    /// A preview tap opens the displayed page. New Tab starts at the entry's
+    /// beginning even if the user has paged through the preview.
+    func startPage(for score: Score, previewIndex: Int) -> Int {
+        guard self == .preview, score.pageCount > 1 else {
+            return score.readerStartPage
+        }
+        return min(max(0, previewIndex), score.pageCount - 1)
+    }
+}
+
+enum MetadataSaveAction: Equatable {
+    case checkmark
+    case open(MetadataOpenTarget)
+}
+
+/// Take an immutable baseline when opening Metadata. A later library refresh
+/// must not silently replace the memberships we're comparing against on save.
+struct LibraryMembershipDraft {
+    typealias Memberships = [Int64: Set<Int64>]
+    // Includes virtual children whose independent assignments a parent
+    // removal would also clear. Retain the original copy-on-write snapshot.
+    let openingMembers: Memberships
+    private let original: Memberships
+    private var desired: Memberships
+    private var deselectedByName = Set<Int64>()
+
+    init(itemIDs: Set<Int64>, members: Memberships) {
+        openingMembers = members
+        var memberships = Dictionary(uniqueKeysWithValues: itemIDs.map { ($0, Set<Int64>()) })
+        for (libraryID, items) in members {
+            for itemID in items.intersection(itemIDs) {
+                memberships[itemID]?.insert(libraryID)
+            }
+        }
+        original = memberships
+        desired = memberships
+    }
+
+    var canEdit: Bool { !original.isEmpty }
+    var hasChanges: Bool { original != desired }
+
+    var changes: (original: Memberships, desired: Memberships)? {
+        guard hasChanges else { return nil }
+        let changed = desired.filter { original[$0.key] != $0.value }
+        return (original.filter { changed[$0.key] != nil }, changed)
+    }
+
+    enum Selection { case none, mixed, all }
+
+    func selection(for id: Int64?) -> Selection {
+        guard let first = desired.values.first else { return .none }
+        guard let id else { return desired.values.allSatisfy(\.isEmpty) ? .all : .none }
+        let selected = first.contains(id)
+        if desired.values.contains(where: { $0.contains(id) != selected }) { return .mixed }
+        return selected ? .all : .none
+    }
+
+    /// Only a named deselection committed by the checkmark can detach occurrences.
+    func allowsDetachment(on action: MetadataSaveAction) -> Bool {
+        guard action == .checkmark, original.count == 1,
+              let (item, before) = original.first, let after = desired[item] else { return false }
+        let removed = before.subtracting(after)
+        return !removed.isEmpty && removed.isSubset(of: deselectedByName)
+    }
+
+    mutating func toggle(_ id: Int64?) {
+        let remove = selection(for: id) == .all
+        if let id {
+            if remove { deselectedByName.insert(id) }
+            else { deselectedByName.remove(id) }
+        } else {
+            deselectedByName.removeAll()
+        }
+        for itemID in original.keys {
+            if let id {
+                if remove { desired[itemID]?.remove(id) }
+                else { desired[itemID]?.insert(id) }
+            } else {
+                desired[itemID] = []
+            }
+        }
     }
 }

@@ -11,9 +11,8 @@ final class MetadataInputGroup {
         fields.setObject(input, forKey: field.rawValue as NSString)
     }
 
-    func advance(from field: MetadataField, backwards: Bool) {
-        guard let next = field.adjacent(backwards: backwards) else { return }
-        fields.object(forKey: next.rawValue as NSString)?.becomeFirstResponder()
+    func focus(_ field: MetadataField) {
+        fields.object(forKey: field.rawValue as NSString)?.becomeFirstResponder()
     }
 }
 
@@ -34,7 +33,7 @@ struct MetadataTextField: UIViewRepresentable {
         input.addTarget(input, action: #selector(Input.changed), for: .editingChanged)
         input.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         input.autocorrectionType = .no
-        input.keyboardType = field == .duration || field == .tempo ? .numberPad : .default
+        input.keyboardType = field.usesDigitInput ? .numberPad : .default
         input.tintColor = UIColor(Theme.panel.accent)
         return input
     }
@@ -59,7 +58,7 @@ struct MetadataTextField: UIViewRepresentable {
         }
 
         func textFieldDidEndEditing(_ textField: UITextField) {
-            if owner.editor.focusedField == owner.field { owner.editor.focus(nil) }
+            owner.editor.endEditing(owner.field)
         }
 
         func textFieldShouldReturn(_ textField: UITextField) -> Bool {
@@ -78,7 +77,10 @@ struct MetadataTextField: UIViewRepresentable {
         }
 
         @objc private func tab(_ command: UIKeyCommand) {
-            owner.inputs.advance(from: owner.field, backwards: command.modifierFlags.contains(.shift))
+            let backwards = command.modifierFlags.contains(.shift)
+            if let next = owner.field.adjacent(backwards: backwards, in: owner.editor.visibleFields) {
+                owner.inputs.focus(next)
+            }
         }
 
         @objc fileprivate func changed() {

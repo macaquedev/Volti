@@ -2,11 +2,558 @@ import Foundation
 
 @main
 enum MetadataChecks {
-    @MainActor static func main() {
+    @MainActor private static func checkLibraryDraft(_ score: Score) {
+        let alto: Int64 = 11, zone: Int64 = 22
+        var preview = score
+        preview.pageCount = 4
+        precondition(MetadataOpenTarget.preview.startPage(for: preview, previewIndex: 1) == 1)
+        precondition(MetadataOpenTarget.newTab.startPage(for: preview, previewIndex: 1) == 0)
+        preview.pageCount = 2
+        precondition(MetadataOpenTarget.preview.startPage(for: preview, previewIndex: 3) == 1)
+        precondition(MetadataOpenTarget.preview.startPage(for: preview, previewIndex: -1) == 0)
+        let single = MetadataEditor(scores: [score], library: LibraryModel())
+        precondition(single.libraries.canEdit && single.visibleFields == MetadataField.allCases)
+        precondition(single.libraries.selection(for: nil) == .all && !single.hasUnsavedChanges)
+        single.libraries.toggle(alto)
+        single.libraries.toggle(zone)
+        precondition(single.libraries.selection(for: alto) == .all)
+        precondition(single.libraries.selection(for: zone) == .all)
+        precondition(single.libraries.selection(for: nil) == .none)
+        precondition(single.libraries.changes?.original == [1: []])
+        precondition(single.libraries.changes?.desired == [1: [alto, zone]])
+        precondition(single.hasUnsavedChanges && single.updatedScores() == [score])
+        single.libraries.toggle(alto)
+        precondition(single.libraries.changes?.desired == [1: [zone]])
+        single.libraries.toggle(nil)
+        precondition(single.libraries.changes == nil && !single.hasUnsavedChanges)
+
+        // Only deselecting a named library on a single physical score and
+        // tapping Save can detach that library's setlist occurrences.
+        let assigned = MetadataEditor(scores: [score], library: LibraryModel(), libraryScores: [zone: [1], alto: [1]])
+        precondition(!assigned.libraries.allowsDetachment(on: .checkmark))
+        assigned.libraries.toggle(zone)
+        precondition(assigned.libraries.changes?.desired == [1: [alto]])
+        precondition(assigned.libraries.allowsDetachment(on: .checkmark))
+        for target in [MetadataOpenTarget.preview, .newTab] {
+            precondition(!assigned.libraries.allowsDetachment(on: .open(target)))
+        }
+        assigned.libraries.toggle(zone)
+        precondition(!assigned.libraries.allowsDetachment(on: .checkmark) && !assigned.hasUnsavedChanges)
+        assigned.libraries.toggle(zone)
+        assigned.libraries.toggle(nil)
+        precondition(!assigned.libraries.allowsDetachment(on: .checkmark))
+        precondition(assigned.libraries.changes?.desired == [1: []])
+        single.libraries.toggle(zone)
+        precondition(!single.libraries.allowsDetachment(on: .checkmark))
+
+        var other = score
+        other.id = 2
+        var lists = LibraryModel()
+        lists.setlists = [(10, false), (11, false), (12, false), (13, false), (14, true)]
+        lists.itemsBySetlist = [
+            10: [.init(scoreID: 1), .init(scoreID: nil), .init(scoreID: 2)],
+            11: [.init(scoreID: nil), .init(scoreID: 2), .init(scoreID: 1)],
+            12: [.init(scoreID: 2), .init(scoreID: nil)],
+            13: [.init(scoreID: 1), .init(scoreID: 1)]
+        ]
+        let one = MetadataEditor(scores: [score], library: lists)
+        precondition(one.setlistMembership == [10: true, 11: true, 12: false, 13: true])
+        precondition(one.membershipChanges.isEmpty)
+        one.setlistMembership[12] = true
+        precondition(one.membershipChanges == [12: true])
+        let two = MetadataEditor(scores: [score, other], library: lists)
+        precondition(two.setlistMembership == [10: true, 11: true, 12: false, 13: false])
+        precondition(two.membershipChanges.isEmpty)
+        print("PASS: setlist membership for single and batch edits, placeholders, repeats and folders")
+
+        // One of two selected scores belongs to Zone. Score 3 is outside the batch.
+        let batch = MetadataEditor(scores: [score, other], library: LibraryModel(),
+                                   libraryScores: [zone: [1, 3], alto: [3]])
+        precondition(batch.libraries.canEdit && batch.visibleFields.first == .composers)
+        batch.previewIndex = 1
+        precondition(batch.previewScore == other && !batch.hasUnsavedChanges)
+        precondition(batch.libraries.selection(for: zone) == .mixed)
+        precondition(batch.libraries.selection(for: nil) == .none)
+        precondition(batch.libraries.selection(for: alto) == .none)
+        batch.libraries.toggle(zone)
+        precondition(batch.libraries.selection(for: zone) == .all)
+        precondition(batch.libraries.changes?.original == [2: []])
+        precondition(batch.libraries.changes?.desired == [2: [zone]])
+        batch.libraries.toggle(zone)
+        precondition(batch.libraries.selection(for: zone) == .none)
+        precondition(batch.libraries.selection(for: nil) == .all)
+        precondition(!batch.libraries.allowsDetachment(on: .checkmark))
+        precondition(batch.libraries.changes?.original == [1: [zone]])
+        precondition(batch.libraries.openingMembers == [zone: [1, 3], alto: [3]])
+        precondition(batch.libraries.changes?.desired == [1: []])
+        batch.libraries.toggle(zone)
+        batch.libraries.toggle(nil)
+        precondition(batch.libraries.selection(for: nil) == .all)
+        precondition(batch.libraries.changes?.desired == [1: []])
+        precondition(batch.hasUnsavedChanges && batch.updatedScores() == [score, other])
+        // Manual and title order change row positions. Membership follows the library ID.
+        let manual = [(id: zone, title: "Zone"), (id: alto, title: "Alto")]
+        let byTitle = SortKey.ordered(manual, ignoreArticles: false, by: \.title)
+        precondition(byTitle.map(\.id) == [alto, zone])
+        var shared = LibraryMembershipDraft(itemIDs: [1, 2], members: [zone: [1], alto: [1, 2]])
+        precondition(manual.map { shared.selection(for: $0.id) } == [.mixed, .all])
+        precondition(byTitle.map { shared.selection(for: $0.id) } == [.all, .mixed])
+        shared.toggle(byTitle[1].id)
+        precondition(shared.changes?.original == [2: [alto]])
+        precondition(shared.changes?.desired == [2: [alto, zone]])
+        shared.toggle(manual[0].id)
+        precondition(shared.changes?.original == [1: [alto, zone]])
+        precondition(shared.changes?.desired == [1: [alto]])
+        shared.toggle(nil)
+        precondition(shared.changes?.original == [1: [alto, zone], 2: [alto]])
+        precondition(shared.changes?.desired == [1: [], 2: []])
+        print("PASS: single and mixed library selections, No Libraries, stable IDs across sorting and changed scores")
+    }
+
+    @MainActor private static func checkMixedItemEdits(_ parent: Score) {
+        var score = parent
+        score.tags = "Strings,  Strings, strings"
+        score.composer = "Score Artist"
+        score.fileSize = 8_420
+        var item = parent
+        item.fileSize = score.fileSize
+        item.id = 21
+        item.filename = ".Bookmarks/17"
+        item.bookmarkID = 17
+        item.parentScoreID = parent.id
+        item.parentFilename = parent.filename
+        item.parentAddedAt = parent.addedAt
+        item.bookmarkStart = 1
+        item.bookmarkEnd = 2
+        item.pageCount = 2
+        item.composer = "Item Artist"
+        item.tags = "  Brass"
+        item.title = "Item"
+        var page = item
+        page.id = 22
+        page.bookmarkID = 18
+        page.filename = ".Bookmarks/18"
+        page.bookmarkEnd = nil
+        page.pageCount = 1
+        // Even a stale Libraries action cannot edit the parent or any child.
+        for selection in [[item], [page], [item, page], [score, item], [item, score]] {
+            let draft = MetadataEditor(scores: selection, library: LibraryModel(), libraryScores: [11: [1, 21, 22]])
+            precondition(!draft.libraries.canEdit)
+            draft.libraries.toggle(nil)
+            draft.libraries.toggle(12)
+            precondition(draft.libraries.changes == nil && !draft.hasUnsavedChanges)
+            precondition(!draft.libraries.allowsDetachment(on: .checkmark))
+            precondition(draft.updatedScores() == selection)
+        }
+        let original = [score, item]
+        let batch = MetadataEditor(scores: original, library: LibraryModel())
+        precondition(batch.visibleFields == MetadataField.allCases.filter { $0 != .title })
+        precondition(MetadataField.tempo.adjacent(backwards: false, in: batch.visibleFields) == .composers)
+        precondition(MetadataField.composers.adjacent(backwards: true, in: batch.visibleFields) == .tempo)
+        precondition(batch.previewScore == score && batch.previewBytes == 16_840)
+        batch.previewIndex = 1
+        precondition(batch.previewScore == score && !batch.hasUnsavedChanges)
+        precondition(batch.updatedScores() == original)
+        let reversed = MetadataEditor(scores: [item, score], library: LibraryModel())
+        precondition(reversed.previewScore == score)
+        var stale = score
+        stale.sha256 += "-changed"
+        let mismatch = MetadataEditor(scores: [item, stale], library: LibraryModel())
+        precondition(mismatch.previewScore == item)
+        let childOnly = MetadataEditor(scores: [item, page], library: LibraryModel())
+        precondition(childOnly.previewScore == item)
+        batch.focus(.composers)
+        batch.edit("  \t", in: .composers)
+        precondition(!batch.hasUnsavedChanges && batch.updatedScores() == original)
+        batch.focus(.tags)
+        batch.toggle(.tags)
+        batch.toggle(.tags)
+        precondition(batch.adding.contains(.tags))
+        precondition(!batch.hasUnsavedChanges && batch.updatedScores() == original)
+        // A duplicate-only Add must not silently rewrite one row while
+        // another row receives the same tag and both receive other edits.
+        let simultaneous = MetadataEditor(scores: original, library: LibraryModel())
+        simultaneous.focus(.tags)
+        simultaneous.edit("STRINGS, Strings", in: .tags)
+        simultaneous.toggle(.tags)
+        simultaneous.focus(.reference)
+        simultaneous.edit("Cue", in: .reference)
+        simultaneous.focus(.duration)
+        simultaneous.edit("12345", in: .duration)
+        simultaneous.focus(.tempo)
+        simultaneous.edit("999", in: .tempo)
+        var expectedBatch = original
+        expectedBatch[1].tags = "Brass, STRINGS"
+        for index in expectedBatch.indices {
+            expectedBatch[index].reference = "Cue"
+            expectedBatch[index].durationSeconds = 5025
+            expectedBatch[index].tempo = 300
+        }
+        precondition(simultaneous.updatedScores() == expectedBatch)
+        simultaneous.focus(nil)
+        precondition((try? simultaneous.scoresForSaving(parent: nil)) == expectedBatch)
+        let repeated = MetadataEditor(scores: expectedBatch, library: LibraryModel())
+        repeated.edit("strings", in: .tags)
+        repeated.toggle(.tags)
+        precondition(!repeated.hasUnsavedChanges && repeated.updatedScores() == expectedBatch)
+        repeated.edit("strings, Flute, flute", in: .tags)
+        let added = repeated.updatedScores().map(\.tags)
+        precondition(added == ["Strings, Strings, strings, Flute", "Brass, STRINGS, Flute"])
+        // A deliberate Replace on the empty field still clears mixed values.
+        batch.toggle(.composers)
+        precondition(batch.updatedScores().allSatisfy { $0.composer == nil })
+        batch.toggle(.composers)
+        batch.toggle(.composers)
+        let longTitle = String(repeating: "🎵/e\u{301}", count: 4096)
+        let expected = String(repeating: "🎵e\u{301}", count: 4096)
+        batch.focus(.title)
+        batch.edit("  " + longTitle + "  ", in: .title)
+        score.title = expected
+        item.title = expected
+        precondition((try? batch.scoresForSaving(parent: nil)) == [score, item])
+        batch.toggle(.title)
+        precondition(batch.updatedScores() == original && !batch.hasUnsavedChanges)
+        print("PASS: batch fields preserve mixed values, empty Add, explicit clear, long titles and Item identity")
+    }
+
+    @MainActor private static func checkItemMetadata(_ parent: Score) {
+        var item = parent
+        item.id = 20
+        item.filename = ".Bookmarks/7"
+        item.bookmarkID = 7
+        item.parentScoreID = parent.id
+        item.parentFilename = parent.filename
+        item.parentAddedAt = parent.addedAt
+        item.bookmarkStart = 1
+        item.bookmarkEnd = 2
+        item.pageCount = 2
+        let editor = MetadataEditor(scores: [item], library: LibraryModel())
+        precondition(editor.previewScore == item)
+        precondition(editor.visibleFields.first == .title && !editor.libraries.canEdit)
+        func checkResolution(_ update: ItemPageDraft.Resolution.Update,
+                             invalidStart: Bool = false, invalidEnd: Bool = false) {
+            guard let result = editor.itemPages?.resolve(in: parent.pageCount) else { preconditionFailure() }
+            precondition(result.update == update)
+            precondition(result.invalidStart == invalidStart && result.invalidEnd == invalidEnd)
+            if case .item(let range) = update { precondition(result.previewRange == range) }
+            else { precondition(result.previewRange == nil) }
+        }
+        precondition(editor.itemPages?.start.text == "2" && editor.itemPages?.end.text == "3")
+        precondition(!editor.hasUnsavedChanges)
+        editor.itemPages?.start.text = "1"
+        precondition(editor.hasUnsavedChanges)
+        editor.itemPages?.start.applied = false
+        checkResolution(.item(1...2))
+        precondition(!editor.hasUnsavedChanges)
+        editor.values.title = "Item"
+        editor.values.composers = "Item Artist"
+        editor.marginZoom = 1.25
+        editor.itemPages?.end.text = String(parent.pageCount)
+        var expected = item
+        expected.title = "Item"
+        expected.composer = "Item Artist"
+        expected.bookmarkEnd = parent.pageCount - 1
+        precondition((try? editor.scoresForSaving(parent: parent)) == [expected])
+        editor.itemPages?.start.applied = true
+        expected.bookmarkStart = 0
+        precondition((try? editor.scoresForSaving(parent: parent)) == [expected])
+        precondition(editor.scores == [item])
+        var stale = parent
+        stale.sha256 += "changed"
+        precondition((try? editor.scoresForSaving(parent: stale)) == nil)
+        precondition((try? editor.scoresForSaving(parent: nil)) == nil)
+        expected.bookmarkStart = item.bookmarkStart
+        expected.bookmarkEnd = item.bookmarkEnd
+        for invalid in ["", "4", "99"] {
+            editor.itemPages?.end.text = "3"
+            editor.itemPages?.start.text = invalid
+            checkResolution(.unchanged, invalidStart: true)
+            precondition((try? editor.scoresForSaving(parent: parent)) == [expected])
+        }
+        editor.itemPages?.start.text = "3"
+        for invalid in ["", "-1", "00", "2", "3.5", String(parent.pageCount + 1), String(Int.max) + "0"] {
+            editor.itemPages?.end.text = invalid
+            checkResolution(.unchanged, invalidStart: invalid == "2", invalidEnd: invalid == String(parent.pageCount + 1))
+            precondition((try? editor.scoresForSaving(parent: parent)) == [expected])
+        }
+        editor.itemPages?.end.text = "0"
+        editor.itemPages?.end.applied = false
+        checkResolution(.item(2...2))
+        precondition((try? editor.scoresForSaving(parent: parent))?.first?.bookmarkEnd == 2)
+        editor.itemPages?.end.applied = true
+        checkResolution(.page(2))
+        expected.bookmarkStart = 2
+        expected.bookmarkEnd = nil
+        precondition((try? editor.scoresForSaving(parent: parent)) == [expected])
+        editor.itemPages?.start.text = "99"
+        checkResolution(.unchanged, invalidStart: true)
+        precondition((try? editor.scoresForSaving(parent: parent))?.first?.bookmarkEnd == item.bookmarkEnd)
+        editor.itemPages?.end.text = "99"
+        checkResolution(.unchanged, invalidStart: true, invalidEnd: true)
+        precondition((try? editor.scoresForSaving(parent: parent))?.first?.bookmarkEnd == item.bookmarkEnd)
+        editor.itemPages?.start.text = "3"
+        editor.itemPages?.end.text = "3"
+        checkResolution(.item(2...2))
+        expected.bookmarkEnd = 2
+        precondition((try? editor.scoresForSaving(parent: parent)) == [expected])
+        var page = item
+        page.bookmarkEnd = nil
+        page.pageCount = 1
+        for scores in [[parent], [page], [item, parent]] {
+            let other = MetadataEditor(scores: scores, library: LibraryModel())
+            precondition(other.itemPages == nil && !other.hasUnsavedChanges)
+            precondition((try? other.scoresForSaving(parent: nil)) == scores)
+        }
+        print("PASS: Item-only metadata, parent identity, inclusive bounds and unchecked endpoints")
+    }
+
+    private static func checkMetadataDescriptors() {
+        let expected = [
+            ("composers", "Composers", "signature"), ("genres", "Genres", "theatermasks"),
+            ("tags", "Tags", "circle.grid.2x1"), ("labels", "Labels", "tag")
+        ]
+        precondition(ScoresSegment.allCases.map(\.rawValue) == ["allScores", "recent"] + expected.map { $0.0 })
+        precondition(ScoresSegment.allScores.descriptor == .init("All Scores", "music.note.square.stack"))
+        precondition(ScoresSegment.recent.descriptor == .init("Recents", "clock.arrow.circlepath"))
+        precondition(FilterCategory.setlists.descriptor == .init("Setlists", "music.note.list"))
+        for (key, title, symbol) in expected {
+            let field = MetadataField(rawValue: key)!
+            let segment = ScoresSegment(rawValue: key)!
+            let filter = FilterCategory(rawValue: key)!
+            precondition(field.descriptor == .init(title, symbol) && segment.descriptor == field.descriptor)
+            precondition(filter.descriptor == field.descriptor && field.category == filter && segment.category == filter)
+        }
+        precondition(MetadataField.title.descriptor == .init("Title", "a.circle"))
+        print("PASS: stable metadata, score and filter keys, segment order and shared titles and symbols")
+    }
+
+    @MainActor private static func checkEmbeddedFields(_ score: Score) {
+        var original = score
+        original.genres = "Old genre"
+        original.tags = "Old tag"
+        let empty = PDFDocumentInfo(title: nil, author: nil, subject: nil, keywords: nil)
+        precondition(empty.changes.isEmpty && empty.applyingBulkFetch(to: original) == original)
+        let title = PDFDocumentInfo(title: original.title, author: nil, subject: nil, keywords: nil)
+        precondition(title.confirmation == "Fetch will make the following changes:\nTitle: \(original.title)")
+        let extra = PDFDocumentInfo(title: nil, author: nil, subject: "Solo", keywords: "Trio")
+        precondition(extra.applyingBulkFetch(to: original) == original)
+        let full = PDFDocumentInfo(title: "Piece", author: "Bach", subject: "Solo", keywords: "Trio, Wind")
+        precondition(full.changes.map(\.field) == [.title, .composers, .genres, .tags])
+        precondition(full.confirmation == "Fetch will make the following changes:\nTitle: Piece\nComposers: Bach\nGenres: Solo\nTags: Trio, Wind")
+        var expected = original
+        expected.title = "Piece"
+        expected.composer = "Bach"
+        precondition(full.applyingBulkFetch(to: original) == expected)
+        let editor = MetadataEditor(scores: [original], library: LibraryModel())
+        full.apply(to: &editor.values)
+        expected.genres = "Solo"
+        expected.tags = "Trio, Wind"
+        precondition(editor.updatedScores() == [expected])
+        print("PASS: single Fetch confirmation, four fields applied together and bulk title/author only")
+    }
+
+    @MainActor private static func checkPropertyEdits() {
+        let suite = "VoltiTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("keep", forKey: "Other")
+        let store = MetadataProperties(defaults: defaults)
+        let palette = MetadataPropertyDraft.palette
+        precondition(palette.count == 102 && Set(palette).count == palette.count)
+        typealias Artwork = MetadataPropertyDraft.Artwork
+        precondition(palette[13] == Artwork.clefBook.rawValue && palette[14] == Artwork.noteBook.rawValue)
+        precondition(palette[17] == Artwork.pencil.rawValue)
+        precondition(palette[34] == "target" && palette[63] == Artwork.amplifier.rawValue)
+        precondition(palette[84] == "deskclock" && palette[87] == "music.note.house")
+        precondition(palette[99] == Artwork.replay.rawValue)
+        // An older selection may no longer be a default. Preserve its exact
+        // stored ID, and avoid duplicate rows for symbols newly built in.
+        let legacy = """
+            {"fields":{"genres":{"symbol":"music.note.list"}},"customSymbols":["target","music.note.tv"]}
+            """
+        defaults.set(Data(legacy.utf8), forKey: "metadata.propertyOverrides")
+        let migrated = MetadataPropertyDraft(.genres, preferences: MetadataProperties(defaults: defaults))
+        precondition(migrated.symbol == "music.note.list" && !migrated.isChanged)
+        precondition(migrated.symbols == palette + ["music.note.tv", "music.note.list"])
+        defaults.removeObject(forKey: "metadata.propertyOverrides")
+        print("PASS: property symbol grid order, legacy selections and custom palette deduplication")
+        for field in MetadataField.allCases {
+            var draft = MetadataPropertyDraft(field, preferences: store)
+            precondition(!draft.isChanged && draft.symbols.contains(draft.symbol))
+            draft.title = ""
+            precondition(!draft.isChanged && draft.value == field.defaultDescriptor)
+            draft.title = "Variants"
+            precondition(draft.isChanged == (field != .title))
+            draft.select("star")
+            precondition(draft.symbols == palette && draft.symbol == "star")
+            precondition(store.descriptor(for: field) == field.defaultDescriptor)
+        }
+        var title = MetadataPropertyDraft(.title, preferences: store)
+        title.title = "Cannot Rename"
+        title.select("star")
+        store.save(title)
+        var labels = MetadataPropertyDraft(.labels, preferences: store)
+        labels.title = "Variants"
+        labels.select("music.note.tv")
+        store.save(labels)
+        let reloaded = MetadataProperties(defaults: defaults)
+        let changed = reloaded.descriptor(for: .labels)
+        precondition(changed.title == "Variants" && changed.defaultTitle == "Labels" && changed.symbol == "music.note.tv")
+        let category = ScoresSegment.labels.category!
+        precondition(category.descriptor(using: reloaded) == changed)
+        precondition(category.rawValue == "labels" && category.emptyName == "No Labels")
+        precondition(FilterCategory.setlists.emptyName == "No Setlists")
+        precondition(reloaded.descriptor(for: .title) == .init("Title", "star"))
+        precondition(reloaded.descriptor(for: .composers) == MetadataField.composers.defaultDescriptor)
+        var reset = MetadataPropertyDraft(.labels, preferences: reloaded)
+        precondition(reset.symbols.last == "music.note.tv" && !reset.isChanged)
+        reset.title = ""
+        reset.select("tag")
+        reloaded.save(reset)
+        precondition(MetadataProperties(defaults: defaults).descriptor(for: .labels) == MetadataField.labels.defaultDescriptor)
+        precondition(defaults.string(forKey: "Other") == "keep")
+        precondition(MetadataCSV.columns[5] == "Labels")
+        print("PASS: property edit isolation, Title exception, icon deduplication, persistence, reset and stable IDs")
+    }
+
+    @MainActor private static func checkTypingTitle(_ score: Score) {
+        let editor = MetadataEditor(scores: [score], library: LibraryModel())
+        let input = "0OSQA4731DF14E: 1/2?!.pdf"
+        let title = editor.edit(input, in: .title)
+        precondition(title == "0OSQA4731DF14E: 12?!.pdf" && editor.updatedScores().first?.title == title)
+        precondition(editor.edit(input, in: .composers) == input)
+        precondition(MetadataField.title.selection(3..<5, from: "🎵/A/B", to: "🎵AB") == 2..<3)
+        precondition(MetadataField.title.selection(2..<2, from: "A/B", to: "AB") == 1..<1)
+        print("PASS: slash stripping only during title entry, with UTF-16 caret preservation")
+    }
+
+    @MainActor private static func checkMIDIDraft(_ score: Score) {
+        var legacy = score
+        legacy.midiProgram = 37
+        precondition(legacy.midi == ScoreMIDI() && !legacy.hasSameStoredMIDI(as: score))
+        var channelOnly = score
+        channelOnly.midiChannel = 2
+        precondition(!channelOnly.hasSameStoredMIDI(as: score))
+        legacy.midiChannel = 16
+        let editor = MetadataEditor(scores: [legacy], library: LibraryModel())
+        let original = legacy.midi
+        precondition(original == editor.midi && original.send.count == 1)
+        precondition(original.open?.channel == 16 && original.open?.program == 37)
+        precondition(original.send[0].program == 37 && original.send[0].msb == nil && original.send[0].lsb == nil)
+        editor.midiAddRequest += 1
+        precondition(!editor.hasUnsavedChanges && editor.updatedScores() == [legacy])
+        editor.values.rating = 3
+        let unrelated = editor.updatedScores()[0]
+        precondition(unrelated.hasSameStoredMIDI(as: legacy) && unrelated.midi == original)
+        editor.values.rating = legacy.rating
+        var delay = MIDICommand(kind: .delay)
+        delay.milliseconds = 300
+        editor.midi.send.insert(delay, at: 0)
+        precondition(editor.hasUnsavedChanges)
+        let saved = editor.updatedScores()[0]
+        precondition(saved.midiProgram == nil && saved.midiChannel == nil && saved.midi == editor.midi)
+        let reopened = MetadataEditor(scores: [saved], library: LibraryModel())
+        precondition(reopened.midi.send.first == delay && !reopened.hasUnsavedChanges)
+        reopened.midi = ScoreMIDI(presetID: UUID())
+        precondition(reopened.updatedScores()[0].midi == reopened.midi)
+        editor.midi = original
+        precondition(!editor.hasUnsavedChanges)
+        editor.midi = ScoreMIDI()
+        let cleared = editor.updatedScores()[0]
+        precondition(cleared.midiData == nil && cleared.midi == ScoreMIDI())
+        let batch = MetadataEditor(scores: [legacy, saved], library: LibraryModel())
+        batch.midi = ScoreMIDI(send: [delay])
+        precondition(batch.updatedScores() == [legacy, saved])
+        legacy.midiData = Data([0xFF])
+        let damaged = MetadataEditor(scores: [legacy], library: LibraryModel())
+        precondition(damaged.midi == ScoreMIDI() && damaged.updatedScores() == [legacy])
+        var otherDamage = legacy
+        otherDamage.midiData = Data([0xFE])
+        precondition(otherDamage.midi == legacy.midi && !otherDamage.hasSameStoredMIDI(as: legacy))
+        print("PASS: legacy MIDI projection, stable identity, ordered edits, clear, preset-only, malformed and batch isolation")
+    }
+
+    @MainActor private static func checkAudioDraft(_ first: Score) {
+        let order: [ScoreTrack] = [.document("♪ Music.mp3"), .file("Recording.m4a"), .music(UInt64.max)]
+        let editor = MetadataEditor(scores: [first], library: LibraryModel())
+        editor.audioTracks = order
+        let saved = editor.updatedScores()[0]
+        precondition(editor.hasUnsavedChanges && saved.audioTracks == order)
+        let reopened = MetadataEditor(scores: [saved], library: LibraryModel())
+        precondition(reopened.audioTracks == order && !reopened.hasUnsavedChanges)
+        let replacement = ScoreTrack.document("Renamed.mp3")
+        reopened.audioFilesChanged([order[0]: replacement], [order[1]])
+        precondition(!reopened.hasUnsavedChanges && reopened.audioTracks == [replacement, order[2]])
+        reopened.setAudioTracks([order[2], replacement, order[2], order[1]])
+        reopened.values.tags = "Draft"
+        reopened.audioFilesChanged([replacement: order[0]], [order[2]])
+        precondition(reopened.scores[0].audioTracks == [order[0]])
+        precondition(reopened.updatedScores()[0].audioTracks == [order[0], order[1]])
+        precondition(reopened.updatedScores()[0].tags == "Draft" && reopened.hasUnsavedChanges)
+        let collision = MetadataEditor(scores: [saved], library: LibraryModel())
+        collision.audioFilesChanged([order[0]: order[2]], [])
+        precondition(collision.audioTracks == [order[1], order[2]] && !collision.hasUnsavedChanges)
+        reopened.audioTracks = []
+        precondition(reopened.updatedScores()[0].audioData == nil)
+        var damaged = first
+        damaged.audioData = Data([0xFE])
+        let invalid = MetadataEditor(scores: [damaged], library: LibraryModel())
+        invalid.audioFilesChanged([order[0]: replacement], [])
+        precondition(invalid.audioTracks.isEmpty && invalid.updatedScores()[0] == damaged)
+        let batch = MetadataEditor(scores: [saved, damaged], library: LibraryModel())
+        batch.audioFilesChanged([order[0]: replacement], [order[1]])
+        batch.setAudioTracks([])
+        precondition(batch.audioTracks == order)
+        batch.audioTracks = []
+        precondition(batch.updatedScores() == [saved, damaged])
+        print("PASS: ordered audio tracks, clear, damaged data and batch isolation")
+    }
+
+    @MainActor private static func checkPageNumber(_ score: Score) async throws {
+        let editor = MetadataEditor(scores: [score], library: LibraryModel())
+        editor.previewIndex = 6
+        let rejected = ScoreStore { first, original in
+            precondition(first == -2 && original == score)
+            throw CocoaError(.fileWriteUnknown)
+        }
+        do {
+            try await editor.setPageNumber("-2", store: rejected)
+            preconditionFailure("Numbering failure was ignored")
+        } catch CocoaError.fileWriteUnknown {}
+        precondition(editor.scores == [score] && editor.previewIndex == 6 && !editor.hasUnsavedChanges)
+
+        editor.values.title = "Draft"
+        let accepted = ScoreStore { first, original in
+            precondition(first == -2 && original == score)
+        }
+        try await editor.setPageNumber("-2", store: accepted)
+        precondition(editor.scores[0].firstPageNumber == -2 && editor.previewIndex == 3)
+        precondition(editor.previewScore == editor.scores[0] && editor.previewBytes == score.fileSize)
+        precondition(editor.updatedScores()[0].title == "Draft" && editor.hasUnsavedChanges)
+        editor.values.title = score.title
+        precondition(!editor.hasUnsavedChanges)
+        print("PASS: immediate numbering updates only the committed baseline and preview after success")
+    }
+
+    @MainActor static func main() async throws {
         let score = Score(id: 1, filename: "Score.pdf", title: "Score", pageCount: 8,
                           addedAt: Date(), lastPage: 0, sha256: "", fileSize: 0, modifiedAt: Date(),
                           rating: 2, durationSeconds: 83, tempo: 88, musicalKey: "B♭ minor")
+        try await checkPageNumber(score)
+        checkMIDIDraft(score)
+        checkAudioDraft(score)
+        checkMetadataDescriptors()
+        checkMixedItemEdits(score)
+        checkItemMetadata(score)
+        checkLibraryDraft(score)
+        checkPropertyEdits()
+        checkTypingTitle(score)
+        checkEmbeddedFields(score)
         checkScoreRows(score)
+        checkPageCoordinates(score)
+        checkBookmarkMenu(score)
+        checkCategoryRows(score)
+        checkFilteredSections(score)
         checkLiveInput(score)
         let editor = MetadataEditor(scores: [score], library: LibraryModel())
         precondition(editor.values.key == "B♭m" && editor.updatedScores() == [score])
@@ -60,7 +607,7 @@ enum MetadataChecks {
         }
         precondition(MetadataValues.parseDuration("\(Int.max):59") == nil)
         precondition(duration.editing(String(repeating: "9", count: 5000), previous: "5") == "5")
-        precondition(MetadataCSV.apply(MetadataCSV.export([score]), to: [score]) == [score])
+        checkCSV(score)
 
         for (source, result) in [("C major", "C"), ("F# minor", "F♯m"), ("Bb", "B♭"), ("-", ""), ("B♭m", "B♭m")] {
             precondition(MusicalKey(source)?.text == result)
@@ -86,6 +633,33 @@ enum MetadataChecks {
         bulk.values.tags = ""
         precondition(bulk.adding.isEmpty && bulk.applied.isEmpty && !bulk.hasUnsavedChanges)
         print("PASS: Info edits, field order, duration, tempo, keys, CSV, mixed values and overflow")
+    }
+
+    private static func checkCSV(_ sample: Score) {
+        var first = sample
+        first.title = "First\r\nSecond"
+        first.reference = "𝄞, \"Café\"\n日本語\rB♭"
+        first.composer = "A,\u{301}B\"\u{301}C"
+        var second = sample
+        second.id = 2
+        second.filename = "Other, \"QA\".pdf"
+        second.tags = "A\r\nB\nC"
+        let scores = [first, second]
+        let csv = MetadataCSV.export(scores)
+        precondition(csv.contains("\"First\r\nSecond\""))
+        precondition(MetadataCSV.apply(csv, to: scores) == scores)
+        let withBOM = String(decoding: [0xEF, 0xBB, 0xBF] + csv.utf8, as: UTF8.self)
+        precondition(MetadataCSV.apply(withBOM, to: scores) == scores)
+        precondition(DelimitedText.csv.parse("a,b,\rc,d,\ne,\"f\"\"g\",") == [["a", "b", ""], ["c", "d", ""], ["e", "f\"g", ""]])
+        precondition(DelimitedText.csv.parse("\" a \",\"\r\nb\r\n\"") == [[" a ", "\r\nb\r\n"]])
+        for malformed in ["\"unfinished\r\nScore.pdf,Other", "\"end\"junk", "stray\"quote"] {
+            let input = "Filename,Title\r\nScore.pdf,Valid\r\nScore.pdf," + malformed
+            precondition(MetadataCSV.apply(input, to: scores).isEmpty)
+        }
+        var expected = first
+        expected.title = "Updated"
+        precondition(MetadataCSV.apply("Title,Filename\nUpdated,SCORE.PDF", to: scores) == [expected])
+        print("PASS: metadata CSV multiline fields, Unicode, BOM, escaping, malformed quotes and partial headers")
     }
 
     @MainActor private static func checkLiveInput(_ score: Score) {
@@ -134,6 +708,92 @@ enum MetadataChecks {
         print("PASS: live Info formatting, UTF-16 selections, Tab and Shift-Tab transitions, spaces, correction and clearing")
     }
 
+    private static func checkFilteredSections(_ sample: Score) {
+        var a = sample, b = sample, excluded = sample
+        a.title = "The Air"
+        b.title = "Ballad"
+        b.id = 2
+        excluded.title = "Another"
+        excluded.tags = "Skip"
+        excluded.id = 3
+        let filter = ScoreFilter(rules: SetlistContentFilter(clauses: [
+            FilterClause(category: .tags, values: ["Skip"], rule: .not)
+        ]))
+        for smart in [false, true] {
+            let scores = SortKey.ordered([a, excluded, b, a], ignoreArticles: smart)
+            let rows = ScoreListDerived.make(scores: scores, sort: .title, recentOnly: false, query: "  a ",
+                                             filter: filter, groupsByLetter: true, ignoreArticles: smart)
+            precondition(rows.sections.map(\.letter) == (smart ? ["A", "B"] : ["B", "T"]))
+            precondition(rows.visible == (smart ? [a, a, b] : [b, a, a]))
+            precondition(rows.sections.flatMap(\.rows) == rows.visible)
+        }
+        print("PASS: score list and picker section order, filtering and repeated titles")
+    }
+
+    @MainActor private static func checkCategoryRows(_ sample: Score) {
+        var first = sample, second = sample, empty = sample
+        first.composer = "Bach 10, Bach 2, , Bach 2"
+        first.genres = "Solo"
+        first.tags = "Study, Stage"
+        first.labels = "Red"
+        second.id = 2
+        second.composer = "Bach 10"
+        second.tags = "Study"
+        empty.id = 3
+        let scores = [first, second, empty]
+        var articles = sample
+        articles.composer = "The Aria, A Zither, Bass, Aria"
+        let cache = SearchCategoryNames()
+        for smart in [true, false, true] {
+            cache.prepare(for: [articles], ignoreArticles: smart)
+            let expected = smart ? ["Aria", "The Aria", "Bass", "A Zither"] : ["A Zither", "Aria", "Bass", "The Aria"]
+            precondition(cache.names(for: .composers) == expected)
+            let raw = FilterCategory.composers.rows(in: [articles], empty: .first, query: "the a", ignoreArticles: smart)
+            precondition(raw.map(\.name) == ["The Aria"])
+            let clause = FilterClause(category: .composers, values: Set(expected), rule: .contains)
+            precondition(clause.summary(ignoreArticles: smart) == expected.joined(separator: ", "))
+        }
+        let composers = FilterCategory.composers
+        let groups = composers.rows(in: scores, empty: .alphabetical)
+        precondition(groups.map(\.name) == ["Bach 2", "Bach 10", "No Composers"])
+        precondition(groups.map(\.count) == [2, 2, 1])
+        precondition(composers.rows(in: scores, empty: .first).first?.name == "No Composers")
+        precondition(composers.rows(in: scores, empty: .hidden).map(\.name) == ["Bach 2", "Bach 10"])
+        precondition(composers.rows(in: scores, empty: .alphabetical, query: "cH 1").map(\.name) == ["Bach 10"])
+        precondition(FilterCategory.genres.values(of: first) == ["Solo"])
+        precondition(FilterCategory.labels.values(of: first) == ["Red"])
+
+        let membership: [Int64: [String]] = [1: ["Encore", "Night"], 2: ["Encore"]]
+        let lists = FilterCategory.setlists.rows(in: scores, empty: .first, setlistTitlesByScore: membership)
+        precondition(lists.map(\.name) == ["No Setlists", "Encore", "Night"] && lists.map(\.count) == [1, 2, 1])
+        let rules = SetlistContentFilter(clauses: [
+            FilterClause(category: .tags, values: ["Study", "No Tags"], rule: .contains),
+            FilterClause(category: .setlists, values: ["Night"], rule: .not)
+        ])
+        var snapshots = 0
+        func snapshot() -> [Int64: [String]] {
+            snapshots += 1
+            return membership
+        }
+        let tagOnly = SetlistContentFilter(clauses: [rules.clauses[0]])
+        let tags = ScoreFilter(rules: tagOnly, setlistTitlesByScore: snapshot())
+        precondition(scores.allSatisfy(tags.matches) && snapshots == 0)
+        var reserved = first
+        reserved.tags = "No Tags"
+        precondition(!tags.matches(reserved))
+        let filter = ScoreFilter(rules: rules, setlistTitlesByScore: snapshot())
+        precondition([first, second, second, empty].filter(filter.matches) == [second, second, empty])
+        precondition(snapshots == 1)
+        // An empty score can match "No Tags". A placeholder has no score to match.
+        let items: [Score?] = [nil, first, second, nil, second, empty]
+        precondition(filter.isActive && items.filter(filter.matches) == [second, second, empty])
+        let reset = ScoreFilter(setlistTitlesByScore: snapshot())
+        precondition(!reset.isActive && items.filter(reset.matches) == items && snapshots == 1)
+        let picked = composers.rows(in: scores.lazy.filter(filter.matches), empty: .hidden)
+        precondition(picked.map(\.name) == ["Bach 10"] && picked.first?.count == 1)
+        print("PASS: Scores, picker and filter category counts, search, empty groups, membership and ordering")
+    }
+
     private static func checkScoreRows(_ sample: Score) {
         var score = sample
         score.reference = "Demo"
@@ -143,6 +803,21 @@ enum MetadataChecks {
         precondition(full.minimumHeight == 72.5 && full.subtitle == "Demo · QA Composer")
         precondition(full.badges.map(\.field) == [.rating, .difficulty, .key, .tempo, .duration])
         precondition(full.badges.map(\.value) == ["2", "3", "B♭m", "88", "1:23"])
+        var bookmark = PageBookmark(scoreID: 1, title: "Item", startPage: 0, endPage: 2, createdAt: Date())
+        let range = ScoreRowDetails(bookmark: bookmark, entry: score, visible: .items)
+        precondition(range.subtitle == "Demo · Pages 1-3" && range.minimumHeight == 72.5)
+        precondition(range.badges.map(\.field) == [.rating, .difficulty])
+        precondition(range.badges.map(\.value) == ["2", "3"])
+        bookmark.endPage = 0
+        let kept = ScoreRowDetails(bookmark: bookmark, entry: score, visible: .items)
+        precondition(kept.subtitle == "Demo · Page 1" && kept.badges.count == 2)
+        let hidden = ScoreRowDetails(bookmark: bookmark, entry: score, visible: [])
+        precondition(hidden.subtitle == kept.subtitle && hidden.badges.isEmpty && hidden.minimumHeight == 56)
+        let missing = ScoreRowDetails(bookmark: bookmark, entry: nil, visible: .items)
+        precondition(missing.subtitle == "Page 1" && missing.badges.isEmpty)
+        bookmark.endPage = nil
+        let page = ScoreRowDetails(bookmark: bookmark, entry: score, visible: .items)
+        precondition(page.subtitle == "Page 1" && page.badges.isEmpty && page.minimumHeight == 56)
         score.musicalKey = "C"
         score.tempo = 120
         score.durationSeconds = 5
@@ -158,6 +833,25 @@ enum MetadataChecks {
         let repeated = ScoreRowDetails(setlistCount: 3, scores: [score, score])
         precondition(repeated.subtitle == "3 Items")
         precondition(repeated.badges.map(\.value) == ["2", "3", "2:47:30"])
+        precondition(RowMetadata.items.rawValue == 31 && RowMetadata.setlists.rawValue == 19)
+        precondition(RowMetadata.itemFields == full.badges.map(\.field))
+        precondition(RowMetadata.setlistFields == summary.badges.map(\.field))
+        for bits in 0..<32 {
+            let visible = RowMetadata(rawValue: bits)
+            var toggled = RowMetadata.items
+            for (index, field) in RowMetadata.itemFields.enumerated() where bits & (1 << index) == 0 {
+                toggled.toggle(field)
+            }
+            precondition(toggled == visible)
+            let item = ScoreRowDetails(score, visible: visible)
+            precondition(item.badges.map(\.field) == RowMetadata.itemFields.filter(visible.shows))
+            precondition(item.subtitle == full.subtitle && item.minimumHeight == (bits == 0 ? 56 : 72.5))
+            precondition(item.searchHeight == (bits == 0 ? 68 : 72.5))
+            let list = ScoreRowDetails(setlistCount: 3, scores: [score, score], visible: visible)
+            precondition(list.badges.map(\.field) == RowMetadata.setlistFields.filter(visible.shows))
+            precondition(list.subtitle == "3 Items" && list.minimumHeight == (bits & 19 == 0 ? 56 : 74.5))
+        }
+        print("PASS: independent item and setlist badge masks, toggle order, row and search heights")
         var corrupt = score
         corrupt.durationSeconds = Int.max
         let overflow = ScoreRowDetails(setlistCount: 2, scores: [score, corrupt])
@@ -176,15 +870,46 @@ enum MetadataChecks {
             precondition(details.subtitle.isEmpty && details.badges.isEmpty && details.minimumHeight == 56)
         }
         score.tempo = 120
+        precondition(ScoreRowDetails(score, visible: []).searchHeight == 52)
         let tempoOnly = ScoreRowDetails(score)
+        precondition(tempoOnly.searchHeight == 68 && ScoreRowDetails(nil).searchHeight == 52)
         precondition(tempoOnly.minimumHeight == 56 && tempoOnly.subtitle.isEmpty)
         precondition(tempoOnly.badges.map(\.field) == [.tempo] && tempoOnly.badges.first?.value == "120")
         score.composer = "QA Composer"
         precondition(ScoreRowDetails(score).minimumHeight == 72.5)
         score.tempo = nil
         let composerOnly = ScoreRowDetails(score)
+        precondition(composerOnly.searchHeight == 68)
         precondition(composerOnly.minimumHeight == 56 && composerOnly.subtitle == "QA Composer")
         precondition(composerOnly.badges.isEmpty)
         print("PASS: compact and detailed score and setlist rows, metadata order, key, duration and empty values")
+    }
+
+    private static func checkPageCoordinates(_ parent: Score) {
+        precondition(parent.physicalPage(forRelativePage: 0) == 0)
+        precondition(parent.physicalPage(forRelativePage: parent.pageCount) == nil)
+        var entry = parent
+        entry.id = 2
+        entry.parentScoreID = parent.id
+        entry.bookmarkID = 1
+        entry.bookmarkStart = 3
+        entry.bookmarkEnd = 4
+        entry.pageCount = 2
+        precondition(entry.physicalPage(forRelativePage: -1) == nil)
+        precondition(entry.physicalPage(forRelativePage: 0) == 3)
+        precondition(entry.physicalPage(forRelativePage: 1) == 4)
+        precondition(entry.physicalPage(forRelativePage: 2) == nil)
+        entry.bookmarkEnd = nil
+        precondition(entry.physicalPage(forRelativePage: 0) == nil)
+        entry.pageCount = 1
+        precondition(entry.physicalPage(forRelativePage: 0) == 3)
+        entry.bookmarkStart = Int.max
+        precondition(entry.physicalPage(forRelativePage: 0) == nil)
+        entry.bookmarkStart = nil
+        precondition(entry.physicalPage(forRelativePage: 0) == nil)
+        entry.bookmarkStart = 0
+        entry.parentScoreID = nil
+        precondition(entry.physicalPage(forRelativePage: 0) == nil)
+        print("PASS: physical pages for scores, items, page bookmarks and inconsistent ranges")
     }
 }
