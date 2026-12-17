@@ -4,26 +4,37 @@ struct ScoreListView: View {
     let title: String
     let scores: [Score]
     var recentOnly = false
-    var showsSegments = false
+    var isRoot = false
     var onBack: (() -> Void)?
 
     @Environment(AppModel.self) private var app
     @Environment(ShellModel.self) private var shell
-    @Environment(LibraryModel.self) private var library
     @Environment(ViewingSettings.self) private var settings
     @State private var isEditing = false
     @State private var selection = ScoreSelection()
-    @State private var mergeTitle = ""
     @State private var pendingMerge: [Score] = []
     @State private var query = ""
     @State private var findRevealed = false
     @State private var derived = ScoreListDerived()
     @State private var pendingDelete: [Score] = []
+    @State private var headerOffset: CGFloat = 0
     @State private var collapsedRecents = Set<String>()
 
     private var state: ScoresMenuState { shell.scoresMenu }
-    private var filter: ScoreFilter { shell.panels.scoreFilter }
+    private var filter: ScoreFilter { app.library.scoreFilter(shell.panels.scoreFilter) }
     private var showsGrid: Bool { state.layout == .grid }
+    private var floatingHeader: Bool {
+        if #available(iOS 18, *) { return isRoot && !recentOnly && !showsGrid }
+        return false
+    }
+    private var usesPinnedSegments: Bool { floatingHeader && !app.isSecondaryWindow }
+    private var showingFind: Bool { findRevealed || !query.isEmpty }
+    private var compactTitle: Bool {
+        floatingHeader && ScoreListLayout.pinsSegments(at: headerOffset, showingFind: false)
+    }
+    private var segmentsPinned: Bool {
+        usesPinnedSegments && ScoreListLayout.pinsSegments(at: headerOffset, showingFind: showingFind)
+    }
     private var flipQueue: [Score] { FlipScope.browsingQueue(derived.visible) }
     private var selectedScores: [Score] { selection.selected(in: derived.visible) }
 
@@ -32,9 +43,24 @@ struct ScoreListView: View {
             SidebarTopBar(identifier: "scores", onBack: onBack, isEditing: $isEditing, moreIsHighlighted: filter.isActive) {
                 if isEditing { editActions } else { viewActions }
             }
-            if showsGrid { grid } else { list }
+            .overlay(alignment: .leading) {
+                if compactTitle {
+                    Text(title)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(Theme.panel.primaryText)
+                        .padding(.leading, 20)
+                        .accessibilityAddTraits(.isHeader)
+                }
+            }
+            .offset(y: floatingHeader ? -4 : 0)
+            if showsGrid {
+                ScrollViewReader { proxy in
+                    grid.overlay(alignment: .trailing) { dotIndex(proxy) }
+                        .menuFind(.scores(root: isRoot), reveal: $findRevealed, proxy: proxy)
+                }
+            } else { list }
         }
-        .overlay(alignment: .bottom) { bottomBar }
+        .overlay(alignment: .bottom) { if !app.isSecondaryWindow { ScoresBottomBar() } }
         .toolbar(.hidden, for: .navigationBar)
         .onAppear(perform: recompute)
         .onChange(of: scores) { recompute() }
@@ -42,32 +68,19 @@ struct ScoreListView: View {
         .onChange(of: state.sort) { recompute() }
         .onChange(of: recentOnly) { recompute() }
         .onChange(of: filter) { recompute() }
-        .onChange(of: settings.showSectionHeaders) { recompute() }
+        .onChange(of: app.library.ignoreArticles) { recompute() }
         .onChange(of: isEditing) { if !isEditing { selection = ScoreSelection() } }
-        .alert("Merge Scores", isPresented: Binding(
-            get: { !pendingMerge.isEmpty }, set: { if !$0 { pendingMerge = [] } }
-        ), presenting: pendingMerge) { selected in
-            TextField("Title", text: $mergeTitle).alertTextField()
-            Button("Cancel", role: .cancel) {}
-            Button("Merge") {
-                let title = mergeTitle
-                Task {
-                    if await app.merge(selected, title: title) != nil { isEditing = false }
-                }
-            }.disabled(mergeTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        }
+        .modifier(ScoreMergePrompt(pending: $pendingMerge, isEditing: $isEditing))
         .confirmationDialog(
             pendingDelete.count == 1 ? "Delete \(pendingDelete[0].title)?" : "Delete \(pendingDelete.count) items?",
             isPresented: Binding(get: { !pendingDelete.isEmpty }, set: { if !$0 { pendingDelete = [] } }),
-            titleVisibility: .visible
-        ) {
+            titleVisibility: .visible, presenting: pendingDelete
+        ) { doomed in
             Button("Delete", role: .destructive) {
-                let doomed = pendingDelete
-                pendingDelete = []
                 selection = ScoreSelection()
                 Task { await app.moveToTrash(doomed) }
             }
-        } message: {
+        } message: { _ in
             Text("Deleted items stay in Recently Deleted (Tools ▸ Backup) for 7 days.")
         }
     }
@@ -75,37 +88,64 @@ struct ScoreListView: View {
     private func recompute() {
         derived = .make(
             scores: scores, sort: state.sort, recentOnly: recentOnly, query: query, filter: filter,
-            groupsByLetter: settings.showSectionHeaders)
+            groupsByLetter: true, ignoreArticles: app.library.ignoreArticles)
     }
 
     // MARK: Header
 
-    private var header: some View {
+    private func segments(textOutset: CGFloat = 0) -> some View {
         @Bindable var state = state
-        return VStack(alignment: .leading, spacing: 16) {
-            SidebarTitle(title: title)
-            if findRevealed || !query.isEmpty {
-                FindField(text: $query, identifier: "menu.scores.find")
+        return IconSegmentBar(items: ScoresSegment.items, selection: $state.segment, textOutset: textOutset)
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if !usesPinnedSegments { SidebarTitle(title: title, subtitle: app.library.activeLibrary?.title) }
+            if showingFind {
+                FindField(text: $query, identifier: "menu.scores.find", capitalization: .sentences)
                     .transition(.opacity)
             }
-            if showsSegments {
-                IconSegmentBar(items: ScoresSegment.items, selection: $state.segment)
+            if isRoot && !app.isSecondaryWindow {
+                segments(textOutset: 12)
+                    .opacity(segmentsPinned ? 0 : 1)
+                    .allowsHitTesting(!segmentsPinned)
+                    .accessibilityHidden(segmentsPinned)
             }
         }
-        .padding(.top, 4)
-        .padding(.bottom, 0)
+        .padding(.top, floatingHeader ? 0 : 4)
+        .id(FindAnchor.top)
     }
 
     // MARK: List
+
+    private var letterHeaders: MenuSectionHeaders {
+        if recentOnly { return .default }
+        if !isRoot && settings.sectionHeaders == .prominent { return .default }
+        return settings.sectionHeaders
+    }
+
+    private var showsAlphabetIndex: Bool {
+        settings.showIndexStrip && !recentOnly && !derived.sections.isEmpty && query.isEmpty
+    }
+
+    private var headerBottomPadding: CGFloat {
+        guard usesPinnedSegments, !derived.sections.isEmpty else { return 0 }
+        switch letterHeaders {
+        case .hidden: return 11
+        case .default: return -7
+        case .prominent: return 0
+        }
+    }
 
     private var list: some View {
         ScrollViewReader { proxy in
             List {
                 header
+                    .padding(.bottom, headerBottomPadding)
                     .listRowSeparator(.hidden)
                     .panelListRow(insetLeading: 20)
                     .padding(.trailing, 20)
-                if derived.sections.isEmpty {
+                if derived.sections.isEmpty || letterHeaders == .hidden {
                     ForEach(derived.visible) { row($0) }
                 } else {
                     ForEach(derived.sections) { section in
@@ -127,17 +167,46 @@ struct ScoreListView: View {
                 if derived.visible.isEmpty { emptyRow }
                 Color.clear.frame(height: 72).listRowSeparator(.hidden).panelListRow()
             }
+            .transformEnvironment(\.defaultMinListRowHeight) { height in
+                if floatingHeader { height = 0 }
+            }
             .darkPanelList()
-            .revealsFindOnPull($findRevealed)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if usesPinnedSegments {
+                    SidebarTitle(title: title, subtitle: app.library.activeLibrary?.title)
+                        .padding(.horizontal, 20)
+                        .offset(y: -headerOffset)
+                        .frame(height: ScoreListLayout.topInset, alignment: .top)
+                        .clipped()
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(compactTitle)
+                }
+            }
+            .revealsFindOnPull($findRevealed, headerOffset: floatingHeader ? $headerOffset : nil)
+            .menuFind(.scores(root: isRoot), reveal: $findRevealed, proxy: proxy)
             .refreshable { await app.rescan() }
+            .overlay(alignment: .top) {
+                if segmentsPinned {
+                    segments().padding(.top, ScoreListLayout.pinnedTop)
+                }
+            }
             .overlay(alignment: .trailing) {
-                if settings.showIndexStrip, !recentOnly, !derived.sections.isEmpty, query.isEmpty {
+                if showsAlphabetIndex {
                     let letters = derived.sections.map(\.letter)
-                    let select = { (letter: String) in proxy.scrollTo(letter, anchor: .top) }
+                    let select = { (letter: String) in
+                        if letterHeaders == .hidden {
+                            // The flat list has score IDs but no section anchors.
+                            if let first = derived.sections.first(where: { $0.letter == letter })?.rows.first {
+                                proxy.scrollTo(first.id, anchor: .top)
+                            }
+                        } else {
+                            proxy.scrollTo(letter, anchor: .top)
+                        }
+                    }
                     Group {
-                        if showsSegments {
+                        if isRoot {
                             AlphabetIndexStrip(letters: letters, letterHeight: 24, fontSize: 11, onSelect: select)
-                                .padding(.top, 176)
+                                .padding(.top, app.isSecondaryWindow ? 116 : 176)
                                 .padding(.bottom, 64)
                         } else {
                             AlphabetIndexStrip(letters: letters, onSelect: select)
@@ -145,6 +214,8 @@ struct ScoreListView: View {
                         }
                     }
                     .padding(.trailing, 4)
+                } else {
+                    dotIndex(proxy)
                 }
             }
         }
@@ -166,8 +237,13 @@ struct ScoreListView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+        } else if letterHeaders == .prominent {
+            Text(name)
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(Theme.panel.primaryText)
+                .textCase(nil)
         } else {
-            PanelSectionHeader(title: name)
+            PanelSectionHeader(title: name, size: 17)
         }
     }
 
@@ -182,49 +258,82 @@ struct ScoreListView: View {
     }
 
     private func row(_ score: Score) -> some View {
-        let isSelected = score.id.map(selection.contains) ?? false
+        let isSelected = selection.contains(score.id)
+        let separatorInset: CGFloat = isRoot && !app.isSecondaryWindow && showsAlphabetIndex ? 30 : 20
         return ScoreRowView(
-            score: score, isEditing: isEditing, isSelected: isSelected, showsTempo: state.sort == .tempo,
+            score: score, isEditing: isEditing, isSelected: isSelected,
+            isCurrent: app.tabs.isCurrent(score),
             onOpen: { activate(score) }, onInfo: { shell.showMetadata(for: [score]) }
         )
-        .panelListRow(insetLeading: 20)
+        .panelListRow(insetLeading: 20, selected: isEditing && isSelected,
+                      highlight: shell.revealTint(for: score.id, in: .scores(root: isRoot)))
         .padding(.trailing, recentOnly ? 11 : 35)
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [score] }
-                .disabled(Restrictions.preventsDeleting)
-            ScoreShareButton(score: score)
-                .tint(Theme.panel.swipeAction)
-        }
-        .scoreContextMenu(for: score, url: app.store.fileURL(for: score)) { contextMenu(for: score) }
+        .alignmentGuide(.listRowSeparatorTrailing) { $0[.trailing] - separatorInset }
+        .scoreSwipeActions(for: score, in: app)
+        .scoreContextMenu(for: score, in: app) { contextMenu(for: score) }
     }
 
     private func activate(_ score: Score) {
         guard isEditing else {
-            app.open(score, queue: flipQueue)
+            app.open(score, queue: flipQueue, startPage: score.readerStartPage)
             return
         }
-        guard let id = score.id else { return }
-        selection.toggle(id)
+        selection.toggle(score.id)
+    }
+
+    @ViewBuilder
+    private func dotIndex(_ proxy: ScrollViewProxy) -> some View {
+        if isRoot, !recentOnly, settings.showIndexStrip, state.sort != .title,
+           query.isEmpty, !derived.visible.isEmpty {
+            GeometryReader { geometry in
+                let pitch = min(ScoreDotIndex.pitch, geometry.size.height / CGFloat(ScoreDotIndex.count))
+                VStack(spacing: 0) {
+                    ForEach(0..<ScoreDotIndex.count, id: \.self) { _ in
+                        Circle().fill(Theme.panel.accent)
+                            .frame(width: 6, height: 6)
+                            .frame(width: 22, height: pitch)
+                    }
+                }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                    guard pitch > 0, let index = ScoreDotIndex.target(
+                        at: value.location.y / pitch, itemCount: derived.visible.count) else { return }
+                    proxy.scrollTo(derived.visible[index].id, anchor: .top)
+                })
+                .frame(maxHeight: .infinity)
+            }
+            .frame(width: 22)
+            .padding(.top, 176)
+            .padding(.bottom, 64)
+            .padding(.trailing, 4)
+            .accessibilityIdentifier("menu.indexStrip")
+        }
     }
 
     // MARK: Grid
 
     private var grid: some View {
-        ScrollView {
+        // Keep the existing clearance for fixed-width thumbnails in narrower panels.
+        let compact = shell.panels.sidebarWidth < SidebarLayout.standard
+        let column = GridItem(.flexible(), spacing: compact ? 16 : 12)
+        return ScrollView {
             header.padding(.horizontal, 20)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: 2), spacing: 20) {
+            LazyVGrid(columns: Array(repeating: column, count: 2), spacing: 20) {
                 ForEach(derived.visible) { score in
                     ScoreGridCell(
                         score: score, isEditing: isEditing,
-                        isSelected: score.id.map(selection.contains) ?? false,
-                        showsTempo: state.sort == .tempo
+                        isSelected: selection.contains(score.id),
+                        showsTempo: state.sort == .tempo, isCurrent: app.tabs.isCurrent(score)
                     ) { shell.showMetadata(for: [score]) }
+                    // S2 Grid has a 196pt pitch including the 20pt row gap.
+                    .frame(minHeight: 176, alignment: .top)
+                    .background(shell.revealTint(for: score.id, in: .scores(root: isRoot)) ?? Color.clear)
                     .rowAction { activate(score) }
                     .accessibilityIdentifier("menu.scores.cell.\(score.title)")
-                    .scoreContextMenu(for: score, url: app.store.fileURL(for: score)) { contextMenu(for: score) }
+                    .scoreContextMenu(for: score, in: app) { contextMenu(for: score) }
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, compact ? 20 : 30)
             .padding(.bottom, 90)
         }
         .revealsFindOnPull($findRevealed)
@@ -235,19 +344,7 @@ struct ScoreListView: View {
 
     @ViewBuilder
     private func contextMenu(for score: Score) -> some View {
-        Button("Open", systemImage: "doc") { app.open(score, queue: flipQueue) }
-        Button("Open in New Tab", systemImage: "plus.square.on.square") {
-            app.open(score, queue: flipQueue, inNewTab: true)
-        }
-        Button("Info", systemImage: "info.circle") { shell.showMetadata(for: [score]) }
-        Menu("Add to Setlist", systemImage: "music.note.list") {
-            ForEach(library.setlists.filter { !$0.isFolder }) { setlist in
-                Button(setlist.title) { add([score], to: setlist) }
-            }
-        }
-        ScoreShareButton(score: score)
-        Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = [score] }
-                .disabled(Restrictions.preventsDeleting)
+        scoreActions([score], context: score)
     }
 
     @ViewBuilder
@@ -258,17 +355,10 @@ struct ScoreListView: View {
                 MenuChoice(title: sort.title, symbol: sort.symbol, value: sort, selection: $state.sort)
             }
         }
-        Section("Filters") {
-            if filter.isActive {
-                Button("Edit", systemImage: "ellipsis") { shell.present(.filters, keepingMenu: true) }
-                    .accessibilityIdentifier("menu.scores.filters")
-                Button("Reset", systemImage: "xmark.square", role: .destructive) { shell.panels.scoreFilter = ScoreFilter() }
-            } else {
-                Button("Filters", systemImage: "line.3.horizontal.decrease.circle") {
-                    shell.present(.filters, keepingMenu: true)
-                }
-                .accessibilityIdentifier("menu.scores.filters")
-            }
+        FiltersMenuSection(isActive: filter.isActive, identifier: "menu.scores.filters") {
+            shell.present(.filters, keepingMenu: true)
+        } reset: {
+            shell.panels.scoreFilter = SetlistContentFilter()
         }
         LayoutMenuSection(selection: $state.layout)
     }
@@ -277,98 +367,112 @@ struct ScoreListView: View {
     private var editActions: some View {
         let chosen = selectedScores
         Section {
-            Button("Select All", systemImage: "checkmark.circle") { selection.selectAll(derived.visible.compactMap(\.id)) }
+            Button("Select All", systemImage: "checkmark.circle") { selection.selectAll(derived.visible) }
             Button("Select None", systemImage: "circle") { selection = ScoreSelection() }
         }
-        Section {
-            Button("New Tab", systemImage: "plus.square.on.square") {
-                if let first = chosen.first { app.open(first, queue: chosen, inNewTab: true) }
-            }
-            .disabled(chosen.isEmpty)
-        }
-        Section {
-            ShareLink(items: chosen.map { app.store.fileURL(for: $0) }) {
-                Label("Share", systemImage: "square.and.arrow.up")
-            }
-            .disabled(chosen.isEmpty)
-            Button("Edit", systemImage: "info.circle") { shell.showMetadata(for: chosen) }
-                .disabled(chosen.isEmpty)
-            Button("Copy", systemImage: "doc.on.doc") {
-                UIPasteboard.general.urls = chosen.map { app.store.fileURL(for: $0) }
-            }
-            .disabled(chosen.isEmpty)
-            Button("Fetch", systemImage: "arrow.down.doc") { Task { await app.fetchEmbeddedMetadata(chosen) } }
-                .disabled(chosen.isEmpty)
-            Button("Clone", systemImage: "plus.square.on.square") { Task { await app.duplicate(chosen) } }
-                .disabled(chosen.isEmpty)
-            Button("Merge", systemImage: "arrow.triangle.merge") {
-                guard let first = chosen.first else { return }
-                mergeTitle = "\(first.title) (merged)"
-                pendingMerge = chosen
-            }
-            .disabled(chosen.count < 2)
-        }
-        Section {
-            if let recent = recentSetlist {
-                Button("Add To \u{201C}\(recent.title)\u{201D}", systemImage: "text.badge.checkmark") { add(chosen, to: recent) }
-                    .disabled(chosen.isEmpty)
-            }
-            Menu("Add To Setlist\u{2026}", systemImage: "text.badge.plus") {
-                ForEach(library.setlists.filter { !$0.isFolder }) { setlist in
-                    Button(setlist.title) { add(chosen, to: setlist) }
+        scoreActions(chosen)
+    }
+
+    @ViewBuilder
+    private func scoreActions(_ chosen: [Score], context: Score? = nil) -> some View {
+        if chosen.count == 1, let score = chosen.first {
+            Section {
+                ScoreOpenButtons(score: score) {
+                    PlaybackQueue(context == nil ? chosen : flipQueue, playing: score)
                 }
             }
-            .disabled(chosen.isEmpty)
         }
         Section {
-            Menu {
-                Button("Delete", systemImage: "trash", role: .destructive) { pendingDelete = chosen }
-                Button("Cancel", role: .cancel) {}
-            } label: {
-                Label("Delete\u{2026}", systemImage: "trash")
+            if let context {
+                ScoreShareButton(score: context)
+            } else {
+                OriginalPDFShareLink(scores: chosen, store: app.store)
+            }
+            Button("Edit", systemImage: "info.circle") { shell.showMetadata(for: chosen) }
+                .disabled(chosen.isEmpty)
+            Button("Copy", systemImage: "doc.on.clipboard") {
+                ScoreClipboard.copy(chosen, in: app)
+            }
+            .disabled(chosen.isEmpty)
+            Button("Fetch", systemImage: "doc.viewfinder") { Task { await app.fetchEmbeddedMetadata(chosen) } }
+                .disabled(chosen.isEmpty)
+            if chosen.count > 1 {
+                Button("Merge", systemImage: "paperclip") { pendingMerge = chosen }
+                    .accessibilityIdentifier("menu.scores.merge")
+            }
+            Button("Clone", systemImage: "plus.square.on.square") { Task { await app.duplicate(chosen) } }
+                .disabled(chosen.isEmpty)
+                .accessibilityIdentifier("menu.scores.clone")
+        }
+        Section {
+            if let recent = app.recentSetlist {
+                Button("Add To \u{201C}\(recent.title)\u{201D}", systemImage: "text.badge.checkmark") { app.addToSetlist(chosen, to: recent) }
+                    .disabled(chosen.isEmpty)
+            }
+            Button("Add To Setlist…", systemImage: "text.badge.plus") { app.addToSetlist(chosen) }
+                .disabled(chosen.isEmpty)
+                .accessibilityIdentifier("menu.scores.addToSetlist")
+        }
+        Section {
+            PanelDeleteMenu {
+                if let context {
+                    Task { await app.delete(context) }
+                } else {
+                    pendingDelete = chosen
+                }
             }
             .disabled(chosen.isEmpty || Restrictions.preventsDeleting)
         }
-    }
-
-    private var recentSetlist: Setlist? {
-        let id = Int64(UserDefaults.standard.integer(forKey: TitleMenu.recentSetlistKey))
-        return library.setlists.first { $0.id == id && !$0.isFolder }
-    }
-
-    private var bottomBar: some View { ScoresBottomBar() }
-
-    private func add(_ scores: [Score], to setlist: Setlist) {
-        guard let setlistID = setlist.id else { return }
-        let collections = app.collections
-        let ids = scores.compactMap(\.id)
-        UserDefaults.standard.set(Int(setlistID), forKey: TitleMenu.recentSetlistKey)
-        Task { try? await collections.append(scoreIDs: ids, to: setlistID) }
     }
 }
 
 struct ScoresBottomBar: View {
     @Environment(ShellModel.self) private var shell
+    @Environment(AppModel.self) private var app
+    @Environment(LibraryModel.self) private var library
+
+    private func manage() { shell.present(.libraries, keepingMenu: true) }
+
+    private var selection: Binding<ScoreLibrary?> {
+        Binding(get: { library.activeLibrary }, set: { choice in
+            guard choice != library.activeLibrary else { return }
+            Task {
+                do { try await app.store.selectLibrary(choice) }
+                catch { app.errorMessage = error.localizedDescription }
+            }
+        })
+    }
 
     var body: some View {
-        SidebarBottomBar {
-            GlassButtonGroup {
+        SidebarBottomBar { height in
+            GlassButtonGroup(height: height) {
                 GlassIcon(symbol: "tray.and.arrow.down", label: "Import", identifier: "menu.scores.import") {
                     shell.showingImporter = true
                 }
-                Menu {
-                    Section("Libraries") {
-                        Button("Library", systemImage: "checkmark") {}
+                if library.membership.libraries.isEmpty {
+                    GlassIcon(symbol: "books.vertical", label: "Libraries", identifier: "menu.scores.libraries",
+                              action: manage)
+                } else {
+                    Menu {
+                        Section("Libraries") {
+                            Picker("Libraries", selection: selection) {
+                                Label("All Libraries", systemImage: "archivebox").tag(ScoreLibrary?.none)
+                                ForEach(library.orderedLibraries) { item in
+                                    Label(item.title, systemImage: "book.closed").tag(Optional(item))
+                                }
+                            }
+                            .pickerStyle(.inline)
+                        }
+                        Button("Manage…", action: manage)
+                    } label: {
+                        Image(systemName: "books.vertical")
+                            .font(.system(size: 21))
+                            .foregroundStyle(Theme.panel.primaryText)
+                            .frame(width: 46, height: 46)
                     }
-                    Button("Recently Deleted", systemImage: "trash") { shell.present(.backups) }
-                } label: {
-                    Image(systemName: "books.vertical")
-                        .font(.system(size: 21))
-                        .foregroundStyle(Theme.panel.primaryText)
-                        .frame(width: 46, height: 46)
+                    .accessibilityLabel("Libraries")
+                    .accessibilityIdentifier("menu.scores.libraries")
                 }
-                .accessibilityLabel("Libraries")
-                .accessibilityIdentifier("menu.scores.libraries")
             }
         }
     }
@@ -376,9 +480,13 @@ struct ScoresBottomBar: View {
 
 extension View {
     @ViewBuilder
-    func revealsFindOnPull(_ revealed: Binding<Bool>) -> some View {
+    func revealsFindOnPull(_ revealed: Binding<Bool>, headerOffset: Binding<CGFloat>? = nil) -> some View {
         if #available(iOS 18, *) {
             onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, offset in
+                if let headerOffset {
+                    let value = ScoreListLayout.headerOffset(offset)
+                    if value != headerOffset.wrappedValue { headerOffset.wrappedValue = value }
+                }
                 if offset < -12, !revealed.wrappedValue {
                     withAnimation(.easeOut(duration: 0.2)) { revealed.wrappedValue = true }
                 } else if offset > 130, revealed.wrappedValue {

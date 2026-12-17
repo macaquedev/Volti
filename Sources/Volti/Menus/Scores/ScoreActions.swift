@@ -2,11 +2,16 @@ import Foundation
 
 extension AppModel {
     func moveToTrash(_ scores: [Score], preserving result: Score? = nil) async {
-        guard !Restrictions.preventsDeleting else { return }
+        let ids = Set(scores.compactMap(\.id))
+        guard !Restrictions.preventsDeleting, canEdit(ids) else { return }
+        services.removing.formUnion(ids)
+        defer { services.removing.subtract(ids) }
         do {
-            try await prepareForTrash(scores)
+            try await finishEdits(to: scores)
             try await store.moveToTrash(scores, preserving: result)
-            for score in scores { tabs.forget(scoreID: score.id) }
+            for app in services.windows.all {
+                for score in scores { app.tabs.forget(scoreID: score.id) }
+            }
         } catch { errorMessage = error.localizedDescription }
     }
 
@@ -15,20 +20,20 @@ extension AppModel {
     }
 
     func save(_ scores: [Score], originals: [Score]) async {
-        do { try await store.save(scores, originals: originals) } catch { errorMessage = error.localizedDescription }
+        do { try await store.save(scores, originals: originals, renamePDFs: SettingsKeys.renamesEditedPDFs) }
+        catch { errorMessage = error.localizedDescription }
     }
 
     /// Fills each score's title and composer from the PDF's embedded document properties.
     func fetchEmbeddedMetadata(_ scores: [Score]) async {
-        var embedded: [PDFDocumentInfo] = []
-        for score in scores { embedded.append(await PDFDocumentInfo.load(store.fileURL(for: score))) }
-        let updated = zip(scores, embedded).map { score, values in
-            var copy = score
-            if let title = values.title { copy.title = title }
-            if let author = values.author { copy.composer = author }
-            return copy
+        let originals = scores.filter { !$0.isBookmark }
+        guard !originals.isEmpty else { return }
+        var updated: [Score] = []
+        for score in originals {
+            let info = await PDFDocumentInfo.load(store.fileURL(for: score))
+            updated.append(info.applyingBulkFetch(to: score))
         }
-        await save(updated, originals: scores)
+        await save(updated, originals: originals)
     }
 
     func merge(_ scores: [Score], title: String) async -> ScoreMerge? {
@@ -46,8 +51,7 @@ extension AppModel {
     }
 
     func toggleFlag(on score: Score, page: Int) async {
-        guard let id = score.id else { return }
-        do { try await store.toggleFlag(scoreID: id, page: page) } catch { errorMessage = error.localizedDescription }
+        do { try await store.toggleFlag(on: score, page: page) } catch { errorMessage = error.localizedDescription }
     }
 }
 

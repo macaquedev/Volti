@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Compile the observable library indexes without opening a database or changing defaults.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+src=Sources/Volti
+{
+    echo 'import Observation'
+    sed -n '/^enum SettingsKeys {/,/^}/p' "$src/Settings/SettingsPages.swift"
+    sed 's/SortKey/ReferenceSortKey/g' "$src/Library/SortKey.swift"
+    # Keep the bookmark payload and seek label logic, omitting GRDB conformance.
+    sed -n '/^struct PageBookmark:/,/^    mutating func didInsert/{ /mutating func didInsert/!p; }' \
+        "$src/Collections/Setlist.swift" | sed 's/, FetchableRecord, MutablePersistableRecord//'
+    echo '}'
+    sed -n '/^extension Array where Element == PageBookmark {/,/^}/p' "$src/Collections/Setlist.swift"
+    # Include library projection and production snapshots without SQL or SwiftUI.
+    sed -n '/^struct ScoreLibrary:/,/^    static func register/{ /static func register/!p; }' \
+        "$src/Storage/ScoreLibrary.swift" | sed 's/, FetchableRecord, TableRecord//'
+    echo '}'
+    sed -n '/^struct LibrarySnapshot:/,/^    static func load/{ /static func load/!p; }' "$src/Storage/ScoreLibrary.swift"
+    echo '}'
+    sed -n '/^@MainActor/,/private var bookmarksByScore:/p
+            /private(set) var membership =/,/^    func score(id:/p
+            /^    func entry(for/,/^    }/p
+            /^    func unsortedItems(in/,/^    }/p
+            /^    func items(in/,/^    }/p
+            /^    func setlistTitlesByScore(/,/^    }/p
+            /^    func scores(in/,/^    }/p
+            /^    func bookmarks(for/,/^    }/p
+            /^    private func updateIndexes/,$p' "$src/Library/LibraryModel.swift"
+    sed -n '/^enum SetlistSort:/,/^}/p' "$src/Menus/Setlists/SetlistsMenuState.swift"
+    sed -n '/^extension LibraryModel {/,/^}/p' "$src/Menus/Setlists/SetlistBrowser.swift"
+    sed -n '/^enum SetlistItemSort:/,/^}/p' "$src/Menus/Setlists/SetlistEditor.swift"
+    cat "$src/Reader/ButtonValue.swift"
+    sed -n '/^extension LibraryModel {/,/^}/p' "$src/Reader/PageButton.swift"
+    echo 'extension Score {'
+    sed -n '/^    var documentID:/p; /^    var documentOffset:/p; /^    var readerStartPage:/p; /^    var documentRange:/,/^    }/p' "$src/Storage/Score.swift"
+    echo '}'
+    echo 'extension SearchOpener {'
+    sed -n '/^    func currentEntry(/,/^    }/p' "$src/Tabs/TabsModel.swift"
+    sed -n '/^    private func open(_ score: Score, in scores:/,/^    }/p
+            /^    private func textIndex(/,/^    }/p
+            /^    private func textTarget(/,/^    }/p
+            /^    private func openTextHit(/,/^    }/p' "$src/Menus/Search/SearchPanel.swift"
+    echo '}'
+    cat Tests/LibraryOrderChecks.swift
+} | swift -swift-version 6 -

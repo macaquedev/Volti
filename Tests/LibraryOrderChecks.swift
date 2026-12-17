@@ -1,0 +1,492 @@
+// Synthetic rows allow missing and duplicate IDs that a primary key normally excludes.
+struct Score: Equatable {
+    var id: Int64?
+    var title: String
+    var sha256 = "original"
+    var addedAt = Date.distantPast
+    var documentAddedAt = Date.distantPast
+    var lastPage = 0
+    var composer = ""
+    var lastOpenedAt: Date?
+    var tempo: Int?
+    var bookmarkID: Int64?
+    var parentScoreID: Int64?
+    var isItemBookmark = false
+    var pageCount = 1
+    var bookmarkStart: Int?
+    var bookmarkEnd: Int?
+    var isBookmark: Bool { bookmarkID != nil }
+}
+
+struct PageFlag { let scoreID: Int64 }
+
+struct Setlist: Equatable {
+    let id: Int64?
+    let title: String
+    var parentID: Int64?
+}
+
+struct SetlistItem: Equatable {
+    var setlistID: Int64
+    let scoreID: Int64?
+    var placeholder: String?
+    var position = 0
+}
+
+@MainActor
+enum SortKey {
+    static var ignoreArticles = true
+    static var settings: [String: Bool] = [:]
+    static var setlistSorts = 0
+    static func preference(_ key: String) -> Bool { settings[key] ?? true }
+    static func ordered<T>(_ items: [T], ignoreArticles: Bool, by name: (T) -> String) -> [T] {
+        if T.self == Setlist.self { setlistSorts += 1 }
+        return ReferenceSortKey.ordered(items, ignoreArticles: ignoreArticles, by: name)
+    }
+    static var calls = 0
+    static func ordered(_ scores: [Score], ignoreArticles: Bool) -> [Score] {
+        calls += 1
+        return ReferenceSortKey.ordered(scores, ignoreArticles: ignoreArticles)
+    }
+}
+
+extension LibraryModel {
+    func checkLibraries() {
+        let first = ScoreLibrary(id: 1, title: "Zone", position: 0)
+        let second = ScoreLibrary(id: 2, title: "Alto", position: 1)
+        membership = LibrarySnapshot()
+        membership.libraries = [first, second]
+        membership.scores = [first.id: [1], second.id: [1, 2]]
+        membership.setlists = [first.id: [10], second.id: [11]]
+        sortLibrariesByTitle = true
+        precondition(orderedLibraries == [second, first])
+        sortLibrariesByTitle = false
+        precondition(orderedLibraries == [first, second] && activeLibrary == nil)
+        let rows = [Setlist(id: 10, title: "Hidden folder", parentID: 11), Setlist(id: 11, title: "Folder")]
+        let items = [SetlistItem(setlistID: 10, scoreID: 1), SetlistItem(setlistID: 10, scoreID: nil),
+                     SetlistItem(setlistID: 10, scoreID: 2), SetlistItem(setlistID: 11, scoreID: 1)]
+        func read() -> Snapshot {
+            Snapshot(membership: membership, scores: [Score(id: 1, title: "Common"), Score(id: 2, title: "Alto")],
+                     trashed: [], flags: [PageFlag(scoreID: 1), PageFlag(scoreID: 2)],
+                     setlists: rows, items: items,
+                     bookmarks: [PageBookmark(scoreID: 2, title: "B", startPage: 1, createdAt: .distantPast)]).visible
+        }
+        precondition(read().scores.count == 2 && read().setlists.count == 2)
+        membership.activeID = 1
+        let all = Snapshot(membership: membership, scores: [Score(id: 1, title: "Common"), Score(id: 2, title: "Alto")],
+                           trashed: [], flags: [], setlists: rows, items: items, bookmarks: [])
+        precondition(updateAllEntries(all))
+        precondition(allEntries.map(\.id) == [1, 2] && allSetlistItems == items)
+        let changed = Snapshot(membership: membership, scores: all.scores, trashed: [], flags: [], setlists: rows,
+                               items: Array(items.dropLast()), bookmarks: [])
+        precondition(!updateAllEntries(changed) && allSetlistItems == Array(items.dropLast()))
+        precondition(!updateAllEntries(all))
+        let zone = read()
+        precondition(activeLibrary == first && zone.scores.map(\.id) == [1])
+        precondition(zone.flags.map(\.scoreID) == [1] && zone.bookmarks.isEmpty)
+        precondition(zone.items.map(\.scoreID) == [1, nil, 2])
+        precondition(allSetlistItems == items && allEntries.map(\.id) == [1, 2])
+        setlistItems = zone.items
+        precondition(unsortedItems(in: 10) == zone.items && unsortedItems(in: 11).isEmpty)
+        setlists = zone.setlists
+        precondition(setlists(in: nil, sort: .manual).map(\.id) == [10])
+        precondition(setlists.first?.parentID == 11)
+        membership.activeID = 2
+        let alto = read()
+        setlistItems = alto.items
+        precondition(setlistTitlesByScore().isEmpty)
+        precondition(unsortedItems(in: 10).isEmpty && unsortedItems(in: 11) == alto.items)
+        precondition(alto.items.map(\.setlistID) == [11] && alto.bookmarks.first?.scoreID == 2)
+        membership.activeID = 3
+        precondition(read().scores.isEmpty && read().items.isEmpty)
+        print("Passed library order and scope, retained occurrences and hidden parent navigation")
+    }
+
+    func checkButtonItems() {
+        let parent = Score(id: 1, title: "Suite", pageCount: 8)
+        let page = Score(id: 2, title: "Page", bookmarkID: 10, parentScoreID: 1, bookmarkStart: 4)
+        var item = Score(id: 3, title: "Solo", bookmarkID: 11, parentScoreID: 1, isItemBookmark: true,
+                         pageCount: 2, bookmarkStart: 3, bookmarkEnd: 4)
+        bookmarks = [PageBookmark(id: 11, scoreID: 1, title: "Solo", startPage: 3, endPage: 4, createdAt: .distantPast)]
+        updateIndexes([parent, page, item])
+        let nested = ButtonDestination(scoreID: 1, bookmarkID: 11, offset: 1)
+        let direct = ButtonDestination(scoreID: 3, offset: 1)
+        precondition(buttonItem(.init(scoreID: 1, offset: 2))?.page == 2)
+        precondition(buttonItem(.init(scoreID: 2))?.page == 4)
+        precondition(buttonItem(.init(scoreID: 2, offset: 1)) == nil)
+        precondition(buttonItem(direct)?.score == item && buttonItem(direct)?.page == 1)
+        precondition(buttonItem(nested)?.score == item && buttonItem(nested)?.page == 1)
+        precondition(buttonItem(nested)?.bookmark == bookmarks.first)
+        precondition(buttonItem(.init(scoreID: 1, bookmarkID: 11, offset: 2)) == nil)
+        bookmarks[0].startPage = 5
+        bookmarks[0].endPage = 6
+        precondition(buttonItem(nested) == nil)
+        item.bookmarkStart = 5
+        item.bookmarkEnd = 6
+        updateIndexes([parent, item])
+        precondition(buttonItem(nested)?.score == item && buttonItem(nested)?.page == 1)
+        updateIndexes([parent])
+        precondition(buttonItem(nested) == nil && buttonItem(direct) == nil)
+        print("Passed Page and Item button destinations, moved and unavailable bookmarks")
+    }
+
+    func checkBookmarkEntries() {
+        let parent = Score(id: 1, title: "Suite")
+        let page = Score(id: 2, title: "Page", bookmarkID: 10, parentScoreID: 1)
+        let item = Score(id: 3, title: "Solo", bookmarkID: 11, parentScoreID: 1, isItemBookmark: true)
+        let entries = [parent, page, item]
+        updateIndexes(entries)
+        precondition(scores == [parent, item] && scoresByTitle == [item, parent])
+        precondition(entriesByBookmark[10] == page && entriesByBookmark[11] == item)
+        showBookmarkItems = false
+        updateIndexes(entries)
+        precondition(scoresByTitle == [parent] && score(id: 3) == item && score(id: 2) == page)
+        showBookmarkItems = true
+        let named = ScoreLibrary(id: 7, title: "Subset", position: 0)
+        allEntries = entries
+        allScores = listed(entries)
+        func select(_ ids: Set<Int64>) {
+            membership.scores = [named.id: ids]
+            membership.activeID = named.id
+            let visible = Snapshot(membership: membership, scores: entries, trashed: [], flags: [],
+                                   setlists: [], items: [], bookmarks: []).visible
+            updateIndexes(visible.scores)
+        }
+        select([1])
+        precondition(visibleEntries == entries && scores == [parent, item])
+        precondition(itemCount(in: nil) == 2 && itemCount(in: named) == 3)
+        showBookmarkItems = false
+        allScores = listed(entries)
+        select([1, 3])
+        precondition(visibleEntries == entries && scores == [parent] && scoresByTitle == [parent])
+        precondition(itemCount(in: nil) == 1 && itemCount(in: named) == 3)
+        membership.placeholderCounts[named.id] = 1
+        precondition(itemCount(in: named) == 4)
+        membership.placeholderCounts.removeAll()
+        select([999])
+        precondition(scores.isEmpty && visibleEntries.isEmpty && scoresByID.isEmpty && itemCount(in: named) == 0)
+        showBookmarkItems = true
+        membership.scores = [7: [3]]
+        membership.activeID = 7
+        let marks = [PageBookmark(id: 10, scoreID: 1, title: "Page", startPage: 0, createdAt: .distantPast),
+                     PageBookmark(id: 11, scoreID: 1, title: "Solo", startPage: 0, endPage: 0, createdAt: .distantPast)]
+        let subset = Snapshot(membership: membership, scores: entries, trashed: [], flags: [PageFlag(scoreID: 1)],
+                              setlists: [], items: [], bookmarks: marks).visible
+        precondition(subset.bookmarks.map(\.id) == [11])
+        updateIndexes(subset.scores)
+        precondition(scores == [item] && score(id: 1) == parent && subset.flags.map(\.scoreID) == [1])
+        precondition(visibleEntries == [item] && itemCount(in: named) == 1)
+        updateIndexes([])
+        precondition(scoresByID.isEmpty && entriesByBookmark.isEmpty)
+        print("Passed Item visibility, Page lookup, shared flags and restricted parent browsing")
+    }
+
+    func checkBookmarks() {
+        func row(_ score: Int64, _ title: String, _ start: Int, _ end: Int? = nil) -> PageBookmark {
+            PageBookmark(scoreID: score, title: title, startPage: start, endPage: end, createdAt: .distantPast)
+        }
+        let opening = row(1, "Opening", 0, 4)
+        let second = row(1, "Second", 2)
+        let other = row(2, "Other", 0)
+        let first = row(1, "First", 2, 3)
+        let input = [second, other, opening, first]
+        bookmarks = input
+        precondition(bookmarks == input && bookmarks(for: 1) == [opening, second, first])
+        precondition(bookmarks(for: nil).isEmpty && bookmarks(for: 3).isEmpty)
+        precondition(bookmarks(for: 2) == [other])
+        precondition(bookmarks(for: 1).label(at: 2) == "Second · First")
+        precondition(bookmarks(for: 1).label(at: 3) == "First")
+        precondition(bookmarks(for: 1).label(at: 4) == "Opening")
+        var notified = false
+        withObservationTracking {
+            _ = bookmarks(for: 1) // A cached read must still observe the source.
+        } onChange: {
+            MainActor.assumeIsolated { notified = true }
+        }
+        bookmarks = [first, opening, row(1, "Revised", 2)]
+        precondition(notified)
+        precondition(bookmarks(for: 1).label(at: 2) == "First · Revised" && bookmarks(for: 2).isEmpty)
+        bookmarks = []
+        precondition(bookmarks(for: 1).isEmpty)
+        print("Passed per-score bookmark lookup, stable seek labels, snapshot replacement and removal")
+    }
+
+    func checkSetlistItems() {
+        updateIndexes([Score(id: 1, title: "A"), Score(id: 2, title: "B")])
+        let first = SetlistItem(setlistID: 10, scoreID: 1, position: 2)
+        let repeated = SetlistItem(setlistID: 10, scoreID: 1)
+        let tied = SetlistItem(setlistID: 10, scoreID: 2)
+        let missing = SetlistItem(setlistID: 10, scoreID: 99, position: 1)
+        let cue = SetlistItem(setlistID: 10, scoreID: nil, placeholder: "Cue")
+        let other = SetlistItem(setlistID: 11, scoreID: 2)
+        let input = [first, other, repeated, missing, cue, tied]
+        setlists = [Setlist(id: 10, title: "Night"), Setlist(id: 11, title: "Day")]
+        setlistItems = input
+        precondition(setlistTitlesByScore()[1] == ["Night"])
+        var titleChanged = false
+        withObservationTracking { _ = setlistTitlesByScore() } onChange: {
+            MainActor.assumeIsolated { titleChanged = true }
+        }
+        setlists[0] = Setlist(id: 10, title: "Evening")
+        precondition(titleChanged && setlistTitlesByScore()[1] == ["Evening"])
+        precondition(unsortedItems(in: 10) == [first, repeated, missing, cue, tied])
+        precondition(items(in: 10) == [repeated, cue, tied, missing, first])
+        precondition(scores(in: 10).map(\.id) == [1, 2, 1])
+        precondition(items(in: 11) == [other] && items(in: nil).isEmpty && items(in: 12).isEmpty)
+        precondition(setlistItems == input)
+        var notified = false
+        withObservationTracking {
+            _ = items(in: 10)
+        } onChange: {
+            MainActor.assumeIsolated { notified = true }
+        }
+        var membershipChanged = false
+        withObservationTracking { _ = setlistTitlesByScore() } onChange: {
+            MainActor.assumeIsolated { membershipChanged = true }
+        }
+        var moved = cue
+        moved.setlistID = 11
+        setlistItems = [moved, tied, repeated, other]
+        precondition(membershipChanged && setlistTitlesByScore()[99] == nil)
+        precondition(notified && items(in: 10) == [tied, repeated] && items(in: 11) == [moved, other])
+        setlistItems = []
+        precondition(setlistTitlesByScore().isEmpty)
+        precondition(unsortedItems(in: 10).isEmpty && items(in: 11).isEmpty)
+        print("Passed setlist grouping, stable positions, repeated and unavailable entries, moves and observation")
+    }
+
+    func checkIndependentOrders() {
+        updateIndexes([Score(id: 1, title: "The Aria", lastOpenedAt: .now), Score(id: 2, title: "Bass")])
+        setlists = [Setlist(id: 1, title: "The Aria"), Setlist(id: 2, title: "Bass"), Setlist(id: 3, title: "A Trio", parentID: 1)]
+        setlistItems = [SetlistItem(setlistID: 1, scoreID: 2), SetlistItem(setlistID: 1, scoreID: nil, placeholder: "A Cue"),
+                        SetlistItem(setlistID: 1, scoreID: 1), SetlistItem(setlistID: 1, scoreID: 2)]
+        func titles() -> [Int64?] {
+            SetlistItemSort.title.ordered(setlistItems, library: self, seed: 0, scoreID: \.scoreID,
+                                          placeholder: \.placeholder, identity: { _ in 0 }).map(\.scoreID)
+        }
+        let calls = SortKey.calls, lists = SortKey.setlistSorts
+        precondition(titles() == [1, 2, 2, nil])
+        precondition(setlists(in: nil, sort: .alphabetical).map(\.id) == [1, 2])
+        precondition(setlists(in: nil, sort: .fresh).map(\.id) == [2, 1])
+        SortKey.settings[SettingsKeys.ignoreCategoryArticles] = false
+        refreshSortPreference()
+        precondition(!ignoreCategoryArticles && SortKey.calls == calls && SortKey.setlistSorts == lists)
+        SortKey.settings[SettingsKeys.ignoreSetlistArticles] = false
+        refreshSortPreference()
+        precondition(setlists(in: nil, sort: .alphabetical).map(\.id) == [2, 1])
+        precondition(setlists(in: nil, sort: .manual).map(\.id) == [1, 2])
+        precondition(setlists(in: 1, sort: .alphabetical, matching: "a trio").map(\.id) == [3])
+        precondition(titles() == [1, 2, 2, nil] && SortKey.calls == calls && SortKey.setlistSorts == lists + 1)
+        SortKey.ignoreArticles = false
+        SortKey.settings = [:]
+        refreshSortPreference()
+        precondition(titles() == [nil, 2, 2, 1] && scoresByTitle.map(\.id) == [2, 1])
+        precondition(ignoreCategoryArticles && setlists(in: nil, sort: .alphabetical).map(\.id) == [1, 2])
+        precondition(SortKey.calls == calls + 1 && SortKey.setlistSorts == lists + 2)
+        SortKey.ignoreArticles = true
+    }
+
+    func checkOrder() {
+        var input = ["The Étude 10", "Study", "Étude 2", "Study"].enumerated()
+            .map { Score(id: Int64($0.offset), title: $0.element) }
+
+        func update(sorts: Bool, line: UInt = #line) {
+            let before = SortKey.calls
+            updateIndexes(input)
+            precondition(SortKey.calls == before + (sorts ? 1 : 0), "Unexpected sort at line \(line)")
+            let expected = ReferenceSortKey.ordered(input, ignoreArticles: SortKey.ignoreArticles)
+            precondition(scoresByTitle == expected)
+            for id in input.compactMap(\.id) {
+                precondition(scoresByID[id] == input.first { $0.id == id })
+            }
+        }
+
+        update(sorts: true)
+        input[0].lastPage = 7
+        input[1].composer = "Test"
+        update(sorts: false)
+        input.swapAt(1, 3) // Stable ties follow the incoming order.
+        update(sorts: true)
+        input[2].title = "A Song"
+        update(sorts: true)
+        SortKey.ignoreArticles = false
+        refreshSortPreference()
+        input[1].lastPage = 2
+        update(sorts: false)
+        titleLocale = Locale(identifier: "xx_TEST")
+        update(sorts: true)
+        input.append(Score(id: 9, title: "Another"))
+        update(sorts: true)
+        input.removeFirst()
+        update(sorts: true)
+        input[0].id = input[1].id
+        update(sorts: true)
+        input[1].lastPage = 8
+        update(sorts: true)
+        input[0].id = nil
+        update(sorts: true)
+        input[0].lastPage = 12
+        update(sorts: true)
+        input.removeAll()
+        update(sorts: true)
+        precondition(scoresByID.isEmpty)
+    }
+}
+LibraryModel().checkLibraries()
+LibraryModel().checkBookmarks()
+LibraryModel().checkBookmarkEntries()
+LibraryModel().checkButtonItems()
+LibraryModel().checkSetlistItems()
+LibraryModel().checkIndependentOrders()
+LibraryModel().checkOrder()
+print("Passed live score payloads, stable ties, preference and locale invalidation, structural and ambiguous IDs")
+
+// The host extracts SearchPanel.open and TabsModel.currentEntry. Capture their
+// effects without opening a reader or writing the user's recent bookmarks.
+@MainActor
+final class SearchOpener {
+    let library: LibraryModel
+    init(_ library: LibraryModel) { self.library = library }
+    var tabs: SearchOpener { self }
+    var app: SearchOpener { self }
+    enum FlipScope { static func browsingQueue(_ scores: [Score]) -> [Score] { scores } }
+    @MainActor enum RecentBookmarks {
+        static var recorded: [PageBookmark] = []
+        static func record(_ bookmark: PageBookmark) { recorded.append(bookmark) }
+    }
+    var pages: [Int] = []
+    func open(_ score: Score, queue: [Score], startPage: Int) {
+        precondition(queue == [score])
+        pages.append(startPage)
+    }
+    func tap(_ score: Score) { open(score, in: [score]) }
+
+    final class Reader {
+        var score: Score
+        var documentHash: String
+        var renderer: Bool? = true
+        var page = 0
+        init(_ score: Score) { self.score = score; documentHash = score.sha256 }
+        func show(physicalPage: Int) { page = physicalPage }
+    }
+    enum Motion { static let chrome = true }
+    struct ShortcutAction {
+        static let notes = ShortcutAction()
+        let isAvailable = false
+    }
+    var active: Reader?
+    var shell: SearchOpener { self }
+    var controlsVisible = true
+    var dismissed = false
+    var filter = true
+    var reminders: [Int] = []
+    func includes(_ score: Score, matching allowed: Bool) -> Bool { allowed }
+    func withAnimation(_ animation: Bool, _ action: () -> Void) { action() }
+    func dismissForReading() { dismissed = true }
+    func open(_ score: Score, startPage: Int) { pages.append(startPage) }
+    func showSearchNoteIfNeeded(for score: Score, page: Int) { reminders.append(page) }
+    func tapText(_ score: Score, note: Bool) {
+        openTextHit(score, page: 1, noteRevision: note ? score.sha256 : nil)
+    }
+    func renderText(_ id: Int64, revision: String? = nil) -> Score? {
+        let entries = library.visibleEntries.filter { includes($0, matching: filter) }
+        guard let position = textIndex(entries)[id] else { return nil }
+        return textTarget(entries[position], page: 1, noteRevision: revision)
+    }
+}
+
+extension LibraryModel {
+    func checkSearchPages() {
+        let result = Score(id: 4, title: "Cue", bookmarkID: 12, parentScoreID: 1, bookmarkStart: 3)
+        var live = result
+        let search = SearchOpener(self)
+        func publish() {
+            updateIndexes([live])
+            bookmarks = [PageBookmark(id: 12, scoreID: 1, title: "Cue",
+                startPage: live.bookmarkStart!, endPage: live.bookmarkEnd, createdAt: .distantPast)]
+        }
+        publish()
+        search.tap(result)
+        live.bookmarkStart = 1
+        publish()
+        search.tap(result)
+        search.tap(live)
+        live = result
+        live.bookmarkEnd = 3
+        live.isItemBookmark = true
+        publish()
+        search.tap(result)
+        search.tap(live)
+        live = result
+        live.documentAddedAt = .distantFuture
+        publish()
+        search.tap(result)
+        updateIndexes([])
+        search.tap(result)
+        let parent = Score(id: 1, title: "Suite", pageCount: 4)
+        updateIndexes([parent])
+        search.tap(parent)
+        precondition(search.pages == [3, 1, 0, 0])
+        precondition(SearchOpener.RecentBookmarks.recorded.map(\.startPage) == [3, 1, 3])
+        print("Passed Search Page destinations, moves, Item conversion, replacement and removal")
+    }
+}
+LibraryModel().checkSearchPages()
+
+extension LibraryModel {
+    func checkSearchText() {
+        let parent = Score(id: 1, title: "Suite", pageCount: 4)
+        for active in [false, true] {
+            for note in [false, true] {
+                let search = SearchOpener(self)
+                let reader = SearchOpener.Reader(parent)
+                if active { search.active = reader }
+                func reject(_ entries: [Score]) {
+                    updateIndexes(entries)
+                    search.tapText(parent, note: note)
+                    precondition(search.pages.isEmpty && reader.page == 0 && search.reminders.isEmpty)
+                    precondition(!search.dismissed && search.controlsVisible)
+                }
+                // Child-only access loads the parent for reading without listing it.
+                membership.activeID = 7
+                membership.scores = [7: [3]]
+                reject([parent, Score(id: 3, title: "Item", bookmarkID: 11, parentScoreID: 1, isItemBookmark: true)])
+                precondition(score(id: 1) == parent)
+                precondition(search.renderText(1) == nil)
+                membership.activeID = nil
+                var changed = parent
+                changed.sha256 = "replacement"
+                reject([changed])
+                precondition(search.renderText(1) == changed)
+                precondition(search.renderText(1, revision: parent.sha256) == nil)
+                precondition(search.renderText(1, revision: changed.sha256) == changed)
+                changed = parent
+                changed.addedAt = .distantFuture
+                reject([changed])
+                changed = parent
+                changed.pageCount = 1
+                reject([changed])
+                precondition(search.renderText(1) == nil)
+                search.filter = false
+                reject([parent])
+                precondition(search.renderText(1) == nil)
+                search.filter = true
+                precondition(search.renderText(1) == parent)
+                if active {
+                    reader.renderer = nil
+                    reject([parent])
+                    reader.renderer = true
+                    reader.documentHash = "old"
+                    reject([parent])
+                    reader.documentHash = parent.sha256
+                }
+                search.tapText(parent, note: note)
+                precondition(search.pages == (active ? [] : [1]) && reader.page == (active ? 1 : 0))
+                precondition(search.dismissed == active && search.controlsVisible != active)
+                precondition(search.reminders == (note ? [1] : []))
+            }
+        }
+        print("Passed annotation and note search targets, stale hits and disabled Notes behavior")
+    }
+}
+LibraryModel().checkSearchText()

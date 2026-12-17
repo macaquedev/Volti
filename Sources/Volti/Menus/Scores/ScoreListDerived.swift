@@ -1,11 +1,21 @@
 import Foundation
 
+extension Array where Element == Score {
+    func recentlyPlayed(excluding current: Int64? = nil, limit: Int = 5) -> [Score] {
+        let played = filter { $0.lastOpenedAt != nil && (current == nil || $0.id != current) }
+        return Array(played.sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) }
+            .prefix(Swift.max(0, limit)))
+    }
+}
+
 struct ScoreListDerived {
     var visible: [Score] = []
     var sections: [IndexedSection<Score>] = []
 
+    /// Group titles using the same preference snapshot that ordered the rows.
     static func make(
-        scores: [Score], sort: ScoreSort, recentOnly: Bool, query: String, filter: ScoreFilter, groupsByLetter: Bool
+        scores: [Score], sort: ScoreSort, recentOnly: Bool, query: String, filter: ScoreFilter,
+        groupsByLetter: Bool, ignoreArticles: Bool
     ) -> ScoreListDerived {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let filtered = scores.filter { score in
@@ -13,8 +23,7 @@ struct ScoreListDerived {
                 && (trimmed.isEmpty || score.title.localizedCaseInsensitiveContains(trimmed))
         }
         if recentOnly {
-            let played = Array(filtered.filter { $0.lastOpenedAt != nil }
-                .sorted { ($0.lastOpenedAt ?? .distantPast) > ($1.lastOpenedAt ?? .distantPast) }.prefix(5))
+            let played = filtered.recentlyPlayed()
             let added = Array(filtered.sorted { $0.addedAt > $1.addedAt }.prefix(10))
             let groups = [("Recently Played", played), ("Recently Added", added), ("Now Playing", filtered)]
                 .filter { !$0.1.isEmpty }
@@ -40,6 +49,7 @@ struct ScoreListDerived {
             }
         }
         let grouped = sort == .title && groupsByLetter
-        return ScoreListDerived(visible: ordered, sections: grouped ? SectionBuilder.sections(from: ordered) : [])
+        let sections = grouped ? SectionBuilder.sections(from: ordered, ignoreArticles: ignoreArticles) : []
+        return ScoreListDerived(visible: ordered, sections: sections)
     }
 }

@@ -1,10 +1,17 @@
 import SwiftUI
 
+extension Score {
+    var rowInfoSymbol: String {
+        guard isBookmark else { return "info.circle" }
+        return isItemBookmark ? "bookmark.circle" : "location.circle"
+    }
+}
+
 struct ScoreRowView: View {
     let score: Score
     let isEditing: Bool
     let isSelected: Bool
-    var showsTempo = false
+    var isCurrent = false
     let onOpen: () -> Void
     let onInfo: () -> Void
 
@@ -13,25 +20,128 @@ struct ScoreRowView: View {
             Button(action: onOpen) {
                 HStack(spacing: 0) {
                     if isEditing { SelectionCircle(isSelected: isSelected).padding(.trailing, 14) }
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(score.title)
-                            .font(.system(size: 17))
-                            .foregroundStyle(Theme.panel.primaryText)
-                            .fixedSize(horizontal: false, vertical: true)
-                        if showsTempo, let tempo = score.tempo { TempoCaption(tempo: tempo) }
-                    }
-                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+                    ScoreRowLabel(score: score, isCurrent: isCurrent)
                     Spacer(minLength: 4)
                 }
-                .padding(.vertical, 6)
-                .frame(minHeight: 56)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("menu.scores.row.\(score.title)")
             if !isEditing {
-                InfoButton(identifier: "menu.scores.properties.\(score.title)", action: onInfo)
+                InfoButton(symbol: score.rowInfoSymbol, identifier: "menu.scores.properties.\(score.title)", action: onInfo)
             }
+        }
+    }
+}
+
+extension View {
+    func scoreSwipeActions(for score: Score, in app: AppModel) -> some View {
+        scoreSwipeActions(for: score, in: app, enabled: true, addID: "menu.scores.add") {
+            Task { await app.delete(score) }
+        }
+    }
+
+    /// A bookmark can still be deleted when its library entry is unavailable.
+    func scoreSwipeActions(for score: Score?, in app: AppModel, enabled: Bool,
+                           addID: String, delete: @escaping () -> Void) -> some View {
+        swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if enabled {
+                DeleteSwipeButton(action: delete)
+                    .disabled(Restrictions.preventsDeleting)
+                if let score {
+                    Button("Add", systemImage: "text.justify") { app.addToSetlist([score]) }
+                        .tint(Theme.panel.removeAction)
+                        .accessibilityIdentifier(addID)
+                    ScoreShareButton(score: score)
+                        .tint(Theme.panel.shareAction)
+                }
+            }
+        }
+    }
+}
+
+struct ScoreOpenButtons: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
+    let score: Score
+    var playback: (() -> PlaybackQueue<Score>?)?
+
+    var body: some View {
+        if !app.isSecondaryWindow {
+            Button("New Tab", systemImage: "plus.square.on.square") { open(inWindow: false) }
+        }
+        if supportsMultipleWindows {
+            Button("New Window", systemImage: "macwindow.badge.plus") { open(inWindow: true) }
+        }
+    }
+
+    private func open(inWindow: Bool) {
+        if let playback {
+            guard let queue = playback() else { return }
+            if inWindow { app.openWindow(score, playback: queue) }
+            else { app.open(score, playback: queue, inNewTab: true) }
+        } else if inWindow {
+            app.openWindow(score)
+        } else {
+            app.open(score, inNewTab: true)
+        }
+    }
+}
+
+struct ScoreRowLabel: View {
+    let score: Score?
+    var placeholder: String?
+    var isCurrent = false
+    var inSearch = false
+    @AppStorage("setting.itemMetadata") private var visible = RowMetadata.items
+
+    var body: some View {
+        // Page bookmarks are destinations. Only Items show their own metadata.
+        let titleOnly = score?.isBookmark == true && score?.isItemBookmark == false
+        let details = ScoreRowDetails(titleOnly ? nil : score, visible: visible)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(score?.title ?? placeholder ?? "Missing score")
+                .font(.system(size: 17))
+                .foregroundStyle(isCurrent ? Theme.panel.accent : Theme.panel.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            if !details.subtitle.isEmpty {
+                Text(details.subtitle)
+                    .font(.system(size: 15))
+                    .foregroundStyle(isCurrent ? Theme.panel.accent : Theme.panel.secondaryText)
+                    .lineLimit(1)
+            }
+            ScoreBadgeLine(badges: details.badges, topSpacing: details.subtitle.isEmpty ? 6 : 4)
+        }
+        .padding(.vertical, 6)
+        .frame(minHeight: inSearch ? details.searchHeight : details.minimumHeight)
+        .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+    }
+}
+
+struct ScoreBadgeLine: View {
+    let badges: [ScoreRowDetails.Badge]
+    var topSpacing: CGFloat = 4
+
+    var body: some View {
+        if !badges.isEmpty {
+            HStack(spacing: 8) {
+                ForEach(badges) { badge in
+                    let descriptor = badge.field.descriptor
+                    HStack(spacing: 3) {
+                        Image.metadataSymbol(descriptor.symbol)
+                            .symbolVariant(.none)
+                            .font(.system(size: 8, weight: .semibold))
+                        Text(badge.value)
+                    }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(descriptor.title)
+                    .accessibilityValue(badge.value)
+                }
+            }
+            .font(.system(size: 10, weight: .bold, design: .rounded))
+            .foregroundStyle(Theme.panel.tertiaryText)
+            .lineLimit(1)
+            .padding(.top, topSpacing)
         }
     }
 }
@@ -46,61 +156,80 @@ struct PageThumbnail: View {
     var showsAnnotations = false
     @Environment(AppModel.self) private var app
     @Environment(\.displayScale) private var displayScale
-    @State private var image: UIImage?
+    @State private var thumbnail: (request: Request, image: UIImage)?
+
+    // Rendering uses a single physical sheet. View identity also tracks the entry,
+    // source and size so range edits and failed reads after a rename can retry.
+    private struct Request: Equatable {
+        let source: PDFSource
+        let entryID: Int64?
+        let documentID: Int64?
+        let generation: Date
+        let bookmarkRange: Range<Int>?
+        let physicalPage: Int
+        let key: String
+        let pixels: CGSize
+    }
+
+    private var request: Request? {
+        guard let physicalPage = score.physicalPage(forRelativePage: page) else { return nil }
+        let source = app.store.documentSource(for: score)
+        guard source.pages == nil else { return nil }
+        return Request(source: source, entryID: score.id, documentID: score.documentID,
+                       generation: score.documentAddedAt, bookmarkRange: score.isBookmark ? score.documentRange : nil,
+                       physicalPage: physicalPage, key: score.pdfPageKey(physicalPage),
+                       pixels: CGSize(width: size.width * displayScale, height: size.height * displayScale))
+    }
 
     var body: some View {
+        let current = request
+        let image = thumbnail?.request == current ? thumbnail?.image : nil
         ZStack {
-            if let image { preview(image) }
+            if let image, let current { preview(image, physicalPage: current.physicalPage) }
         }
         .frame(width: size.width, height: size.height)
         .opacity(image == nil ? 0 : 1)
         .animation(revealOnPaper ? Motion.coverReveal : nil, value: image != nil)
         .background(image == nil && !revealOnPaper ? Theme.panel.thumbnailPlaceholder : Theme.page.paper)
-        .task(id: score.pdfPageKey(page)) { await load() }
+        .task(id: current) {
+            guard let current, !Task.isCancelled else { return }
+            let image = await ThumbnailCache.shared.thumbnail(
+                for: current.source, key: current.key, size: current.pixels,
+                page: current.physicalPage, bookmarkRange: current.bookmarkRange)
+            guard !Task.isCancelled else { return }
+            thumbnail = image.map { (current, $0) }
+        }
     }
 
     /// Keep the cache in whole-sheet coordinates. A slider drag repositions the same
     /// image, and byte-identical scores can have independent adjustments.
-    private func preview(_ image: UIImage) -> some View {
-        let saved = originalPage ? nil : score.id.flatMap { app.library.adjustments[$0] }
+    private func preview(_ image: UIImage, physicalPage: Int) -> some View {
+        let saved = originalPage ? nil : score.documentID.flatMap { app.library.adjustments[$0] }
         let adjustments = saved ?? PageAdjustments()
-        let crop = adjustments.visibleCrop(page, marginZoom: originalPage ? 1 : (draftZoom ?? score.marginZoom))
+        let crop = adjustments.visibleCrop(physicalPage, marginZoom: originalPage ? 1 : (draftZoom ?? score.marginZoom))
         let aspect = image.size.width / image.size.height * crop.width / crop.height
         let visible = size.fittingPage(aspect: aspect)
-        let whole = CGSize(width: visible.width / crop.width, height: visible.height / crop.height)
+        let paper = PageCrop.paper(in: CGRect(origin: .zero, size: visible), showing: crop)
         return Image(uiImage: image)
             .resizable()
             .overlay {
-                if showsAnnotations, !originalPage, let id = score.id {
+                if showsAnnotations, let id = score.documentID {
                     SavedPageAnnotations(store: AnnotationStore(dbQueue: app.store.dbQueue), scoreID: id,
-                                         page: page, size: size.fittingPage(aspect: image.size.width / image.size.height))
-                        .id("\(id)-\(score.pdfPageKey(page))")
+                                         page: physicalPage, size: size.fittingPage(aspect: image.size.width / image.size.height))
+                        .id("\(id)-\(score.documentAddedAt.timeIntervalSinceReferenceDate)-\(score.pdfPageKey(physicalPage))")
                 }
             }
-            .frame(width: whole.width, height: whole.height)
-            .rotationEffect(.degrees(adjustments.angles[page] ?? 0))
-            .offset(x: -crop.minX * whole.width, y: -crop.minY * whole.height)
+            .frame(width: paper.width, height: paper.height)
+            .rotationEffect(.degrees(adjustments.angles[physicalPage] ?? 0))
+            .offset(x: paper.minX, y: paper.minY)
             .frame(width: visible.width, height: visible.height, alignment: .topLeading)
             .clipped()
-    }
-
-    private func load() async {
-        let pixels = CGSize(width: size.width * displayScale, height: size.height * displayScale)
-        let key = score.pdfPageKey(page)
-        if let hit = ThumbnailCache.shared.cachedThumbnail(key: key, size: pixels) {
-            image = hit
-            return
-        }
-        if revealOnPaper { image = nil }
-        let loaded = await ThumbnailCache.shared.thumbnail(for: app.store.pdfSource(for: score), key: key, size: pixels, page: page)
-        guard !Task.isCancelled else { return }
-        image = loaded
     }
 }
 
 /// Keep the score's saved markings separate from the shared PDF thumbnail.
 /// Margin zoom, rotation and crop transform both images together in PageThumbnail.
-private struct SavedPageAnnotations: View {
+struct SavedPageAnnotations: View {
     let store: AnnotationStore
     let scoreID: Int64
     let page: Int
@@ -131,7 +260,7 @@ struct TempoCaption: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            Image(systemName: "metronome")
+            Image.metadataSymbol(MetadataField.tempo.symbol)
             Text("\(tempo)")
         }
         .font(.system(size: 10))
@@ -141,44 +270,65 @@ struct TempoCaption: View {
 }
 
 struct ScoreGridCell: View {
-    let score: Score
+    let score: Score?
+    var placeholder: String?
     let isEditing: Bool
     let isSelected: Bool
+    @AppStorage("setting.itemMetadata") private var visible = RowMetadata.items
     var showsTempo = false
     var isCurrent = false
-    let onInfo: () -> Void
+    let action: () -> Void
 
     var body: some View {
+        let cover = CGSize(width: 175, height: 82)
+        let shape = UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12)
         VStack(spacing: 8) {
-            PageThumbnail(score: score, page: score.coverPage, size: CGSize(width: 175, height: 247))
-                .frame(width: 175, height: 82, alignment: .top)
-                .clipped()
-                .clipShape(UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
-                .overlay(alignment: .bottomTrailing) {
-                    if isEditing {
-                        SelectionCircle(isSelected: isSelected).padding(6)
-                    } else {
-                        Button(action: onInfo) {
-                            Image(systemName: "info.circle.fill")
-                                .font(.system(size: 24))
-                                .foregroundStyle(.white, Theme.panel.accent)
-                                .padding(6)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Info")
-                    }
-                }
-            VStack(spacing: 0) {
-                Text(score.title)
-                    .font(.system(size: 17))
-                    .foregroundStyle(isCurrent ? Theme.panel.accent : Theme.panel.primaryText)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.center)
-                if showsTempo, let tempo = score.tempo { TempoCaption(tempo: tempo) }
+            if let score {
+                PageThumbnail(score: score, page: score.coverPage, size: CGSize(width: cover.width, height: 247))
+                    .frame(width: cover.width, height: cover.height, alignment: .top)
+                    .clipped()
+                    .clipShape(shape)
+                    .overlay(alignment: .bottomTrailing) { accessory }
+            } else {
+                Rectangle().fill(Theme.page.paper)
+                    .frame(width: cover.width, height: cover.height)
+                    .overlay(alignment: .bottomTrailing) { accessory }
+                    .clipShape(shape)
             }
-            .frame(minHeight: 56, alignment: .top)
+            caption.frame(minHeight: 56, alignment: .top)
         }
         .frame(maxWidth: .infinity)
         .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var accessory: some View {
+        if isEditing {
+            SelectionCircle(isSelected: isSelected).padding(6)
+        } else {
+            let label: LocalizedStringKey = score == nil ? "Replace" : "Info"
+            Button(action: action) {
+                Image(systemName: score == nil ? "location.circle.fill" : "info.circle.fill")
+                    .font(.system(size: 24))
+                    .foregroundStyle(.white, Theme.panel.accent)
+                    .padding(6)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityLabel(label)
+        }
+    }
+
+    @ViewBuilder private var caption: some View {
+        let title = Text(score?.title ?? placeholder ?? "Missing score")
+            .font(.system(size: 17))
+            .foregroundStyle(isCurrent ? Theme.panel.accent : Theme.panel.primaryText)
+            .lineLimit(2)
+        if let score {
+            VStack(spacing: 0) {
+                title.multilineTextAlignment(.center)
+                if showsTempo, visible.shows(.tempo), let tempo = score.tempo { TempoCaption(tempo: tempo) }
+            }
+        } else {
+            title
+        }
     }
 }
