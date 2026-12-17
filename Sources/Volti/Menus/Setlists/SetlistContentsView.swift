@@ -92,24 +92,26 @@ struct SetlistContentsView: View {
     }
 
     private var list: some View {
-            List {
-                header
-                    .padding(.top, showsFind ? 4 : 5)
-                    .padding(.bottom, showsFind ? 6 : 7)
-                    .listRowSeparator(.hidden)
-                    .panelListRow(insetLeading: 20)
-                    .padding(.trailing, 20)
-                ForEach(items) { item in
-                    row(item)
-                        .frame(minHeight: 56)
-                        .panelListRow(insetLeading: 20, highlight: shell.revealTint(for: item.id, in: .setlists(setlist.id)))
-                        .padding(.trailing, app.isSecondaryWindow ? 12 : 11)
-                }
-                .onMove(perform: reorderable ? { move(from: $0, to: $1) } : nil)
-                Color.clear.frame(height: 72).listRowSeparator(.hidden).panelListRow()
+        let rows = items
+        let scope = library.membership
+        return List {
+            header
+                .padding(.top, showsFind ? 4 : 5)
+                .padding(.bottom, showsFind ? 6 : 7)
+                .listRowSeparator(.hidden)
+                .panelListRow(insetLeading: 20)
+                .padding(.trailing, 20)
+            ForEach(rows) { item in
+                row(item)
+                    .frame(minHeight: 56)
+                    .panelListRow(insetLeading: 20, highlight: shell.revealTint(for: item.id, in: .setlists(setlist.id)))
+                    .padding(.trailing, app.isSecondaryWindow ? 12 : 11)
             }
-            .darkPanelList()
-            .environment(\.editMode, Binding<EditMode>.constant(isEditing && reorderable ? .active : .inactive))
+            .onMove(perform: reorderable ? { move(rows, in: scope, from: $0, to: $1) } : nil)
+            Color.clear.frame(height: 72).listRowSeparator(.hidden).panelListRow()
+        }
+        .darkPanelList()
+        .environment(\.editMode, Binding<EditMode>.constant(isEditing && reorderable ? .active : .inactive))
     }
 
     private var grid: some View {
@@ -170,15 +172,16 @@ struct SetlistContentsView: View {
     @ViewBuilder
     private var editActions: some View {
         let scope = library.membership
+        let all = library.unsortedItems(in: setlist.id)
         let chosen = items.filter { $0.id.map(selection.contains) ?? false }
         Section {
             Button("Select All", systemImage: "checkmark.circle") { selection = Set(items.compactMap(\.id)) }
             Button("Select None", systemImage: "circle") { selection = [] }
         }
         Section {
-            Button("Move to Top", systemImage: "arrow.up.to.line") { relocate(chosen, toTop: true) }
+            Button("Move to Top", systemImage: "arrow.up.to.line") { relocate(chosen, among: all, in: scope, toTop: true) }
                 .disabled(chosen.isEmpty)
-            Button("Move to Bottom", systemImage: "arrow.down.to.line") { relocate(chosen, toTop: false) }
+            Button("Move to Bottom", systemImage: "arrow.down.to.line") { relocate(chosen, among: all, in: scope, toTop: false) }
                 .disabled(chosen.isEmpty)
             Button("Remove", systemImage: "minus.circle", role: .destructive) { remove(chosen, in: scope) }
                 .disabled(chosen.isEmpty)
@@ -239,6 +242,7 @@ struct SetlistContentsView: View {
     @ViewBuilder
     private func itemMenu(_ item: SetlistItem, score: Score?) -> some View {
         let scope = library.membership
+        let all = library.unsortedItems(in: setlist.id)
         if let score {
             ScoreOpenButtons(score: score) { playback(for: item)?.scoreQueue }
             Divider()
@@ -262,8 +266,8 @@ struct SetlistContentsView: View {
         }
         Button("Replace", systemImage: "plusminus") { edit(replacing: item) }
         Menu("Move", systemImage: "arrow.up.arrow.down") {
-            Button("To Top", systemImage: "arrow.up.to.line") { relocate([item], toTop: true) }
-            Button("To Bottom", systemImage: "arrow.down.to.line") { relocate([item], toTop: false) }
+            Button("To Top", systemImage: "arrow.up.to.line") { relocate([item], among: all, in: scope, toTop: true) }
+            Button("To Bottom", systemImage: "arrow.down.to.line") { relocate([item], among: all, in: scope, toTop: false) }
         }
         Divider()
         Menu {
@@ -319,25 +323,25 @@ struct SetlistContentsView: View {
         }
     }
 
-    private func move(from source: IndexSet, to destination: Int) {
+    private func move(_ rows: [SetlistItem], in scope: LibrarySnapshot, from source: IndexSet, to destination: Int) {
         guard reorderable else { return }
-        var ids = items.compactMap(\.id)
-        ids.move(fromOffsets: source, toOffset: destination)
-        reorder(ids)
+        var ordered = rows
+        ordered.move(fromOffsets: source, toOffset: destination)
+        reorder(ordered, in: scope)
     }
 
-    private func relocate(_ moved: [SetlistItem], toTop: Bool) {
-        let movedIDs = moved.compactMap(\.id)
-        let moving = Set(movedIDs)
-        let rest = library.items(in: setlist.id).compactMap(\.id).filter { !moving.contains($0) }
+    private func relocate(_ moved: [SetlistItem], among all: [SetlistItem], in scope: LibrarySnapshot, toTop: Bool) {
+        let moving = Set(moved)
+        let rest = all.filter { !moving.contains($0) }.sorted { $0.position < $1.position }
         sort = .manual
-        reorder(toTop ? movedIDs + rest : rest + movedIDs)
+        reorder(toTop ? moved + rest : rest + moved, in: scope)
     }
 
-    private func reorder(_ ids: [Int64]) {
+    private func reorder(_ rows: [SetlistItem], in scope: LibrarySnapshot) {
         let collections = app.collections
+        let target = scope.destination(for: setlist)
         Task {
-            do { try await collections.reorderItems(ids) }
+            do { try await collections.reorderItems(rows, in: target) }
             catch { app.errorMessage = error.localizedDescription }
         }
     }

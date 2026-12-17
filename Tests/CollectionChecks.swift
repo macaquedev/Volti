@@ -254,13 +254,12 @@ private func checkSetlistWrites(in db: DatabaseQueue) async throws {
     replacement[2] = addition
     try await store.saveItems(in: destination, replacing: saved, with: replacement)
     let replaced = try await items(target)
-    let occurrences = replaced.compactMap(\.id)
-    var pending = saved.compactMap(\.id)
+    var pending = saved
     pending.swapAt(1, 2)
-    let tail = Array(occurrences.dropFirst())
-    for invalid in [pending, Array(occurrences.dropLast()), [occurrences[1]] + tail, [clipboard[1].id!] + tail] {
+    let tail = Array(replaced.dropFirst())
+    for invalid in [pending, Array(replaced.dropLast()), [replaced[1]] + tail, [clipboard[1]] + tail] {
         do {
-            try await store.reorderItems(invalid)
+            try await store.reorderItems(invalid, in: destination)
             preconditionFailure("A stale, incomplete, duplicate or mixed-list order was accepted")
         } catch CollectionsStore.ItemError.stale {}
         try await expect(replaced)
@@ -287,13 +286,23 @@ private func checkSetlistWrites(in db: DatabaseQueue) async throws {
     } catch CollectionsStore.ItemError.stale {}
     try await expect(newer)
     // A reorder changes positions without adding or removing any IDs.
-    try await store.reorderItems(newer.reversed().compactMap(\.id))
+    try await store.reorderItems(Array(newer.reversed()), in: destination)
     do {
         try await store.saveItems(in: destination, replacing: newer, with: [addition])
         preconditionFailure("A stale editor overwrote a newer order")
     } catch CollectionsStore.ItemError.stale {}
     let reordered = try await items(target)
     precondition(reordered.map(\.id) == newer.reversed().map(\.id))
+    precondition(reordered.map(\.position) == Array(reordered.indices))
+    precondition(reordered.first?.placeholderTitle == "Pause")
+    // A second window moves a row using the old positions and the same IDs.
+    var delayed = newer
+    delayed.swapAt(0, 1)
+    do {
+        try await store.reorderItems(delayed, in: destination)
+        preconditionFailure("Stale direct move overwrote a newer order with identical occurrence IDs")
+    } catch CollectionsStore.ItemError.stale {}
+    try await expect(reordered)
     let other = try await items(source)
     precondition(other == [clipboard[1]])
     try await store.saveItems(in: destination, replacing: reordered, with: [])
@@ -684,6 +693,10 @@ private func checkRowPaste(in db: DatabaseQueue) async throws {
         do {
             try await store.removeItems(baseline, from: destination)
             preconditionFailure("Removed from a stale setlist destination")
+        } catch CollectionsStore.ItemError.stale {}
+        do {
+            try await store.reorderItems(baseline, in: destination)
+            preconditionFailure("Reordered a stale setlist destination")
         } catch CollectionsStore.ItemError.stale {}
         let cue = SetlistItem(setlistID: id, placeholderTitle: "New", position: 0)
         do {

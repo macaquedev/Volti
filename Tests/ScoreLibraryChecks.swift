@@ -272,7 +272,10 @@ private func checkPlaceholderCounts(_ store: ScoreStore, _ one: ScoreLibrary, _ 
         try db.read { try SetlistItem.filter(Column("setlistID") == list.id).order(Column("position")).fetchAll($0) }
     }
     let original = try rows()
-    try await collections.reorderItems(original.reversed().compactMap(\.id))
+    try await collections.reorderItems(Array(original.reversed()), in: cleared.destination(for: list))
+    let moved = try rows()
+    precondition(moved.map(\.id) == original.reversed().map(\.id))
+    precondition(moved.allSatisfy { $0.placeholderTitle == "Pause" })
     try await collections.removeItems([original[1]], from: cleared.destination(for: list))
     let remaining = try snapshot()
     precondition(remaining.placeholderCounts == [one.id: 1, two.id: 1])

@@ -456,20 +456,11 @@ struct CollectionsStore: Sendable {
         }
     }
 
-    func reorderItems(_ orderedIDs: [Int64]) async throws {
-        guard let first = orderedIDs.first else { return }
-        try await dbQueue.write { db in
-            // A concurrent replacement can keep the count but change an occurrence ID.
-            // Updating just the surviving IDs would assign two items the same position.
-            let current = try Int64.fetchAll(db, sql: """
-                SELECT id FROM setlistItem
-                WHERE setlistID = (SELECT setlistID FROM setlistItem WHERE id = ?)
-                """, arguments: [first])
-            guard current.count == orderedIDs.count, Set(current) == Set(orderedIDs) else { throw ItemError.stale }
-            for (position, id) in orderedIDs.enumerated() {
-                try db.execute(sql: "UPDATE setlistItem SET position = ? WHERE id = ?", arguments: [position, id])
-            }
-        }
+    /// Rows retain their original positions. The editor checks the full snapshot
+    /// independent of array order, then uses array order to assign new positions.
+    func reorderItems(_ ordered: [SetlistItem], in target: SetlistDestination) async throws {
+        guard !ordered.isEmpty else { return }
+        try await saveItems(in: target, replacing: ordered, with: ordered)
     }
 
     enum BookmarkError: LocalizedError {
