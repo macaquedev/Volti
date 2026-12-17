@@ -4,6 +4,8 @@
 <dict>
 	<key>CFBundleDisplayName</key>
 	<string>Volti</string>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Volti uses your music library to link songs you choose to scores and play them on request.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Volti uses the camera to turn pages with face gestures and to scan paper music.</string>
 	<key>NSMicrophoneUsageDescription</key>
@@ -23,6 +25,11 @@
 	<true/>
 	<key>UIDeviceFamily</key>
 	<array><integer>2</integer></array>
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+	</dict>
 	<key>UIRequiresFullScreen</key>
 	<false/>
 	<key>UISupportedInterfaceOrientations~ipad</key>
@@ -41,6 +48,53 @@
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
 			<array><string>com.adobe.pdf</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>Scores and Setlists</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>com.forScore.4sc</string>
+				<string>com.forScore.4ss</string>
+				<string>public.plain-text</string>
+				<string>public.rtf</string>
+				<string>org.openxmlformats.wordprocessingml.document</string>
+			</array>
+		</dict>
+	</array>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.forScore.4sc</string>
+			<key>UTTypeDescription</key>
+			<string>forScore document</string>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.data</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<string>4sc</string>
+				<key>public.mime-type</key>
+				<string>application/4sc</string>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>com.forScore.4ss</string>
+			<key>UTTypeDescription</key>
+			<string>forScore setlist</string>
+			<key>UTTypeConformsTo</key>
+			<array><string>public.data</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<string>4ss</string>
+				<key>public.mime-type</key>
+				<string>application/4ss</string>
+			</dict>
 		</dict>
 	</array>
 </dict>
