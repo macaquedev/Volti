@@ -84,6 +84,7 @@ def export(binary, source, output):
         for i, page in enumerate(after):
             assert page.read_contents() == before[i].read_contents()
             assert page.get_pixmap(annots=False).samples == before[i].get_pixmap(annots=False).samples
+    return original
 
 
 def check_geometry(doc):
@@ -174,7 +175,31 @@ def edit(path):
     with pdf.open(path) as doc:
         del after[blue]
         assert objects(doc) == after
-        assert doc[0].get_pixmap().pixel(100, 100) == (255, 255, 255)
+        page = doc[0]
+        assert page.get_pixmap().pixel(100, 100) == (255, 255, 255)
+
+        # A full editor rewrite may renumber every PDF object. Reassign the
+        # surviving stroke to a hidden layer and move the image stamp.
+        stamp = page.load_annot("volti:7:0:stamp")
+        hidden = page.load_annot("volti:8:0:text").get_oc()
+        page.load_annot(red).set_oc(hidden)
+        moved = stamp.rect + (50, 0, 50, 0)
+        stamp.set_rect(moved)
+        rewritten = path.with_suffix(".rewritten.pdf")
+        doc.save(rewritten, garbage=3, deflate=True)
+    validate(rewritten)
+    with pdf.open(rewritten) as doc:
+        page = doc[0]
+        stroke = page.load_annot(red)
+        stamp = page.load_annot("volti:7:0:stamp")
+        assert stamp.rect == moved
+        assert stroke.get_oc() == page.load_annot("volti:8:0:text").get_oc()
+        assert stroke.get_oc() in doc.get_layer()["off"] and stamp.get_oc() in doc.get_layer()["on"]
+        pixels = page.get_pixmap()
+        assert pixels.pixel(100, 50) == (255, 255, 255), "Reassigned ink still visible"
+        assert pixels.pixel(82, 262) == (255, 255, 255), "Stamp remained at original position"
+        assert pixels.pixel(132, 262) == (0, 128, 0), "Stamp image lost after moving"
+    return rewritten
 
 
 def edit_reimport(path):
@@ -230,17 +255,19 @@ def main():
                 subprocess.run(["qpdf", "--object-streams=generate", source, root / "compressed.pdf"], check=True)
                 source = root / "compressed.pdf"
             output = root / f"export-{compressed}.pdf"
-            export(binary, source, output)
+            original = export(binary, source, output)
             repeated = root / f"repeat-{compressed}.pdf"
             export(binary, output, repeated)
             edit_reimport(repeated)
             check_visibility(output)
             editable = root / f"edit-{compressed}.pdf"
             shutil.copyfile(output, editable)
-            edit(editable)
+            rewritten = edit(editable)
+            export(binary, rewritten, root / f"reopened-{compressed}.pdf")
             edit_like_okular(output)
+            assert source.read_bytes() == original, "Source PDF changed during editing or re-export"
             print("PASS", "object streams" if compressed else "xref table",
-                  "additive exports, cropped rotations, layers, Ink editing, FreeText and Stamp preservation")
+                  "additive exports, cropped rotations, layer reassignment, Ink, FreeText and Stamp edits, source preservation")
 
 
 if __name__ == "__main__":
