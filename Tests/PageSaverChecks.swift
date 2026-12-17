@@ -52,7 +52,17 @@ func checkPageSavers() async throws {
     // The blocked score has no readers left. Other scores still make progress.
     let other = writers.saver(for: clone)
     other.schedule(.init(page: 8, half: 0))
+    // A drain that also waits for score 1 would never reach the normal release below.
+    let watchdog = Task { @MainActor in
+        do { try await Task.sleep(for: .seconds(30)) }
+        catch { return false }
+        release.finish()
+        return true
+    }
     await writers.drain(scoreIDs: [2])
+    watchdog.cancel()
+    let releasedEarly = await watchdog.value
+    precondition(!releasedEarly, "Filtered drain stalled with score 1 blocked")
     try await check(2, 8)
     try await check(1, 0)
 

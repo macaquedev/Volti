@@ -202,8 +202,18 @@ private func checkRescans() async throws {
     let displaced = ids["Batch-0.pdf"]!
     try remove("Batch-0")
     try put("Paused", "unique-0")
-    let running = Task { try await scanner.rescan() }
-    for await _ in stream { break }
+    let running = Task {
+        defer { started.finish() }
+        try await scanner.rescan()
+    }
+    // A scan that exits before inspection must surface its error instead of stranding the waiter.
+    var inspection = stream.makeAsyncIterator()
+    guard await inspection.next() != nil else {
+        release.finish()
+        try await running.value
+        preconditionFailure("Scan skipped Paused.pdf")
+    }
+    defer { release.finish() }
     try put("Late", "unique-0")
     let imported = try await scanner.registerDuringScan(release: release)
     try await running.value
