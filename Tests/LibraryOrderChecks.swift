@@ -409,6 +409,36 @@ extension LibraryModel {
         check(.metadata(.duration), [5, 0, 2, 4, 6, 1, 3])
     }
 
+    func checkOccurrenceProjections() {
+        let older = Score(id: 1, title: "A", lastOpenedAt: Date(timeIntervalSince1970: 1))
+        let newer = Score(id: 2, title: "B", lastOpenedAt: Date(timeIntervalSince1970: 2))
+        updateIndexes([newer, older])
+        let pattern: [Int64?] = [2, 1, nil, 1, 99, 2, 1]
+        let draft = (0..<4096).map { index in
+            let id = pattern[index % pattern.count]
+            return DraftItem(SetlistItem(setlistID: 10, scoreID: id, placeholder: id == nil ? "Cue" : nil, position: index))
+        }
+        for mode in [SetlistItemSort.fresh, .shuffle] {
+            var reads = 0, hashes = 0
+            let result = mode.arrange(draft, library: self, seed: 42, scoreID: {
+                reads += 1
+                return $0.scoreID
+            }, placeholder: \.placeholderTitle, identity: {
+                hashes += 1
+                return $0.record.position
+            })
+            precondition(reads == (mode == .fresh ? draft.count : 0))
+            precondition(hashes == (mode == .shuffle ? draft.count : 0))
+            if mode == .fresh {
+                let missing = draft.filter { $0.scoreID == nil || $0.scoreID == 99 }
+                let played = draft.filter { $0.scoreID == 1 } + draft.filter { $0.scoreID == 2 }
+                precondition(result.rows == missing + played)
+            } else {
+                precondition(Set(result.rows.map(\.id)) == Set(draft.map(\.id)))
+            }
+        }
+    }
+
     func checkFreshSiblings() {
         let a = Score(id: 1, title: "A", lastOpenedAt: Date(timeIntervalSince1970: 1))
         let b = Score(id: 2, title: "B", lastOpenedAt: Date(timeIntervalSince1970: 2))
@@ -518,6 +548,7 @@ LibraryModel().checkSortChoices()
 LibraryModel().checkSetlistMetadataOrder()
 LibraryModel().checkIndependentOrders()
 LibraryModel().checkFreshSiblings()
+LibraryModel().checkOccurrenceProjections()
 LibraryModel().checkOrder()
 print("Passed live score payloads, stable ties, preference and locale invalidation, structural and ambiguous IDs")
 

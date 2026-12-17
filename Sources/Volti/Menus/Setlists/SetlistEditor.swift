@@ -238,16 +238,18 @@ enum SetlistItemSort: Hashable, CaseIterable, Identifiable {
     ) -> Order<Row> {
         func score(_ item: Row) -> Score? { library.score(id: scoreID(item)) }
         func title(_ item: Row) -> String { score(item)?.title ?? placeholder(item) ?? "" }
+        // Resolve the date or hash once per occurrence, preserving the input order of ties.
+        func keyed<Key: Comparable>(_ key: (Row) -> Key) -> [Row] {
+            items.map { (row: $0, key: key($0)) }.sorted { $0.key < $1.key }.map(\.row)
+        }
         let ordered: [Row]
         switch self {
         case .manual: ordered = items
         case .title: ordered = SortKey.ordered(items, ignoreArticles: library.ignoreArticles, by: title)
         case .fresh:
-            ordered = items.sorted {
-                (score($0)?.lastOpenedAt ?? .distantPast) < (score($1)?.lastOpenedAt ?? .distantPast)
-            }
+            ordered = keyed { score($0)?.lastOpenedAt ?? .distantPast }
         case .shuffle:
-            ordered = items.sorted { Self.shuffleKey(identity($0), seed) < Self.shuffleKey(identity($1), seed) }
+            ordered = keyed { Self.shuffleKey(identity($0), seed) }
         case .metadata(let column):
             if column.groupsMetadata {
                 // Ties use title order. Unrated scores precede placeholders in the missing group.
