@@ -6,9 +6,11 @@ enum MIDISendChecks {
         bank.program = 30
         var pause = MIDICommand(kind: .delay)
         pause.milliseconds = 45
-        let song = MIDICommand(kind: .song)
+        var song = MIDICommand(kind: .song)
+        song.song = 0
         let preset = MIDIPreset(name: "Example", commands: [bank, pause])
-        let settings = ScoreMIDI(send: [.init(kind: .control), song], presetID: preset.id)
+        let blank = MIDICommand.Kind.allCases.map(MIDICommand.init(kind:))
+        let settings = ScoreMIDI(send: blank + [song], presetID: preset.id)
         var packets: [[UInt8]] = []
         var delays: [Int] = []
         let prefix: [[UInt8]] = [[0xB0, 0, 0], [0xB0, 32, 0], [0xC0, 30]]
@@ -48,6 +50,20 @@ enum MIDISendChecks {
         precondition(packets == [[0xF3, 0]])
         try await MIDISendSequence.run(settings, loadPresets: { fatalError() }, current: { false },
                                        wait: { _ in fatalError() }, emit: { _ in fatalError() })
+        // Button commands have no preset. Only record in memory, including
+        // when a page button is replaced while an earlier delay is pending.
+        pause.milliseconds = 42
+        let button = ScoreMIDI(send: [song, pause, song])
+        for remainsCurrent in [true, false] {
+            var current = true
+            packets = []
+            delays = []
+            try await MIDISendSequence.run(button, loadPresets: { fatalError() }, current: { current },
+                                           wait: { delays.append($0); current = remainsCurrent },
+                                           emit: { packets.append($0); return true })
+            precondition(delays == [42])
+            precondition(packets == (remainsCurrent ? [[0xF3, 0], [0xF3, 0]] : [[0xF3, 0]]))
+        }
         pause.milliseconds = Int.max
         try await MIDISendSequence.run(ScoreMIDI(send: [pause, song]), loadPresets: { fatalError() },
                                        current: { true }, wait: { _ in fatalError() }, emit: { _ in fatalError() })

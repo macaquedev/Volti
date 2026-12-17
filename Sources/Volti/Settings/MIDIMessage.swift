@@ -1,7 +1,5 @@
 import Foundation
 
-/// Decode complete messages within a packet. Running status applies only
-/// to channel messages. Real-time bytes can occur between any two bytes.
 enum MIDIMessage: Equatable, Sendable {
     case program(channel: Int, number: Int)
     case control(channel: Int, number: Int, value: Int)
@@ -43,11 +41,17 @@ enum MIDIMessage: Equatable, Sendable {
         }
         return nil
     }
+}
 
-    static func decode(_ bytes: UnsafeBufferPointer<UInt8>, into messages: inout [Self]) {
-        var status: UInt8 = 0
+/// A SysEx message can span packets in one input list. Keep its bounded
+/// prefix only for that callback. Channel running status stays packet-local.
+struct MIDIPacketBatch {
+    private(set) var messages: [MIDIMessage] = []
+    private var exclusive: [UInt8] = []
+
+    mutating func append(_ bytes: UnsafeBufferPointer<UInt8>) {
+        var status: UInt8 = exclusive.isEmpty ? 0 : 0xF0
         var pending: UInt8?
-        var exclusive: [UInt8] = []
         for byte in bytes {
             if byte >= 0xF8 { continue }
             if byte >= 0x80 {
@@ -101,16 +105,16 @@ struct MIDIMatcher: Sendable {
     mutating func consume(_ message: MIDIMessage) -> MIDIMatch? {
         switch message {
         case let .control(channel, number, value):
-            guard (1...16).contains(channel), (0...127).contains(number), (0...127).contains(value) else { return nil }
+            guard let packet = MIDICommand.controlBytes(channel: channel, number: number, value: value) else { return nil }
             if number == 0 { msb[channel - 1] = value }
             if number == 32 { lsb[channel - 1] = value }
-            return MIDIMatch(packet: [0xB0 | UInt8(channel - 1), UInt8(number), UInt8(value)])
+            return MIDIMatch(packet: packet)
         case let .program(channel, number):
             guard let packet = MIDIMessage.programBytes(channel: channel, number: number) else { return nil }
             return MIDIMatch(packet: packet, msb: msb[channel - 1], lsb: lsb[channel - 1])
         case let .song(number):
-            guard (0...127).contains(number) else { return nil }
-            return MIDIMatch(packet: [0xF3, UInt8(number)])
+            guard let packet = MIDICommand.songBytes(number: number) else { return nil }
+            return MIDIMatch(packet: packet)
         case let .raw(packet):
             return MIDIMatch(packet: packet)
         case .note, .silence:

@@ -3,10 +3,12 @@ import Foundation
 @main
 enum MIDIMessageChecks {
     static func main() throws {
-        func decode(_ bytes: [UInt8]) -> [MIDIMessage] {
-            var result = [MIDIMessage]()
-            bytes.withUnsafeBufferPointer { MIDIMessage.decode($0, into: &result) }
-            return result
+        func decode(_ packets: [UInt8]...) -> [MIDIMessage] {
+            var batch = MIDIPacketBatch()
+            for packet in packets {
+                packet.withUnsafeBufferPointer { batch.append($0) }
+            }
+            return batch.messages
         }
         for channel in 1...16 {
             for number in 0...127 {
@@ -40,6 +42,20 @@ enum MIDIMessageChecks {
             let command = MIDIMessage.learn(decode(bytes + [0xC2, 9]))
             precondition(command?.kind == kind && command?.packets == [bytes])
         }
+        // Learn must keep the first complete command even across a packet
+        // boundary, ignoring real-time bytes and retaining the exact payload.
+        let exclusive: [UInt8] = [0xF0, 0x7D, 1, 2, 3, 0xF7]
+        for split in 1..<exclusive.count {
+            let messages = decode(Array(exclusive.prefix(split)), [0xF8], Array(exclusive.dropFirst(split)), [0xC0, 5])
+            precondition(messages == [.raw(exclusive), .program(channel: 1, number: 5)])
+            precondition(MIDIMessage.learn(messages)?.packets == [exclusive])
+        }
+        let prefix = [UInt8(0xF0)] + Array(repeating: 1, count: MIDICommand.maxPacketSize - 2)
+        precondition(decode(prefix, [0xF7]) == [.raw(prefix + [0xF7])])
+        precondition(decode(prefix, [1], [0xF7]).isEmpty)
+        precondition(decode([0xF0, 1], [0xC0, 5], [0xF7]) == [.program(channel: 1, number: 5)])
+        precondition(decode([0xF0, 1]).isEmpty && decode([2, 0xF7]).isEmpty)
+        precondition(decode([0xC0, 5], [6]) == [.program(channel: 1, number: 5)])
         precondition(MIDIMessage.learn(decode([0xF8, 0xC0])) == nil)
         precondition(MIDIMessage.learn([.note(channel: 1, number: 60, down: true), .silence(channel: 1)]) == nil)
         precondition(MIDIMessage.learn([.program(channel: 0, number: 1), .raw([0xF0, 1])]) == nil)
@@ -61,6 +77,20 @@ enum MIDIMessageChecks {
         precondition(program.packets == [[0xBF, 0, 2], [0xBF, 32, 7], [0xCF, 127]])
         precondition(matches([0xBF, 0, 2, 32, 0xF8, 7, 0xCF, 127], program) == 1)
         precondition(matches([0xC0, 0], initial) == 1)
+        // Reject invalid controller values before changing either stored bank.
+        for channel in [Int.min, 0, 17, Int.max] {
+            precondition(matcher.consume(.control(channel: channel, number: 0, value: 1)) == nil)
+        }
+        for invalid in [Int.min, -1, 128, Int.max] {
+            precondition(matcher.consume(.control(channel: 16, number: invalid, value: 1)) == nil)
+            precondition(matcher.consume(.control(channel: 16, number: 0, value: invalid)) == nil)
+            precondition(matcher.consume(.control(channel: 16, number: 32, value: invalid)) == nil)
+            precondition(matcher.consume(.song(number: invalid)) == nil)
+            precondition(matches([0xCF, 127], program) == 1)
+            var invalidBank = program
+            invalidBank.lsb = invalid
+            precondition(invalidBank.packets.isEmpty)
+        }
         precondition(matches([0xBF, 32, 9, 0xCF, 127], program) == 0)
         precondition(matches([0xCF, 127], legacy) == 1)
         program.msb = 128
@@ -72,12 +102,32 @@ enum MIDIMessageChecks {
         control.value = 0
         precondition(control.packets == [[0xB1, 123, 0]])
         precondition(matches([0xB1, 123, 0], control) == 1)
+        for kind in MIDICommand.Kind.allCases {
+            let blank = MIDICommand(kind: kind)
+            precondition(blank.hasValidFields && blank.packets.isEmpty)
+        }
         var song = MIDICommand(kind: .song)
+        precondition(song.song == nil && matches([0xF3, 0], song) == 0)
+        song.song = 0
         precondition(song.packets == [[0xF3, 0]])
         precondition(matches([0xF3, 0, 0], song) == 1)
+        for number in [0, 127] {
+            song.song = number
+            precondition(song.packets == [[0xF3, UInt8(number)]])
+            precondition(matcher.consume(.song(number: number))?.matches(song) == true)
+            for channel in [1, 16] {
+                control.channel = channel
+                control.control = number
+                control.value = 127 - number
+                precondition(control.packets == [[0xB0 | UInt8(channel - 1), UInt8(number), UInt8(127 - number)]])
+                let message = MIDIMessage.control(channel: channel, number: number, value: 127 - number)
+                precondition(matcher.consume(message)?.matches(control) == true)
+            }
+        }
         for value in [Int.min, -1, 128, Int.max] {
             song.song = value
             control.value = value
+            precondition(!song.hasValidFields && !control.hasValidFields)
             precondition(song.packets.isEmpty && control.packets.isEmpty)
         }
         var hex = MIDICommand(kind: .hex)

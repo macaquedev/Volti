@@ -6,6 +6,55 @@ struct ScoreMIDI: Codable, Equatable, Sendable {
     var presetID: UUID? = nil
 }
 
+/// Batch edits never copy an Open shortcut from one score to another.
+/// A nil entry denotes unreadable stored commands, not an empty score.
+struct MIDIBatchDraft {
+    enum Mode { case append, replace }
+
+    let isEditable: Bool
+    private let existingIDs: Set<UUID>
+    private let hasPreset: Bool
+    var offersReplacement: Bool { !existingIDs.isEmpty || hasPreset }
+    var mode: Mode = .append {
+        didSet {
+            // A score can link only one preset. Append must not displace it.
+            if !canEditPreset { draft.presetID = nil }
+        }
+    }
+    var draft = ScoreMIDI() {
+        didSet {
+            // Assign identities at insertion time, never during dirty checks or save.
+            var used = existingIDs
+            for index in draft.send.indices {
+                while !used.insert(draft.send[index].id).inserted {
+                    draft.send[index].id = UUID()
+                }
+            }
+        }
+    }
+
+    init(_ values: [ScoreMIDI?]) {
+        isEditable = values.count > 1 && values.allSatisfy { $0 != nil }
+        hasPreset = values.contains { $0?.presetID != nil }
+        existingIDs = Set(values.flatMap { $0?.send.map(\.id) ?? [] })
+    }
+
+    var canEditPreset: Bool { isEditable && (!hasPreset || mode == .replace) }
+
+    var hasChanges: Bool {
+        isEditable && (mode == .replace || !draft.send.isEmpty || (canEditPreset && draft.presetID != nil))
+    }
+
+    func applying(to value: ScoreMIDI) -> ScoreMIDI {
+        guard hasChanges else { return value }
+        var result = value
+        if mode == .replace { result.send = draft.send }
+        else { result.send += draft.send }
+        if canEditPreset, let preset = draft.presetID { result.presetID = preset }
+        return result
+    }
+}
+
 struct MIDIPreset: Codable, Equatable, Identifiable, Sendable {
     var id = UUID()
     var name: String
@@ -17,6 +66,7 @@ struct MIDICommand: Codable, Equatable, Identifiable, Sendable {
         case program, control, hex, song, delay
     }
 
+    private static let channelRange = 1...16
     static let delayRange = 0...60_000
     static let maxPacketSize = 256
 
@@ -34,7 +84,6 @@ struct MIDICommand: Codable, Equatable, Identifiable, Sendable {
 
     init(kind: Kind) {
         self.kind = kind
-        if kind == .song { song = 0 }
     }
 
     init(openKind: Kind) {
@@ -47,31 +96,65 @@ struct MIDICommand: Codable, Equatable, Identifiable, Sendable {
         }
     }
 
+    /// Blank fields are valid drafts. A command still needs all its required
+    /// values before it can produce packets. In particular nil is not song 0.
+    var hasValidFields: Bool {
+        switch kind {
+        case .program:
+            Self.validChannelNumber(channel: channel, number: program) && hasValidBanks
+        case .control:
+            Self.validChannelNumber(channel: channel, number: control) && Self.valid(value)
+        case .song:
+            Self.valid(song)
+        case .delay:
+            Self.valid(milliseconds, in: Self.delayRange)
+        case .hex:
+            hex.isEmpty || !Self.parse(hex).isEmpty
+        }
+    }
+
+    private static func valid(_ field: Int?, in range: ClosedRange<Int> = 0...127) -> Bool {
+        field.map(range.contains) ?? true
+    }
+
+    private static func validChannelNumber(channel: Int?, number: Int?) -> Bool {
+        valid(channel, in: channelRange) && valid(number)
+    }
+
+    private var hasValidBanks: Bool { Self.valid(msb) && Self.valid(lsb) }
+
     static func programBytes(channel: Int?, number: Int?) -> [UInt8]? {
-        guard let channel, (1...16).contains(channel), let number, (0...127).contains(number) else { return nil }
+        guard let channel, let number, validChannelNumber(channel: channel, number: number) else { return nil }
         return [0xC0 | UInt8(channel - 1), UInt8(number)]
+    }
+
+    static func controlBytes(channel: Int?, number: Int?, value: Int?) -> [UInt8]? {
+        guard let channel, let number, let value,
+              validChannelNumber(channel: channel, number: number), valid(value) else { return nil }
+        return [0xB0 | UInt8(channel - 1), UInt8(number), UInt8(value)]
+    }
+
+    static func songBytes(number: Int?) -> [UInt8]? {
+        guard let number, valid(number) else { return nil }
+        return [0xF3, UInt8(number)]
     }
 
     var packets: [[UInt8]] {
         switch kind {
         case .program:
-            guard let channel, let change = Self.programBytes(channel: channel, number: program) else { return [] }
-            let offset = UInt8(channel - 1)
+            guard let change = Self.programBytes(channel: channel, number: program) else { return [] }
             var messages: [[UInt8]] = []
-            for (number, bank) in [(UInt8(0), msb), (UInt8(32), lsb)] {
+            for (number, bank) in [(0, msb), (32, lsb)] {
                 guard let bank else { continue }
-                guard (0...127).contains(bank) else { return [] }
-                messages.append([0xB0 | offset, number, UInt8(bank)])
+                guard let packet = Self.controlBytes(channel: channel, number: number, value: bank) else { return [] }
+                messages.append(packet)
             }
             messages.append(change)
             return messages
         case .control:
-            guard let channel, (1...16).contains(channel), let control, (0...127).contains(control),
-                  let value, (0...127).contains(value) else { return [] }
-            return [[0xB0 | UInt8(channel - 1), UInt8(control), UInt8(value)]]
+            return Self.controlBytes(channel: channel, number: control, value: value).map { [$0] } ?? []
         case .song:
-            guard let song, (0...127).contains(song) else { return [] }
-            return [[0xF3, UInt8(song)]]
+            return Self.songBytes(number: song).map { [$0] } ?? []
         case .hex:
             return Self.parse(hex)
         case .delay:
