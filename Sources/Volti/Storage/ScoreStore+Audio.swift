@@ -1,7 +1,23 @@
 import Foundation
 import GRDB
 
+extension Set where Element == ScoreTrack {
+    /// File protection includes case variants in the same directory.
+    /// Link and unlink operations still require exact track identity.
+    func containsFileAlias(of track: ScoreTrack) -> Bool {
+        contains { $0.aliases(track) }
+    }
+}
+
 extension ScoreTrack {
+    func aliases(_ other: ScoreTrack) -> Bool {
+        switch (self, other) {
+        case let (.file(a), .file(b)), let (.document(a), .document(b)):
+            return a.caseInsensitiveCompare(b) == .orderedSame
+        default: return false
+        }
+    }
+
     // Missing and recently deleted scores can return. Their links must also
     // protect recordings and follow any shared file renamed in Documents.
     static func references(
@@ -82,11 +98,8 @@ extension ScoreStore {
         guard url.isFileURL, url.deletingLastPathComponent().standardizedFileURL == directory.standardizedFileURL
         else { throw CocoaError(.fileWriteInvalidFileName) }
         try dbQueue.writeWithoutTransaction { db in
-            let linked = try ScoreTrack.references(in: db).contains { track in
-                guard case .file(let name) = track else { return false }
-                return name.caseInsensitiveCompare(recording.name) == .orderedSame
-            }
-            guard !linked else {
+            let references = try ScoreTrack.references(in: db)
+            guard !references.containsFileAlias(of: .file(recording.name)) else {
                 throw CocoaError(.fileWriteUnknown, userInfo: [
                     NSLocalizedDescriptionKey: "This recording is linked to a score."
                 ])

@@ -1,16 +1,6 @@
 import Foundation
 import GRDB
 
-private extension ScoreTrack {
-    func aliases(_ other: ScoreTrack) -> Bool {
-        switch (self, other) {
-        case let (.file(a), .file(b)), let (.document(a), .document(b)):
-            return a.caseInsensitiveCompare(b) == .orderedSame
-        default: return false
-        }
-    }
-}
-
 private extension AudioFileItem {
     /// Resolve the selected track again, never an arbitrary URL supplied by a caller.
     func checkedDirectory() throws -> URL {
@@ -111,7 +101,7 @@ extension ScoreStore {
         }
         let staged = try await scanner.movingFiles(in: self) { db, move in
             let references = try ScoreTrack.references(in: db)
-            guard !items.contains(where: { item in references.contains(where: { $0.aliases(item.id) }) }) else {
+            guard !items.contains(where: { references.containsFileAlias(of: $0.id) }) else {
                 throw CocoaError(.fileWriteUnknown, userInfo: [
                     NSLocalizedDescriptionKey: "Remove audio links from all scores before deleting these files."
                 ])

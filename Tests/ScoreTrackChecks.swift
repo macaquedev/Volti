@@ -45,6 +45,22 @@ func checkScoreTracks() async throws {
 }
 
 private func checkRecordingLinks(_ score: Score, in store: ScoreStore) async throws {
+    let references = try await store.audioReferences()
+    let alias = "♯-Recording 1.M4A"
+    precondition(!references.contains(.file(alias)) && references.containsFileAlias(of: .file(alias)))
+    precondition(references.containsFileAlias(of: .document("STUDY.m4a")))
+    precondition(!references.containsFileAlias(of: .file("Study.m4a")))
+    precondition(!references.containsFileAlias(of: .document(alias)))
+    precondition(!references.containsFileAlias(of: .music(UInt64.max)))
+
+    let aliasURL = store.documentsURL.appendingPathComponent(alias)
+    try Data([0]).write(to: aliasURL)
+    let variant = try DiskFile(url: aliasURL)
+    try await store.linkAudio(variant, linked: false, to: score)
+    do { try await store.deleteRecording(variant, in: store.documentsURL); preconditionFailure("Lost case alias") }
+    catch CocoaError.fileWriteUnknown {}
+    try FileManager.default.removeItem(at: aliasURL)
+
     let name = "Recording 2.m4a"
     let root = store.documentsURL
     let url = root.appendingPathComponent(name)
