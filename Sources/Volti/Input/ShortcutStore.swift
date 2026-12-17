@@ -47,6 +47,22 @@ struct KeyBinding: Codable, Hashable {
     }
 }
 
+/// Recheck the mode at dispatch. A key can arrive after a panel or text
+/// field has replaced the reader that registered it.
+enum ReaderKeyMode: Equatable {
+    case reader, performance, card, annotation(turns: Bool), blocked
+
+    func accepts(_ action: ShortcutAction) -> Bool {
+        switch self {
+        case .reader: true
+        case .performance: action.allowedDuringPerformance
+        case .card: action == .search
+        case .annotation(let turns): turns && action.isPageTurn
+        case .blocked: false
+        }
+    }
+}
+
 /// Key bindings per action. Defaults apply until an action is edited; removing a default stores an empty override.
 @MainActor
 @Observable

@@ -327,10 +327,14 @@ private struct PlaceholderPage: View {
 
     private var keyboard: some View {
         let shortcuts = ShortcutStore.shared
-        let commands = shortcuts.allBindings.filter { shortcuts.action(for: $0)?.isAvailable == true }
-        let active = phase == .active && !app.restoringLibrary && !shell.showingImporter && shell.sheet == nil
-        return KeyCaptureView(isActive: active && !commands.isEmpty, commands: commands) { binding in
-            guard tabs.placeholderTitle != nil, let action = shortcuts.action(for: binding) else { return }
+        let mode = app.readerKeyMode
+        let commands = shortcuts.allBindings.filter { binding in
+            guard let action = shortcuts.action(for: binding) else { return false }
+            return mode.accepts(action) && action.isAvailable
+        }
+        return KeyCaptureView(isActive: phase == .active && !commands.isEmpty, commands: commands) { binding in
+            guard tabs.placeholderTitle != nil, let action = shortcuts.action(for: binding),
+                  app.readerKeyMode.accepts(action) else { return }
             app.performShortcut(action)
         }
         .frame(width: 0, height: 0)

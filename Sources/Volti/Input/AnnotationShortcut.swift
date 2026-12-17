@@ -29,11 +29,6 @@ enum AnnotationShortcut: Equatable {
             (.command("z"), .undo), (.command("z", shift: true), .redo),
         ]
         guard store.allowsTurnsWhileEditing else { return bindings }
-        return bindings.filter { binding in
-            switch store.action(for: binding.key) {
-            case .previousPage, .nextPage, .partialTurns: false
-            default: true
-            }
-        }
+        return bindings.filter { store.action(for: $0.key)?.isPageTurn != true }
     }
 }

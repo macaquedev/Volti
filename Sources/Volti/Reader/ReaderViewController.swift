@@ -1231,18 +1231,20 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     @objc private func reclaimFocus() { becomeFirstResponder() }
 
+    private var keyMode: ReaderKeyMode {
+        guard !cropHasKeyboard, editor?.isEditingText != true,
+              let app, app.tabs.active === model else { return .blocked }
+        return app.readerKeyMode
+    }
+
     private var annotationCommands: [AnnotationShortcut.Binding] {
-        guard let annotations, annotations.isEditing, editor?.isEditingText == false,
-              !annotations.showsDiscardPrompt, !annotations.hiddenLayerWarning, !annotations.showsLayers,
-              annotations.brushEditorID == nil, !cropHasKeyboard, !options.performanceMode,
-              let app, !app.restoringLibrary, app.tabs.active === model, app.shell.sheet == nil,
-              !app.shell.showingImporter, !app.shell.panels.isPresented,
-              app.shell.menus.overlay == nil else { return [] }
+        guard case .annotation = keyMode, let annotations, editor != nil else { return [] }
         return AnnotationShortcut.bindings(presetCount: annotations.presets.count, store: .shared)
     }
 
     override var keyCommands: [UIKeyCommand]? {
-        guard !cropHasKeyboard, editor?.isEditingText != true else { return nil }
+        let mode = keyMode
+        guard mode != .blocked else { return nil }
         let tools = annotationCommands
         let reserved = Set(tools.map { $0.key })
         var commands = tools.map { tool in
@@ -1252,11 +1254,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         }
         let store = ShortcutStore.shared
         for binding in store.allBindings where !reserved.contains(binding) {
-            guard let action = store.action(for: binding), action.isAvailable,
-                  !options.performanceMode || action.allowedDuringPerformance else { continue }
-            // Cards handle Escape with their own Cancel action.
-            if action == .closeScore, let panels = app?.shell.panels,
-               panels.panel != nil, panels.sharing == nil { continue }
+            guard let action = store.action(for: binding), mode.accepts(action), action.isAvailable else { continue }
             let command = binding.keyCommand(action: #selector(handleShortcut(_:)))
             command.discoverabilityTitle = action.title
             commands.append(command)
@@ -1282,7 +1280,8 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     @objc private func handleShortcut(_ command: UIKeyCommand) {
         let binding = KeyBinding(command.input ?? "", flags: command.modifierFlags)
-        guard let action = ShortcutStore.shared.action(for: binding) else { return }
+        guard viewIfLoaded?.window?.isKeyWindow == true, let action = ShortcutStore.shared.action(for: binding),
+              keyMode.accepts(action) else { return }
         perform(action)
     }
 
@@ -1292,8 +1291,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     }
 
     private func performReaderShortcut(_ action: ShortcutAction) {
-        let turning: Set<ShortcutAction> = [.previousPage, .nextPage, .partialTurns]
-        if turning.contains(action), editor != nil, !ShortcutStore.shared.allowsTurnsWhileEditing { return }
+        if annotations?.isEditing == true, !keyMode.accepts(action) { return }
         switch action {
         case .nextPage: turn(.next)
         case .partialTurns: turnPartial(.next)
@@ -1305,15 +1303,6 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         }
     }
 
-}
-
-extension ShortcutAction {
-    var allowedDuringPerformance: Bool {
-        switch self {
-        case .nextPage, .previousPage, .partialTurns, .perform: true
-        default: false
-        }
-    }
 }
 
 extension ReaderViewController: @preconcurrency UIEditMenuInteractionDelegate {

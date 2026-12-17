@@ -162,6 +162,15 @@ private func checkAnnotationShortcuts() {
             .map { ($0.key, $0.action) })
     }
 
+    let turns: Set<ShortcutAction> = [.previousPage, .nextPage, .partialTurns]
+    for action in ShortcutAction.allCases {
+        precondition(ReaderKeyMode.reader.accepts(action))
+        precondition(!ReaderKeyMode.blocked.accepts(action))
+        precondition(ReaderKeyMode.card.accepts(action) == (action == .search))
+        precondition(ReaderKeyMode.performance.accepts(action) == (turns.contains(action) || action == .perform))
+        precondition(!ReaderKeyMode.annotation(turns: false).accepts(action))
+        precondition(ReaderKeyMode.annotation(turns: true).accepts(action) == turns.contains(action))
+    }
     let tools: [KeyBinding: AnnotationShortcut] = [
         .command("r"): .ruler, .command("l"): .lasso, .command("t"): .text, .command("e"): .eraser,
         .command("z"): .undo, .command("z", shift: true): .redo,

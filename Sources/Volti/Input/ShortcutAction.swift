@@ -47,6 +47,15 @@ enum ShortcutAction: String, CaseIterable, Identifiable {
         }
     }
 
+    var isPageTurn: Bool {
+        switch self {
+        case .previousPage, .nextPage, .partialTurns: true
+        default: false
+        }
+    }
+
+    var allowedDuringPerformance: Bool { isPageTurn || self == .perform }
+
     /// Greyed out in forScore: not available for the current library or score.
     var isAvailable: Bool {
         if self == .reflow { return UserDefaults.standard.bool(forKey: SettingsKeys.reflow) }

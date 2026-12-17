@@ -1,6 +1,20 @@
 import Foundation
 
 extension AppModel {
+    var readerKeyMode: ReaderKeyMode {
+        guard !restoringLibrary, shell.sheet == nil, !shell.showingImporter else { return .blocked }
+        if let editing = tabs.active?.annotations, editing.isEditing {
+            guard !editing.showsDiscardPrompt, !editing.hiddenLayerWarning,
+                  !editing.showsLayers, editing.brushEditorID == nil,
+                  !shell.panels.isPresented, shell.menus.overlay == nil,
+                  !settings.performanceMode else { return .blocked }
+            return .annotation(turns: ShortcutStore.shared.allowsTurnsWhileEditing)
+        }
+        // A card owns Escape. Libraries still accepts Find over its parent menu.
+        if shell.panels.panel != nil, shell.panels.sharing == nil { return .card }
+        return settings.performanceMode ? .performance : .reader
+    }
+
     /// A keyboard command belongs to the frontmost surface. In particular,
     /// Find and Filters act on an open list without discarding its position.
     func performShortcut(_ action: ShortcutAction, inReader: ((ShortcutAction) -> Void)? = nil) {
