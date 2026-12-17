@@ -27,6 +27,7 @@ final class DropboxService {
     @ObservationIgnored private var lastForegroundCheck = Date.distantPast
     @ObservationIgnored private var pollingTask: Task<Void, Never>?
     @ObservationIgnored private var appIsActive = false
+    @ObservationIgnored private var restoringLibrary = false
 
     var isConfigured: Bool { !appKey.isEmpty }
 
@@ -168,6 +169,13 @@ final class DropboxService {
         transfers.cancelAll()
     }
 
+    func pauseForRestore() async {
+        restoringLibrary = true
+        await transfers.drain()
+    }
+
+    func resumeAfterRestore() { restoringLibrary = false }
+
     // MARK: Sync and updates
 
     func checkForUpdates(account: DropboxAccount) {
@@ -218,7 +226,7 @@ final class DropboxService {
     }
 
     func keepLocally(_ score: Score) async {
-        if let id = score.id { try? await store.unlink(scoreID: id) }
+        try? await store.keepRemovedDropboxScore(score)
         await reloadState()
     }
 
@@ -257,7 +265,7 @@ final class DropboxService {
     }
 
     private func checkAllAccounts() {
-        guard isConfigured else { return }
+        guard isConfigured, !restoringLibrary else { return }
         lastForegroundCheck = Date()
         for account in accounts where isSignedIn(account) {
             transfers.launch { [self] in await runMaintenance(for: account, force: false) }

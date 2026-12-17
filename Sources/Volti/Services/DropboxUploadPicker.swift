@@ -42,7 +42,7 @@ struct DropboxUploadPicker: View {
                 }
             }
             .task {
-                scores = (try? await service.store.dbQueue.read { try Score.order(Column("title")).fetchAll($0) }) ?? []
+                scores = (try? await service.store.dbQueue.read { try Score.available.order(Column("title")).fetchAll($0) }) ?? []
             }
             .confirmationDialog("Some files already exist in this folder", isPresented: $askingAboutConflicts, titleVisibility: .visible) {
                 Button("Duplicate") { upload(overwriting: []) }

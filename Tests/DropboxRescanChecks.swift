@@ -23,7 +23,12 @@ enum DropboxContentHash {
 
 extension ScannedFile {
     init(file: DiskFile) throws {
-        self.init(file: file, sha256: try FileHash.sha256(of: file.url), pageCount: 1,
+        let data = try Data(contentsOf: file.url)
+        // Ordinary scan fixtures include deliberately concatenated or non-PDF
+        // files. Only the staged import simulates actual PDFKit inspection.
+        let staged = file.url.deletingLastPathComponent().lastPathComponent.hasPrefix(".copy-")
+        let pages = staged ? try PDFFile(bytes: Array(data)).pages().count : 1
+        self.init(file: file, sha256: FileHash.sha256(of: data), pageCount: pages,
                   firstPageNumber: nil, title: file.name, composer: nil)
     }
 }
@@ -86,7 +91,7 @@ func checkDropboxRescans() async throws {
     let updates = try await store.scoresWithOrigin(accountID: "A")
     precondition(index.isEmpty && removed.isEmpty && uploads.isEmpty && updates.isEmpty)
     try await store.deleteRemovedDropboxScore(stale)
-    try await store.unlink(scoreID: stale.id!)
+    try await store.keepRemovedDropboxScore(stale)
     let pending = directory.appendingPathComponent("in-flight.tmp")
     try Data("changed".utf8).write(to: pending)
     let skipped = try await store.installDownload(
@@ -130,10 +135,32 @@ func checkDropboxRescans() async throws {
     precondition(applied?.id == stale.id && revised?.id == stale.id && revised?.dropboxRev == "2")
     let digest = try FileHash.sha256(of: local)
     precondition(revised?.sha256 == digest)
+    try await checkHiddenDownload(store, remote: entry(".Part.2", "download"))
     print("PASS: verified linked revisions retain identity, stale and corrupt replacements are rejected")
     print("PASS: hidden Dropbox origins reserved, unrelated downloads work, identical return keeps link and revision")
 }
 
+
+private func checkHiddenDownload(_ store: ScoreStore, remote: DropboxEntry) async throws {
+    let directory = store.documentsURL
+    let hidden = directory.appendingPathComponent(remote.name)
+    let local = directory.appendingPathComponent("Part.2.pdf")
+    let pending = directory.appendingPathComponent("Pending.tmp")
+    try Data("private".utf8).write(to: hidden)
+    try Data("visible".utf8).write(to: local)
+    try Data("download".utf8).write(to: pending)
+    let skipped = try await store.installDownload(from: pending, remote: remote, accountID: "A", policy: .cancel)
+    precondition(skipped == nil)
+    do {
+        _ = try await store.installDownload(from: pending, remote: remote, accountID: "A", policy: .overwrite)
+        preconditionFailure("Redirected a hidden download")
+    } catch CocoaError.fileWriteInvalidFileName {}
+    let copy = try await store.installDownload(from: pending, remote: remote, accountID: "A", policy: .duplicate)
+    precondition(copy?.filename == "Part.2 2.pdf" && copy?.dropboxFileID == remote.id)
+    let bytes = try [hidden, local, directory.appendingPathComponent("Part.2 2.pdf")].map { try Data(contentsOf: $0) }
+    precondition(bytes == ["private", "visible", "download"].map { Data($0.utf8) })
+    print("PASS: hidden Dropbox names use visible duplicate destinations and cannot redirect overwrites")
+}
 
 private actor UploadProbe {
     var received: [URL] = []
@@ -210,7 +237,13 @@ private func checkSourceUploads(_ queue: DatabaseQueue, _ store: ScoreStore, _ d
     // Force a different link to win while the mock request is suspended.
     let linked = try await store.originIndex()
     precondition(linked["A|source"]?.id == score.id)
-    try await store.unlink(scoreID: score.id!)
+    try await store.keepRemovedDropboxScore(linked["A|source"]!)
+    let flagged = try await store.flagRemoteDeleted(for: linked["A|source"]!)
+    precondition(flagged, "Keep must ignore an origin still present remotely")
+    let removed = try await store.originIndex()["A|source"]!
+    try await store.keepRemovedDropboxScore(removed)
+    let kept = try await store.currentDropboxScore(score)
+    precondition(kept?.id == score.id && kept?.dropboxPath == nil && kept?.dropboxContentHash == nil)
     let racing = DropboxClient(entries: []) { _ in
         try await store.linkOrigin(for: score, accountID: "B", remote: remote)
         return remote
@@ -225,6 +258,15 @@ private func checkSourceUploads(_ queue: DatabaseQueue, _ store: ScoreStore, _ d
     precondition(!staleRemoval && !staleAdoption && !duplicate)
     let retried = try await worker.upload(score, toFolder: "", policy: .duplicate)
     precondition(!retried)
+    // The same local ID and remote file ID are now removed under a different account.
+    try await store.flagRemoteDeleted(for: winner["B|source"]!)
+    try await store.keepRemovedDropboxScore(removed)
+    let retained = try await store.originIndex()["B|source"]
+    precondition(retained?.id == score.id && retained?.dropboxRemoteDeleted == true)
+    try await store.unlinkAccount("B")
+    let afterUnlink = try await store.originIndex()
+    precondition(afterUnlink["B|source"] == nil && afterUnlink["A|new"] != nil)
+    print("PASS: Keep only clears the displayed removed origin and account cleanup stays scoped")
     print("PASS: late transfer, stale metadata and duplicate ownership cannot overwrite a newer Dropbox link")
     print("PASS: verified clean source, independent imported revision, replacement rejected, temporary uploads cleaned up")
 }

@@ -16,6 +16,12 @@ struct DropboxTransferWorker: Sendable {
             let remote = try await client.download(fileID: entry.id, to: temporary) { fraction in
                 Task { @MainActor in center.update(ticket, progress: fraction) }
             }
+            try Task.checkCancellation()
+            // A rename during the transfer must not redirect an approved overwrite.
+            guard remote.id == entry.id, remote.isPDF,
+                  policy != .overwrite || automatic || remote.name == entry.name else {
+                throw DropboxError.invalidResponse
+            }
             let score = try await store.installDownload(from: temporary, remote: remote, accountID: accountID, policy: policy, automatic: automatic)
             await center.finish(ticket, error: nil)
             return score

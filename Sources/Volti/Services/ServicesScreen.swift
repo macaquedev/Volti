@@ -42,16 +42,13 @@ struct ServicesScreen: View {
             sidebar
                 .frame(width: 320)
                 .frame(maxHeight: .infinity)
-                .background(Color(red: 26 / 255, green: 30 / 255, blue: 32 / 255).ignoresSafeArea())
+                .background(Theme.panel.servicesSidebar.ignoresSafeArea())
             detail
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background(Theme.panel.sidebar.ignoresSafeArea())
-        .sheet(isPresented: $showingCodeEntry) { DropboxCodeEntryView(service: service) }
-        .fileImporter(isPresented: $importingFiles, allowedContentTypes: [.pdf], allowsMultipleSelection: true) { result in
-            guard case .success(let urls) = result else { return }
-            Task { await app.importFiles(urls) }
-        }
+        .sheet(isPresented: $showingCodeEntry) { DropboxCodeEntryView(service: service).panelPresentation() }
+        .scoreFileImporter(isPresented: $importingFiles, app: app)
         .alert("Dropbox", isPresented: Binding(get: { service.errorMessage != nil }, set: { if !$0 { service.errorMessage = nil } })) {
             Button("OK") { service.errorMessage = nil }
         } message: {
@@ -172,7 +169,7 @@ struct ServicesScreen: View {
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 14) {
-                icon().frame(width: 30)
+                icon().frame(width: 30).foregroundStyle(Theme.panel.accent)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(.system(size: 17))
                     if let subtitle {
@@ -181,10 +178,10 @@ struct ServicesScreen: View {
                 }
                 Spacer()
             }
-            .foregroundStyle(isSelected ? Theme.panel.accent : Theme.panel.primaryText)
+            .foregroundStyle(Theme.panel.primaryText)
             .padding(.horizontal, 16)
             .frame(height: 48)
-            .background(isSelected ? Theme.panel.selectedRow : Color.clear, in: Capsule())
+            .background(isSelected ? Theme.panel.ink.opacity(0.085) : Color.clear, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -254,7 +251,7 @@ struct ContentProvider: Identifiable {
     }
 
     private static func glyph(_ symbol: String) -> AnyView {
-        AnyView(Image(systemName: symbol).font(.system(size: 22)).foregroundStyle(.white))
+        AnyView(Image(systemName: symbol).font(.system(size: 22)))
     }
 
     static let all: [ContentProvider] = [

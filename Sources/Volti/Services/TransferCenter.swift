@@ -41,6 +41,10 @@ final class TransferCenter {
         jobs.values.forEach { $0.cancel() }
     }
 
+    func drain() async {
+        for job in jobs.values { await job.value }
+    }
+
     func clearFinished() {
         items.removeAll { $0.state != .running }
     }
