@@ -10,6 +10,11 @@ enum DelimitedText: String, Sendable {
         case .csv: ","
         case .tsv: "\t"
         }
+        return Self.parse(text, separator: separator)
+    }
+
+    static func parse(_ text: String, separator: Unicode.Scalar, headerOnly: Bool = false,
+                      preserveEmptyRecords: Bool = false) -> [[String]] {
         enum State { case unquoted, quoted, afterQuote }
         var state = State.unquoted
         var rows: [[String]] = []
@@ -18,7 +23,11 @@ enum DelimitedText: String, Sendable {
 
         func finishRow() {
             row.append(field)
-            if row.contains(where: { !$0.isEmpty }) { rows.append(row) }
+            // A separator or a quoted empty cell distinguishes a record from a blank line.
+            let explicitRecord = row.count > 1 || state == .afterQuote
+            if (preserveEmptyRecords && explicitRecord) || row.contains(where: { !$0.isEmpty }) {
+                rows.append(row)
+            }
             row = []
             field = ""
         }
@@ -45,6 +54,7 @@ enum DelimitedText: String, Sendable {
             case "\n", "\r":
                 if scalar == "\r", input.first == "\n" { input.removeFirst() }
                 finishRow()
+                if headerOnly && !rows.isEmpty { return rows }
                 state = .unquoted
             default:
                 guard state == .unquoted else { return [] }

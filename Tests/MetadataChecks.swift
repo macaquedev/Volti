@@ -701,6 +701,9 @@ enum MetadataChecks {
         precondition(MetadataValues.parseDuration("\(Int.max):59") == nil)
         precondition(duration.editing(String(repeating: "9", count: 5000), previous: "5") == "5")
         checkCSV(score)
+        checkCSVPlan(score)
+        checkCSVFormats(score)
+        checkForScoreCSV(score)
 
         for (source, result) in [("C major", "C"), ("F# minor", "F♯m"), ("Bb", "B♭"), ("-", ""), ("B♭m", "B♭m")] {
             precondition(MusicalKey(source)?.text == result)
@@ -752,6 +755,230 @@ enum MetadataChecks {
         expected.title = "Updated"
         precondition(MetadataCSV.apply("Title,Filename\nUpdated,SCORE.PDF", to: scores) == [expected])
         print("PASS: metadata CSV multiline fields, Unicode, BOM, escaping, malformed quotes and partial headers")
+    }
+
+    private static func checkCSVPlan(_ sample: Score) {
+        var other = sample
+        other.id = 2
+        other.filename = "Other.pdf"
+        var bookmark = sample
+        bookmark.bookmarkID = 1
+        let scores = [sample, other, bookmark]
+        let header = "Filename,Title,Tags\n"
+        let first = "Score.pdf,\"One\nTwo\",A"
+        let repeated = "\"Score.pdf\",\"One\nTwo\",\"A\""
+        let text = header + [first, "Missing.pdf,X", repeated, "Other.pdf,Y"].joined(separator: "\n")
+        let plan = try! MetadataCSV.plan(text, to: scores)
+        precondition(plan.matchedCount == 2 && plan.unmatchedCount == 1 && plan.duplicateCount == 1)
+        precondition(plan.edits.map(\.title) == ["One\nTwo", "Y"])
+        let unchanged = "Score.pdf,Score"
+        let same = try! MetadataCSV.plan(header + unchanged + "\n" + unchanged, to: scores)
+        precondition(same.matchedCount == 1 && same.duplicateCount == 1 && same.edits.isEmpty)
+
+        func reject(_ csv: String, _ expected: MetadataCSV.PlanError, using input: [Score]) {
+            do {
+                _ = try MetadataCSV.plan(csv, to: input)
+                preconditionFailure("Accepted invalid metadata CSV")
+            } catch {
+                precondition(error as? MetadataCSV.PlanError == expected)
+            }
+        }
+        for (a, b) in [(unchanged, first), (first, unchanged), (first, first + " "),
+                       (unchanged, unchanged + ","), (unchanged, "SCORE.PDF,Score")] {
+            let csv = header + [a, "Other.pdf,Y", b].joined(separator: "\n")
+            reject(csv, .conflict(filename: "Score.pdf", firstRecord: 2, secondRecord: 4), using: scores)
+            precondition(MetadataCSV.apply(csv, to: scores).isEmpty)
+        }
+        reject(header + first + "\n\"", .invalidCSV, using: scores)
+        reject("Title\nNew", .missingFilename, using: scores)
+        let strayItem = "Filename,Title\nScore.pdf,Part,2,3,Bach,,,,,2,1,,,0,0\n"
+        reject(strayItem, .invalidCSV, using: scores)
+        precondition((try? MetadataCSV.plan(Data(strayItem.utf8), to: scores)) == nil)
+        precondition(MetadataCSV.apply(strayItem, to: scores).isEmpty)
+        reject("Filename,Title,filename\nScore.pdf,New,Other.pdf\n", .ambiguousHeader, using: scores)
+        reject("Filename,Title, Title \nScore.pdf,First,Last\n", .ambiguousHeader, using: scores)
+        other.filename = "SCORE.PDF"
+        reject(header + first, .ambiguousFilename("Score.pdf"), using: [sample, other])
+        print("PASS: CSV duplicate, conflicting, unchanged, ambiguous and unmatched records")
+    }
+
+    private static func checkCSVFormats(_ sample: Score) {
+        var changed = sample
+        changed.title = "Café, 日本語; 𝄞\t\"B♭\"\r\nSecond"
+        changed.tags = "Comma,\u{301}semicolon;\u{301}tab\tmark"
+        let legacy = MetadataCSV.export([changed])
+        let legacyPlan = try! MetadataCSV.plan(Data(legacy.utf8), to: [sample])
+        precondition(legacyPlan.edits == [changed] && !legacyPlan.isForScore)
+        for encoding in MetadataCSV.Encoding.allCases {
+            for separator in MetadataCSV.Separator.allCases {
+                let data = try! MetadataCSV.exportData([changed], encoding: encoding, separator: separator)
+                let text: String
+                switch encoding {
+                case .utf8:
+                    text = String(data: data, encoding: .utf8)!
+                    precondition(!data.starts(with: [0xef, 0xbb, 0xbf]))
+                case .utf16:
+                    precondition(data.starts(with: [0xff, 0xfe]))
+                    text = String(data: data.dropFirst(2), encoding: .utf16LittleEndian)!
+                }
+                let delimiter = [MetadataCSV.Separator.comma: ",", .semicolon: ";", .tab: "\t"][separator]!
+                precondition(text.hasPrefix(MetadataCSV.forScoreColumns.joined(separator: delimiter) + "\n"))
+                let plan = try! MetadataCSV.plan(data, to: [sample])
+                precondition(plan.edits == [changed] && plan.matchedCount == 1 && plan.unmatchedCount == 0)
+            }
+        }
+        let csv = "\"Title\";FILENAME\r\n\"A;B\";Score.pdf\r\n\"A;B\";Score.pdf"
+        for data in [Data([0xef, 0xbb, 0xbf]) + Data(csv.utf8),
+                     Data([0xfe, 0xff]) + csv.data(using: .utf16BigEndian)!] {
+            let plan = try! MetadataCSV.plan(data, to: [sample])
+            precondition(plan.edits.map(\.title) == ["A;B"] && plan.duplicateCount == 1)
+        }
+        func reject(_ data: Data, _ expected: MetadataCSV.PlanError) {
+            do {
+                _ = try MetadataCSV.plan(data, to: [sample])
+                preconditionFailure("Accepted invalid CSV format")
+            } catch {
+                precondition(error as? MetadataCSV.PlanError == expected)
+            }
+        }
+        reject(Data([0xff, 0xfe, 0x41]), .invalidEncoding)
+        reject(Data([0xfe, 0xff, 0x00]), .invalidEncoding)
+        reject(Data([0xc3, 0x28]), .invalidEncoding)
+        reject(csv.data(using: .utf16LittleEndian)!, .invalidEncoding)
+        reject(Data("Filename,Title;Filename\nScore.pdf,\"A\"".utf8), .ambiguousHeader)
+        reject(Data("Filename\tfilename\tTitle".utf8), .ambiguousHeader)
+        reject(Data("Filename\nScore.pdf".utf8), .ambiguousHeader)
+        reject(Data("Title;Tags\nX;Y".utf8), .missingFilename)
+        reject(Data("Filename;Title\nScore.pdf;\"unfinished".utf8), .invalidCSV)
+        reject(Data("Filename\tTitle\nScore.pdf\tX\nScore.pdf\tY".utf8),
+               .conflict(filename: "Score.pdf", firstRecord: 2, secondRecord: 3))
+        print("PASS: metadata CSV encodings, separators, header ambiguity and invalid data")
+    }
+
+    private static func checkForScoreCSV(_ sample: Score) {
+        var item = sample
+        item.id = 3
+        item.filename = "Internal.pdf"
+        item.title = "Part"
+        item.bookmarkID = 8
+        item.parentScoreID = sample.id
+        item.parentFilename = sample.filename
+        item.bookmarkStart = 1
+        item.bookmarkEnd = 2
+        item.pageCount = 2
+        item.rating = 0
+        item.durationSeconds = nil
+        item.musicalKey = nil
+        var page = item
+        page.id = 4
+        page.bookmarkID = 9
+        page.bookmarkEnd = nil
+        let scores = [item, sample, page]
+        let header = "Filename,Title,Start Page (Bookmark),End Page (Bookmark),Composers,Genres,Tags,Labels,Reference,Rating,Difficulty,Minutes,Seconds,keysf,keymi"
+        let parent = "Score.pdf,Score,,,,,,,,2,0,1,23,-5,1"
+        let child = "Score.pdf,Part,2,3,,,,,,0,0,,,,"
+        func exported(_ input: [Score]) -> String {
+            String(decoding: try! MetadataCSV.exportData(input, encoding: .utf8, separator: .comma), as: UTF8.self)
+        }
+        precondition(exported(scores) == header + "\n" + parent + "\n" + child + "\n")
+        precondition(exported([item, page]) == header + "\n")
+        precondition(MetadataCSV.exportWarning([item, page]) != nil)
+        precondition(MetadataCSV.exportWarning(scores) == nil)
+        func preview(_ rows: [String]) -> MetadataCSV.Plan {
+            try! MetadataCSV.plan(([header] + rows).joined(separator: "\n"), to: scores)
+        }
+        let original = preview([child, parent])
+        precondition(original.isForScore && original.matchedCount == 2 && original.matchedParentIDs == [1])
+        precondition(original.edits.isEmpty && original.warning == nil && original.additions.isEmpty)
+        let orphan = preview([child])
+        precondition(orphan.unmatchedItemCount == 1 && orphan.edits.isEmpty && orphan.additions.isEmpty)
+        precondition(MetadataCSV.apply(header + "\n" + child, to: scores).isEmpty)
+        let moved = child.replacingOccurrences(of: "2,3", with: "3,6")
+        var expected = item
+        expected.bookmarkStart = 2
+        expected.bookmarkEnd = 5
+        precondition(preview([parent, moved]).edits == [expected])
+        let renamed = preview([parent, child.replacingOccurrences(of: "Part", with: "part")])
+        precondition(renamed.omittedItemCount == 1 && renamed.removals.isEmpty && renamed.warning != nil)
+        precondition(renamed.edits.isEmpty && renamed.additions.count == 1)
+        let addition = renamed.additions[0]
+        precondition(addition.id == nil && addition.bookmarkID == nil && addition.parentScoreID == sample.id)
+        precondition(addition.title == "part" && addition.bookmarkStart == 1 && addition.bookmarkEnd == 2)
+        func terminated(_ rows: [String], using input: [Score]) -> MetadataCSV.Plan {
+            let data = Data((([header] + rows).joined(separator: "\n") + "\n").utf8)
+            return try! MetadataCSV.plan(data, to: input)
+        }
+        let removal = terminated([parent], using: scores)
+        precondition(removal.removals == [item] && removal.omittedItemCount == 0 && removal.warning == nil)
+        precondition(removal.matchedParentIDs == [1] && removal.edits.isEmpty)
+        let newTitle = child.replacingOccurrences(of: "Part", with: "New")
+        let replacement = terminated([parent, newTitle], using: scores)
+        precondition(replacement.removals == [item] && replacement.additions.map(\.title) == ["New"])
+        let orphanRow = child.replacingOccurrences(of: "Score.pdf", with: "Missing.pdf")
+        let unknownKey = parent.replacingOccurrences(of: "-5,1", with: "8,0")
+        let invalid = parent.replacingOccurrences(of: ",2,0,1,23,", with: ",9,0,1,23,")
+        let malformed = newTitle.replacingOccurrences(of: ",2,3,", with: ",2,,")
+        let unknownParent = parent.replacingOccurrences(of: "Score.pdf", with: "Missing.pdf")
+        for rows in [[parent, parent], [parent, orphanRow], [parent, unknownParent], [parent, malformed],
+                     [parent, newTitle, newTitle], [parent, "Score.pdf,Partial"], [unknownKey], [invalid]] {
+            let held = terminated(rows, using: scores)
+            precondition(held.removals.isEmpty && held.warning != nil)
+        }
+        for empty in [",,", String(repeating: ",", count: 14), "\"\"", "\"\",\"\""] {
+            let held = terminated([parent, empty], using: scores)
+            precondition(held.incompleteCount == 1 && held.removals.isEmpty && held.omittedItemCount == 1)
+            precondition(DelimitedText.csv.parse(empty + "\n").isEmpty)
+        }
+        precondition(terminated([parent, ""], using: scores).removals == [item])
+        var sameTitle = item
+        sameTitle.id = 6
+        sameTitle.bookmarkID = 12
+        let ambiguousOmission = terminated([parent], using: scores + [sameTitle])
+        precondition(ambiguousOmission.removals.isEmpty && ambiguousOmission.omittedItemCount == 2)
+        let duplicate = preview([parent, child, moved])
+        precondition(duplicate.edits.isEmpty && duplicate.ambiguousItemCount > 0)
+        let badRange = preview([parent, child.replacingOccurrences(of: "2,3", with: ",3")])
+        precondition(badRange.incompleteCount == 1 && badRange.edits.isEmpty && badRange.removals.isEmpty)
+        let changed = parent.replacingOccurrences(of: ",Score,", with: ",New,")
+        let reverted = preview([changed, parent, child])
+        precondition(reverted.duplicateCount == 1 && reverted.edits.isEmpty && reverted.matchedCount == 2)
+        let last = preview([parent, changed, "Score.pdf,Short"])
+        precondition(last.edits.map(\.title) == ["New"] && last.incompleteCount == 1)
+        for (index, value) in [(9, "6"), (9, "A"), (10, "4"), (10, "-1"), (11, "35791395"), (13, "x"), (14, "m")] {
+            var fields = parent.components(separatedBy: ",")
+            fields[index] = value
+            let invalid = preview([fields.joined(separator: ","), moved])
+            precondition(invalid.incompleteCount == 1 && invalid.edits.isEmpty && invalid.removals.isEmpty)
+        }
+        let reversed = [header, parent, moved].map {
+            $0.components(separatedBy: ",").reversed().joined(separator: ",")
+        }.joined(separator: "\n")
+        let reordered = try! MetadataCSV.plan(Data(reversed.utf8), to: scores)
+        precondition(reordered.edits == [expected])
+        let partial = "Filename,Title,Start Page (Bookmark)\nScore.pdf,Wrong,2"
+        precondition((try? MetadataCSV.plan(partial, to: scores)) == nil)
+        precondition(MetadataCSV.apply(partial, to: scores).isEmpty)
+        var another = item
+        another.id = 5
+        another.bookmarkID = 10
+        let ambiguous = try! MetadataCSV.plan(header + "\n" + parent + "\n" + moved, to: scores + [another])
+        precondition(ambiguous.ambiguousItemCount > 0 && ambiguous.edits.isEmpty)
+        for mode in 0...1 {
+            for fifths in -7...7 {
+                let row = parent.replacingOccurrences(of: "-5,1", with: "\(fifths),\(mode)")
+                let score = preview([row]).edits.first ?? sample
+                precondition(exported([score]) == header + "\n" + row + "\n")
+            }
+        }
+        var unusual = sample
+        unusual.musicalKey = "D# major"
+        let special = exported([unusual])
+        precondition(special.hasSuffix(",-10,0\n") && MetadataCSV.exportWarning([unusual]) != nil)
+        let preserved = try! MetadataCSV.plan(special, to: [unusual])
+        precondition(preserved.edits.isEmpty && preserved.unsupportedKeyCount == 1)
+        let cleared = try! MetadataCSV.plan(special, to: [sample])
+        precondition(cleared.edits.count == 1 && cleared.edits.first?.musicalKey == nil && cleared.warning != nil)
+        print("PASS: forScore CSV layout, parent scope, Item identity, omissions, duplicate parents and key signatures")
     }
 
     @MainActor private static func checkLiveInput(_ score: Score) {

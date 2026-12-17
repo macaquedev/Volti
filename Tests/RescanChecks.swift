@@ -613,3 +613,281 @@ private func checkImmediateMetadata(_ original: Score, in store: ScoreStore) asy
     try await reject(latest)
     print("PASS: immediate page numbering and tempo reject stale, unavailable and ignored writes")
 }
+
+try await checkCSVStorage()
+
+private func checkCSVStorage() async throws {
+    let files = FileManager.default
+    let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try files.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: folder) }
+    let queue = try AppDatabase.makeInMemory()
+    let store = ScoreStore(dbQueue: queue, documentsURL: folder)
+    let library = try await store.createLibrary(title: "CSV")
+    try await store.selectLibrary(library)
+    let names = ["First.pdf", "Second.pdf"]
+    let firstBytes = fixturePDF("First", pages: 1), prefix = fixturePDF("Second", pages: 1)
+    let secondBytes = prefix + Data("\n% legacy revision\n".utf8)
+    let firstURL = folder.appendingPathComponent(names[0]), secondURL = folder.appendingPathComponent(names[1])
+    try firstBytes.write(to: firstURL)
+    try secondBytes.write(to: secondURL)
+    let imported = try await store.registerImported(filenames: names)
+    let first = imported[0], id = imported[1].id!
+    let second = try await queue.write { db in
+        try db.execute(sql: "UPDATE score SET legacyPDFLength = ?, pageCount = 1 WHERE id = ?",
+                       arguments: [prefix.count, id])
+        return try Score.fetchOne(db, key: id)!
+    }
+    let originals = [first, second]
+    var rename = first, rating = second
+    rename.title = "Moved"
+    rating.rating = 5
+    let edits = [rename, rating]
+
+    func reject(_ reason: String, batch: [Score], snapshot: [Score], activeID: Int64?) async throws {
+        let before = try await queue.read { try Score.order(Column("id")).fetchAll($0) }
+        let paths = try files.contentsOfDirectory(atPath: folder.path)
+        let result = try? await store.saveCSV(batch, originals: snapshot, activeID: activeID, renamePDFs: true)
+        let after = try await queue.read { try Score.order(Column("id")).fetchAll($0) }
+        let remaining = try files.contentsOfDirectory(atPath: folder.path)
+        let bytes = try Data(contentsOf: firstURL)
+        precondition(result == nil && before == after && Set(paths) == Set(remaining) && bytes == firstBytes,
+                     "Failed CSV rejection or rollback: \(reason)")
+    }
+    func stale(_ reason: String) async throws {
+        try await reject(reason, batch: edits, snapshot: originals, activeID: library.id)
+    }
+
+    try await reject("duplicate", batch: [rating, rating], snapshot: originals, activeID: library.id)
+    try await reject("missing original", batch: edits, snapshot: [first], activeID: library.id)
+    var invalid = rating
+    invalid.lastPage += 1
+    try await reject("non-CSV field", batch: [invalid], snapshot: originals, activeID: library.id)
+    try await reject("All to named", batch: edits, snapshot: originals, activeID: nil)
+    try await store.selectLibrary(nil)
+    try await stale("named to All")
+    try await store.selectLibrary(library)
+    try await store.setMembership(in: library, scores: [second], included: false)
+    try await stale("removed from library")
+    try await store.setMembership(in: library, scores: [second], included: true)
+
+    // Change only the legacy suffix. Verifying just the original PDF would miss it.
+    try (prefix + Data("\n% legacy replaced\n".utf8)).write(to: secondURL)
+    try await stale("unscanned bytes")
+    try secondBytes.write(to: secondURL)
+    for change in ["filename = 'MovedElsewhere.pdf'", "missingFilename = filename", "deletedAt = CURRENT_TIMESTAMP",
+                   "legacyPDFLength = NULL", "sha256 = 'other'", "addedAt = '2000-01-01 00:00:00'", "rating = 2"] {
+        try await queue.write { db in
+            try db.execute(sql: "UPDATE score SET \(change) WHERE id = ?", arguments: [id])
+        }
+        try await stale(change)
+        try await queue.write { db in try second.update(db) }
+    }
+    try await queue.write { db in
+        try db.execute(sql: """
+            CREATE TEMP TRIGGER skipCSV BEFORE UPDATE OF rating ON score
+            BEGIN SELECT RAISE(IGNORE); END
+            """)
+    }
+    try await stale("ignored rating")
+    try await queue.write { db in try db.execute(sql: "DROP TRIGGER skipCSV") }
+
+    let document = AnnotationDocument(scoreID: id, sha256: second.sha256, addedAt: second.addedAt)
+    try await CollectionsStore(dbQueue: queue).saveBookmark(nil, for: document, title: "Cue", startPage: 0, endPage: nil)
+    let child = try await queue.read { db in try Score.availableEntries.filter(Column("parentScoreID") == id).fetchOne(db)! }
+    try await store.setMembership(in: library, scores: [second], included: false)
+    try await queue.write { db in
+        try db.execute(sql: "INSERT OR IGNORE INTO library_score VALUES (?, ?)", arguments: [library.id, child.id])
+    }
+    try await stale("child-only membership")
+    try await store.setMembership(in: library, scores: [second], included: true)
+    try await reject("bookmark target", batch: [child], snapshot: [child], activeID: library.id)
+
+    // Verify a real intervening rename, then use the live full snapshot for a fresh batch.
+    var moved = second
+    moved.title = "Elsewhere"
+    let renamed = try await store.save([moved], originals: originals, renamePDFs: true)[0]
+    precondition(renamed.filename != second.filename)
+    try await stale("intervening rename")
+    let full = [first, renamed, child]
+    var updated = renamed
+    updated.rating = 5
+    try await queue.write { db in
+        try db.execute(sql: "UPDATE score SET composer = 'Bach', title = 'Independent' WHERE id = ?", arguments: [id])
+    }
+    let count = try await store.saveCSV([rename, updated], originals: full, activeID: library.id, renamePDFs: true)
+    let saved = try await queue.read { db in try Score.fetchOne(db, key: id)! }
+    let published = try Data(contentsOf: folder.appendingPathComponent("Moved.pdf"))
+    precondition(count == 2 && published == firstBytes && saved.filename == renamed.filename &&
+                 saved.rating == 5 && saved.composer == "Bach" && saved.title == "Independent")
+    try await store.selectLibrary(nil)
+    let same = try await store.saveCSV([updated], originals: full, activeID: nil, renamePDFs: true)
+    precondition(same == 0)
+    try await queue.write { db in _ = try saved.delete(db) }
+    let removed = try? await store.saveCSV([updated], originals: full, activeID: nil, renamePDFs: true)
+    precondition(removed == nil)
+    print("PASS: CSV current scope, physical identity, full legacy digest, concurrent edits and atomic rename rollback")
+}
+
+try await checkCSVItems()
+
+private func checkCSVItems() async throws {
+    let files = FileManager.default
+    let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try files.createDirectory(at: folder, withIntermediateDirectories: false)
+    defer { try? files.removeItem(at: folder) }
+    let queue = try AppDatabase.makeInMemory()
+    let store = ScoreStore(dbQueue: queue, documentsURL: folder)
+    let library = try await store.createLibrary(title: "Recital")
+    try await store.selectLibrary(library)
+    let name = "Book.pdf", url = folder.appendingPathComponent(name)
+    let bytes = fixturePDF("Book", pages: 3)
+    try bytes.write(to: url)
+    let id = try await store.registerImported(filenames: [name])[0].id!
+    let parent = try await queue.write { db in
+        try db.execute(sql: "UPDATE score SET pageCount = 3 WHERE id = ?", arguments: [id])
+        return try Score.fetchOne(db, key: id)!
+    }
+    let document = AnnotationDocument(scoreID: id, sha256: parent.sha256, addedAt: parent.addedAt)
+    let lists = CollectionsStore(dbQueue: queue)
+    try await lists.saveBookmark(nil, for: document, title: "Solo", startPage: 0, endPage: nil)
+    func rows() async throws -> [Score] {
+        try await queue.read { try Score.order(Column("id")).fetchAll($0) }
+    }
+    let initial = try await rows()
+    let page = initial.first { $0.isBookmark }!
+    var draft = parent
+    draft.id = nil
+    draft.parentScoreID = id
+    draft.title = "Solo"
+    draft.bookmarkStart = 0
+    draft.bookmarkEnd = 0
+    draft.composer = "Bach"
+    draft.firstPageNumber = 42
+    // A second unchanged record from a full export may no longer exist.
+    // Its missing file must not be read when only the first document changes.
+    var unrelated = parent
+    unrelated.id = id + 100
+    unrelated.filename = "Unrelated.pdf"
+    let added = try await store.saveCSV([], originals: initial + [unrelated], activeID: library.id, renamePDFs: true,
+                                        matchedParentIDs: [id, id + 100], additions: [draft],
+                                        removals: [], confirmedRemovalIDs: [])
+    let snapshot = try await rows()
+    let item = snapshot.first { $0.isItemBookmark }!
+    precondition(added == 1 && snapshot.count == 3 && snapshot.contains(page) && item.title == draft.title &&
+                 item.composer == draft.composer && item.firstPageNumber == nil && item.pageCount == 1)
+    var range = item, renamed = parent
+    range.bookmarkStart = 1
+    range.bookmarkEnd = 2
+    range.rating = 4
+    renamed.title = "Concert"
+    let edits = [range, renamed]
+    func reject(_ reason: String, _ changes: [Score], _ originals: [Score], _ parents: Set<Int64>,
+                adding: [Score] = []) async throws {
+        let before = try await rows()
+        let paperBefore = try Data(contentsOf: url)
+        let result = try? await store.saveCSV(changes, originals: originals, activeID: library.id, renamePDFs: true,
+                                              matchedParentIDs: parents, additions: adding, removals: [], confirmedRemovalIDs: [])
+        let after = try await rows()
+        let paper = try Data(contentsOf: url)
+        precondition(result == nil && before == after && paper == paperBefore, "CSV Item rollback: \(reason)")
+    }
+    try await reject("unmatched parent", [range], snapshot, [])
+    try await reject("hidden Item", [renamed], initial, [id])
+    try await reject("duplicate title", [], snapshot, [id], adding: [draft])
+    try await reject("Page target", [page], snapshot, [id])
+    var invalid = range
+    invalid.title = "solo"
+    try await reject("changed title", [invalid], snapshot, [id])
+    invalid = range
+    invalid.bookmarkEnd = 3
+    try await reject("invalid bounds", [invalid], snapshot, [id])
+    // Leave the trigger-created child assignment in place to isolate parent access.
+    try await queue.write { db in
+        try db.execute(sql: "DELETE FROM library_score WHERE libraryID = ? AND itemID = ?", arguments: [library.id, id])
+    }
+    try await reject("child-only access", [range], snapshot, [id])
+    try await store.setMembership(in: library, scores: [parent], included: true)
+    try fixturePDF("Changed", pages: 3).write(to: url)
+    try await reject("unchanged parent bytes replaced", [range], snapshot, [id])
+    try bytes.write(to: url)
+    try await queue.write { db in
+        try db.execute(sql: "UPDATE score SET rating = 1 WHERE id = ?", arguments: [item.id])
+    }
+    try await reject("late Item conflict after parent rename", edits, snapshot, [id])
+    try await queue.write { db in
+        try db.execute(sql: "UPDATE score SET rating = ?, tags = 'Live' WHERE id = ?", arguments: [item.rating, item.id])
+    }
+    let changed = try await store.saveCSV(edits, originals: snapshot, activeID: library.id, renamePDFs: true,
+                                          matchedParentIDs: [id], additions: [], removals: [], confirmedRemovalIDs: [])
+    let saved = try await rows()
+    let updated = saved.first { $0.id == item.id }!
+    let bookmark = try await queue.read { try PageBookmark.fetchOne($0, key: item.bookmarkID)! }
+    let untouched = saved.first { $0.id == page.id }!
+    precondition(changed == 2 && updated.rating == 4 && updated.tags == "Live" && updated.pageCount == 2 &&
+                 updated.parentFilename == "Concert.pdf" && updated.bookmarkID == item.bookmarkID &&
+                 bookmark.startPage == 1 && bookmark.endPage == 2 && untouched.bookmarkEnd == nil &&
+                 untouched.title == page.title && untouched.bookmarkStart == page.bookmarkStart)
+    let stale = try? await store.saveCSV([range], originals: snapshot, activeID: library.id, renamePDFs: true,
+                                         matchedParentIDs: [id], additions: [], removals: [], confirmedRemovalIDs: [])
+    precondition(stale == nil)
+    let virtualID = updated.id!
+    var replacement = draft
+    replacement.title = "Encore"
+    let additions = [replacement]
+    let liveParent = saved.first { $0.id == id }!
+    var anotherRename = liveParent
+    anotherRename.title = "Rollback"
+    let batch = [anotherRename]
+    func blocked(_ reason: String, _ victim: Score, _ confirmed: Set<Int64>) async throws {
+        let before = try await rows()
+        let count = try? await store.saveCSV(batch, originals: saved, activeID: library.id, renamePDFs: true,
+                                             matchedParentIDs: [id], additions: additions, removals: [victim],
+                                             confirmedRemovalIDs: confirmed)
+        let after = try await rows()
+        let paper = try Data(contentsOf: folder.appendingPathComponent("Concert.pdf"))
+        precondition(count == nil && before == after && paper == bytes, "Unsafe CSV removal: \(reason)")
+    }
+    try await blocked("no confirmation", updated, [])
+    try await blocked("wrong confirmation", updated, [id])
+    try await blocked("Page", untouched, [untouched.id!])
+    let other = try await store.createLibrary(title: "Other")
+    try await queue.write { db in
+        try db.execute(sql: "INSERT INTO library_score VALUES (?, ?)", arguments: [other.id, virtualID])
+    }
+    try await blocked("independent assignment", updated, [virtualID])
+    try await queue.write { db in
+        try db.execute(sql: "DELETE FROM library_score WHERE libraryID = ?", arguments: [other.id])
+        try db.execute(sql: "UPDATE score SET composer = 'Newer' WHERE id = ?", arguments: [virtualID])
+    }
+    try await blocked("metadata changed since confirmation", updated, [virtualID])
+    try await queue.write { db in
+        try db.execute(sql: "UPDATE score SET composer = ? WHERE id = ?", arguments: [updated.composer, virtualID])
+    }
+    let list = try await lists.createSetlist(title: "Dependent", scoreIDs: [virtualID])
+    try await blocked("setlist reference", updated, [virtualID])
+    try await queue.write { db in
+        try db.execute(sql: "DELETE FROM setlistItem WHERE setlistID = ?", arguments: [list.id])
+        try db.execute(sql: """
+            CREATE TEMP TRIGGER skipRemoval BEFORE DELETE ON pageBookmark
+            BEGIN SELECT RAISE(IGNORE); END
+            """)
+    }
+    try await blocked("ignored removal after addition and rename", updated, [virtualID])
+    try await queue.write { db in try db.execute(sql: "DROP TRIGGER skipRemoval") }
+    let membership = try await queue.read { try LibrarySnapshot.load($0) }
+    precondition(membership.scores[library.id]?.isSuperset(of: [virtualID, id]) == true)
+    let replaced = try await store.saveCSV([], originals: saved, activeID: library.id, renamePDFs: false,
+                                           matchedParentIDs: [id], additions: additions, removals: [updated],
+                                           confirmedRemovalIDs: [virtualID])
+    let result = try await rows()
+    let encore = result.first { $0.isItemBookmark }!
+    precondition(replaced == 2 && result.count == 3 && result.contains(untouched) && result.contains(liveParent)
+                 && encore.id != virtualID && encore.title == "Encore" && encore.bookmarkID != updated.bookmarkID)
+    let removed = try await store.saveCSV([], originals: result, activeID: library.id, renamePDFs: false,
+                                          matchedParentIDs: [id], additions: [], removals: [encore],
+                                          confirmedRemovalIDs: [encore.id!])
+    let finalRows = try await rows()
+    precondition(removed == 1 && Set(finalRows) == Set([liveParent, untouched]))
+    print("PASS: CSV Item identity, range, Page isolation, confirmed removal, dependencies and rollback")
+}

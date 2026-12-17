@@ -155,26 +155,198 @@ extension ScoreStore {
     @discardableResult
     func save(_ scores: [Score], originals: [Score], renamePDFs: Bool = true,
               libraryEdits: LibraryEdits? = nil, setlistEdits: SetlistMembershipEdits? = nil) async throws -> [Score] {
+        try await saveMetadata(scores, originals: originals, renamePDFs: renamePDFs, libraryEdits: libraryEdits,
+                               setlistEdits: setlistEdits, csv: nil).saved
+    }
+
+    /// A CSV matched physical filenames in one visible library. Even All Libraries
+    /// (activeID == nil) must still be selected when committing the batch.
+    private struct CSVScope: Sendable {
+        let activeID: Int64?
+        var groups: [Int64: CSVItemGroup] = [:]
+        var removals: [Score] = []
+        static let fields: Set<String> = ["title", "composer", "genres", "tags", "labels", "reference",
+                                          "rating", "difficulty", "durationSeconds", "tempo", "musicalKey"]
+
+        /// A confirmed Item is the virtual score plus its marker. Reject any
+        /// other records a cascade would erase, including setlist occurrences.
+        func validateRemovals(in db: Database) throws {
+            guard !removals.isEmpty else { return }
+            let references = try Row.fetchAll(db, sql: """
+                SELECT m.name AS owner, f."from" AS field, lower(f."table") AS target
+                FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f
+                WHERE m.type = 'table' AND lower(f."table") IN ('score', 'pagebookmark')
+                """)
+            for item in removals {
+                guard let id = item.id, let marker = item.bookmarkID, let parent = item.parentScoreID,
+                      try item.currentDocument(in: db) == item else { throw CollectionsStore.BookmarkError.stale }
+                // Bookmark creation mirrors the parent's grants. A child-only
+                // assignment in any other library must survive this import.
+                guard try Int.fetchOne(db, sql: """
+                    SELECT libraryID FROM library_score WHERE itemID = ?
+                    EXCEPT SELECT libraryID FROM library_score WHERE itemID = ?
+                    """, arguments: [id, parent]) == nil else { throw CollectionsStore.BookmarkError.stale }
+                for row in references {
+                    let table: String = row["owner"], column: String = row["field"], target: String = row["target"]
+                    if table == "library_score" && column == "itemID" { continue }
+                    if table == "score" && column == "bookmarkID" { continue }
+                    let query = "SELECT 1 FROM \(table.quotedDatabaseIdentifier) WHERE \(column.quotedDatabaseIdentifier) = ? LIMIT 1"
+                    guard try Int.fetchOne(db, sql: query, arguments: [target == "score" ? id : marker]) == nil
+                    else { throw CollectionsStore.BookmarkError.stale }
+                }
+            }
+        }
+    }
+
+    func saveCSV(_ edits: [Score], originals: [Score], activeID: Int64?, renamePDFs: Bool) async throws -> Int {
+        let ids = Set(edits.compactMap(\.id))
+        let matched = originals.filter { $0.id.map(ids.contains) == true }
+        guard ids.count == edits.count, matched.count == edits.count,
+              ids == Set(matched.compactMap(\.id)) else { throw ReaderStorage.Conflict.score }
+        return try await saveMetadata(edits, originals: matched, renamePDFs: renamePDFs, libraryEdits: nil,
+                                      setlistEdits: nil, csv: CSVScope(activeID: activeID)).changed
+    }
+
+    /// Full-schema imports describe Items only for explicitly matched physical rows.
+    /// Pages have no end marker and are never part of this snapshot.
+    private struct CSVItemGroup: Sendable {
+        let parent: Score
+        var originals: [Score] = []
+        var additions: [Score] = []
+
+        func validate(_ id: Int64, in db: Database) throws {
+            guard try parent.currentDocument(in: db).pageCount == parent.pageCount
+            else { throw CollectionsStore.BookmarkError.stale }
+            // Include dormant Items omitted by the reader. Missing even one
+            // invalidates the caller's view of the parent's complete Item set.
+            let items = try PageBookmark.filter(Column("scoreID") == id && Column("endPage") != nil).fetchAll(db)
+            let byBookmark = Dictionary(grouping: originals, by: \.bookmarkID)
+            guard items.count == originals.count,
+                  Set(originals.compactMap(\.id)).count == originals.count
+            else { throw CollectionsStore.BookmarkError.stale }
+            var titles = Set<Data>()
+            for item in items {
+                guard let matches = byBookmark[item.id], matches.count == 1, let original = matches.first,
+                      original.title.utf8.elementsEqual(item.title.utf8),
+                      original.bookmarkStart == item.startPage, original.bookmarkEnd == item.endPage,
+                      titles.insert(Data(item.title.utf8)).inserted,
+                      try original.currentDocument(in: db).title.utf8.elementsEqual(item.title.utf8)
+                else { throw CollectionsStore.BookmarkError.stale }
+            }
+            for draft in additions {
+                guard !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                      titles.insert(Data(draft.title.utf8)).inserted,
+                      let start = draft.bookmarkStart, let end = draft.bookmarkEnd,
+                      start >= 0, start <= end, end < parent.pageCount
+                else { throw CollectionsStore.BookmarkError.invalidRange }
+            }
+        }
+
+        func insertItems(_ id: Int64, in db: Database) throws {
+            for draft in additions {
+                try Task.checkCancellation()
+                guard let start = draft.bookmarkStart else { throw CollectionsStore.BookmarkError.invalidRange }
+                var item = PageBookmark(id: nil, scoreID: id, title: draft.title, startPage: start,
+                                        endPage: draft.bookmarkEnd, createdAt: Date())
+                try item.insert(db)
+                guard let key = item.id,
+                      let original = try Score.availableEntries.filter(Column("bookmarkID") == key).fetchOne(db),
+                      original.parentScoreID == id, original.bookmarkStart == start, original.bookmarkEnd == draft.bookmarkEnd
+                else { throw CollectionsStore.BookmarkError.stale }
+                // The trigger owns identity, paper and membership. Use only CSV
+                // metadata from the template, never its parent's page numbering.
+                var edited = original
+                edited.copyMetadata(from: draft)
+                edited.firstPageNumber = original.firstPageNumber
+                try edited.updateChanges(db, from: original)
+                guard let saved = try Score.fetchOne(db, key: original.id),
+                      try CSVScope.fields.isDisjoint(with: edited.databaseChanges(from: saved).keys)
+                else { throw CocoaError(.fileWriteUnknown) }
+            }
+        }
+    }
+
+    func saveCSV(_ edits: [Score], originals: [Score], activeID: Int64?, renamePDFs: Bool,
+                 matchedParentIDs previewed: Set<Int64>, additions: [Score], removals: [Score],
+                 confirmedRemovalIDs: Set<Int64>) async throws -> Int {
+        let ids = Set(edits.compactMap(\.id))
+        guard ids.count == edits.count else { throw ReaderStorage.Conflict.score }
+        // A full export may mention the whole library. Rehash just the documents
+        // affected by an edit, including unchanged parents of changed Items.
+        let matchedParentIDs = Set((edits + additions + removals).compactMap(\.documentID))
+        guard matchedParentIDs.isSubset(of: previewed) else { throw ReaderStorage.Conflict.score }
+        var scope = CSVScope(activeID: activeID)
+        for score in originals {
+            guard let id = score.id, matchedParentIDs.contains(id) else { continue }
+            guard !score.isBookmark, scope.groups[id] == nil else { throw ReaderStorage.Conflict.score }
+            scope.groups[id] = CSVItemGroup(parent: score)
+        }
+        guard scope.groups.count == matchedParentIDs.count else { throw ReaderStorage.Conflict.score }
+        for score in originals where score.isItemBookmark {
+            if let parent = score.parentScoreID { scope.groups[parent]?.originals.append(score) }
+        }
+        for draft in additions {
+            guard draft.id == nil, draft.bookmarkID == nil, let parent = draft.parentScoreID,
+                  matchedParentIDs.contains(parent) else { throw CollectionsStore.BookmarkError.stale }
+            scope.groups[parent]?.additions.append(draft)
+        }
+        let removed = Set(removals.compactMap(\.id))
+        guard removed.count == removals.count, removed == confirmedRemovalIDs, ids.isDisjoint(with: removed)
+        else { throw CollectionsStore.BookmarkError.stale }
+        for item in removals {
+            guard item.isItemBookmark, let parent = item.parentScoreID, let group = scope.groups[parent],
+                  group.originals.contains(item) else { throw CollectionsStore.BookmarkError.stale }
+        }
+        scope.removals = removals
+        let targets = ids.union(matchedParentIDs)
+        let matched = originals.filter { $0.id.map(targets.contains) == true }
+        guard matched.count == targets.count, Set(matched.compactMap(\.id)) == targets
+        else { throw ReaderStorage.Conflict.score }
+        let physical = edits.filter { !$0.isBookmark }
+        guard physical.allSatisfy({ $0.id.map(matchedParentIDs.contains) == true })
+        else { throw ReaderStorage.Conflict.score }
+        // An unchanged parent still needs one verified source, but counts zero.
+        let unchanged = matched.filter { !$0.isBookmark && $0.id.map(ids.contains) == false }
+        let ordered = physical + unchanged + edits.filter(\.isBookmark)
+        return try await saveMetadata(ordered, originals: matched, renamePDFs: renamePDFs, libraryEdits: nil,
+                                      setlistEdits: nil, csv: scope).changed
+    }
+
+    private func saveMetadata(_ scores: [Score], originals: [Score], renamePDFs: Bool,
+                              libraryEdits: LibraryEdits?, setlistEdits: SetlistMembershipEdits?,
+                              csv: CSVScope?) async throws -> (saved: [Score], changed: Int) {
         let previous = Dictionary(originals.compactMap { score in score.id.map { ($0, score) } },
                                   uniquingKeysWith: { first, _ in first })
-        let edits = try scores.map { score -> (id: Int64, original: Score, edited: Score, source: CopySource?) in
+        let edits = try scores.map { score -> (id: Int64, original: Score, edited: Score, source: CopySource?, rename: Bool) in
             guard let id = score.id, let original = previous[id], original.filename == score.filename,
                   original.bookmarkID == score.bookmarkID, original.parentScoreID == score.parentScoreID,
                   original.parentFilename == score.parentFilename, original.parentAddedAt == score.parentAddedAt else {
                 throw CocoaError(.fileReadUnknown)
             }
-            var source: CopySource?
-            if !original.isBookmark, renamePDFs, original.title != score.title, original.filename != score.titleFilename {
-                source = try verifiedCopySource(for: original)
+            if let csv, original.isBookmark {
+                guard original.isItemBookmark, score.isItemBookmark, let parent = original.parentScoreID,
+                      csv.groups[parent] != nil, original.title.utf8.elementsEqual(score.title.utf8)
+                else { throw CollectionsStore.BookmarkError.stale }
             }
-            return (id, original, score, source)
+            let rename = renamePDFs && score.requiresPDFRename(from: original)
+            let source = (csv != nil && !original.isBookmark) || rename ? try verifiedCopySource(for: original) : nil
+            return (id, original, score, source, rename)
         }
 
         return try await scanner.movingFiles(in: self) { db, move in
+            if let csv {
+                try CollectionsStore.requireActiveLibrary(csv.activeID, in: db)
+                for edit in edits where !edit.original.isBookmark {
+                    guard try CollectionsStore.restrictedBookmarkIDs(for: edit.id, in: db) == nil
+                    else { throw ReaderStorage.Conflict.score }
+                }
+                for (id, group) in csv.groups { try group.validate(id, in: db) }
+                try csv.validateRemovals(in: db)
+            }
             // Apply against the original documents before any rename. If a later
             // field conflicts, the database and all file moves roll back together.
             // Check the entire bookmark snapshot before a parent rename can propagate to it.
-            for (_, original, edited, _) in edits where original.isBookmark {
+            for (_, original, edited, _, _) in edits where original.isBookmark {
                 _ = try original.currentDocument(in: db)
                 guard original.pageCount == edited.pageCount, original.sha256 == edited.sha256,
                       original.legacyPDFLength == edited.legacyPDFLength, original.addedAt == edited.addedAt,
@@ -197,7 +369,8 @@ extension ScoreStore {
             // Library removal may already have deleted some of these exact IDs.
             if !removals.isEmpty { _ = try SetlistItem.deleteAll(db, keys: removals) }
             var destinations: ScoreDestinations?
-            return try edits.map { id, original, edited, source in
+            var changed = 0
+            let saved = try edits.map { id, original, edited, source, rename in
                 // A title can change without a file move, including when the
                 // new title is already the PDF stem. Validate every draft here.
                 guard let live = try source?.current(in: db, store: self) ?? Score.fetchOne(db, key: id),
@@ -214,6 +387,16 @@ extension ScoreStore {
                         _ = try ScoreTrack.decode(edited.audioData)
                     }
                 }
+                let fields: Set<String>
+                if csv != nil {
+                    fields = Set(try original.databaseChanges(from: edited).keys)
+                    let allowed = original.isBookmark ? CSVScope.fields.union(["bookmarkStart", "bookmarkEnd"]) : CSVScope.fields
+                    guard fields.isSubset(of: allowed) else { throw ReaderStorage.Conflict.score }
+                    // Another writer may already have applied every requested field.
+                    if try fields.isDisjoint(with: edited.databaseChanges(from: live).keys) { return live }
+                } else {
+                    fields = []
+                }
                 if live != original, edited != original {
                     // GRDB returns the values from its argument. Compare only
                     // columns changed by both writers, allowing equal results.
@@ -228,7 +411,7 @@ extension ScoreStore {
                     }
                 }
                 var updated = edited
-                if let source, live.title != edited.title {
+                if rename, let source, live.title != edited.title {
                     let file = try self.movePDF(source.file, id: id, to: edited.titleFilename,
                                                 destinations: &destinations, in: db, move: move)
                     updated.filename = file.name
@@ -239,8 +422,27 @@ extension ScoreStore {
                 // A rescan or reader may have updated other fields since editing began.
                 try updated.updateChanges(db, from: original)
                 guard let saved = try Score.fetchOne(db, key: id) else { throw CocoaError(.fileReadUnknown) }
+                if csv != nil {
+                    guard saved.filename == updated.filename,
+                          try fields.isDisjoint(with: updated.databaseChanges(from: saved).keys)
+                    else { throw CocoaError(.fileWriteUnknown) }
+                    changed += 1
+                }
                 return saved
             }
+            if let csv {
+                for (id, group) in csv.groups {
+                    try group.insertItems(id, in: db)
+                    changed += group.additions.count
+                }
+                for item in csv.removals {
+                    guard let marker = item.bookmarkID, try PageBookmark.deleteOne(db, key: marker),
+                          try Score.fetchOne(db, key: item.id) == nil
+                    else { throw CollectionsStore.BookmarkError.stale }
+                    changed += 1
+                }
+            }
+            return (saved, changed)
         }
     }
 
@@ -354,6 +556,10 @@ extension Score {
         guard filename.hasPrefix(prefix), name == (name as NSString).lastPathComponent,
               (name as NSString).pathExtension.lowercased() == "pdf" else { throw CocoaError(.fileReadUnknown) }
         return name
+    }
+
+    func requiresPDFRename(from original: Score) -> Bool {
+        !original.isBookmark && original.title != title && original.filename != titleFilename
     }
 
     var titleFilename: String {
