@@ -105,6 +105,21 @@ struct ChromeLayer: View {
                     SeekBar(model: model).transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
+            if let annotations = editingAnnotations, let reader = tabs.active {
+                VStack(spacing: 0) {
+                    if annotations.barAtBottom { Spacer(minLength: 0).allowsHitTesting(false) }
+                    AnnotationToolbar(reader: reader, annotations: annotations)
+                    if !annotations.barAtBottom { Spacer(minLength: 0).allowsHitTesting(false) }
+                }
+                .transition(.opacity)
+            }
+            // Paper and both toolbars share the tint. Floating panels appear above it.
+            if settings.sepia, tabs.active?.renderer != nil {
+                Theme.reader.sepia
+                    .ignoresSafeArea(.container)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
             if let player = shell.linkedTrack, player.recordingTurns {
                 ReplayStopButton(player: player)
                     .padding(.trailing, 1)
@@ -142,12 +157,6 @@ struct ChromeLayer: View {
                     .accessibilityIdentifier("toast.upNext")
             }
             if let annotations = editingAnnotations, let reader = tabs.active {
-                VStack(spacing: 0) {
-                    if annotations.barAtBottom { Spacer(minLength: 0).allowsHitTesting(false) }
-                    AnnotationToolbar(reader: reader, annotations: annotations)
-                    if !annotations.barAtBottom { Spacer(minLength: 0).allowsHitTesting(false) }
-                }
-                .transition(.opacity)
                 if annotations.showsToolPanel, let preset = annotations.selectedPreset {
                     FloatingAnnotationPanel(annotations: annotations, preset: preset)
                         .id(preset.id)

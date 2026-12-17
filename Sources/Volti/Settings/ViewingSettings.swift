@@ -68,7 +68,7 @@ final class ViewingSettings {
     var options: ViewingOptions {
         ViewingOptions(
             displayMode: displayMode, landscapeScroll: landscapeScroll, twoUp: twoUp, pageAdvance: pageAdvance,
-            halfPageTurns: halfPageTurns, performanceMode: performanceMode, sepia: sepia,
+            halfPageTurns: halfPageTurns, performanceMode: performanceMode,
             rightToLeft: rightToLeft, pageTransition: pageTransition,
             flipBetweenScores: flipBetweenScores)
     }

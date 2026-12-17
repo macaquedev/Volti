@@ -181,7 +181,8 @@ struct ChromeColours: Sendable {
 /// The backdrop behind pages and the text drawn directly on it.
 struct ReaderColours: Sendable {
     let text = Color.black
-    let sepia = Color(red: 0.96, green: 0.86, blue: 0.68)
+    // A single wash maps black to #100C00 and white to #EEEADE.
+    let sepia = Color(.sRGB, red: 16.0 / 33, green: 12.0 / 33, blue: 0, opacity: 33.0 / 255)
     let chromeDim = Color(white: 0.854)
 
     let backdrop = Color.white

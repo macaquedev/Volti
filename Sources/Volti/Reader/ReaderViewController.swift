@@ -18,7 +18,6 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private var options: ViewingOptions
     private var preserveSplitOnGesture = false
     private let host = UIView()
-    private let sepiaOverlay = UIView()
     private var canvas: PageCanvas?
     private var position: ReadingPosition
     private var laidOutSize: CGSize = .zero
@@ -90,13 +89,6 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         host.frame = view.bounds
         host.clipsToBounds = true
         view.addSubview(host)
-        sepiaOverlay.backgroundColor = UIColor(Theme.reader.sepia)
-        sepiaOverlay.layer.compositingFilter = "multiplyBlendMode"
-        sepiaOverlay.isUserInteractionEnabled = false
-        sepiaOverlay.isHidden = !options.sepia
-        sepiaOverlay.frame = view.bounds
-        sepiaOverlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        view.addSubview(sepiaOverlay)
         installGestures()
         PageCurlPipeline.warmUp()
         annotations?.onContentChange = { [weak self] in self?.refreshAnnotations() }
@@ -239,7 +231,6 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             preserveSplitOnGesture = false
         }
         options = newOptions
-        sepiaOverlay.isHidden = !options.sepia
         guard laidOutSize != .zero else { return }
         show(position, direction: nil)
     }
