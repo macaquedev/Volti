@@ -102,6 +102,7 @@ final class RemoteRouter {
             "sheet": app.shell.sheet?.id ?? NSNull(),
             "panel": app.shell.panels.sharing?.id ?? app.shell.panels.panel?.id ?? NSNull(),
             "controlsVisible": app.shell.controlsVisible,
+            "idleTimerDisabled": UIApplication.shared.isIdleTimerDisabled,
             "scoreOptions": app.shell.showsScoreOptions,
             "dockedWidth": app.shell.dockedWidth,
             "interface": app.settings.interfaceStyle.rawValue,
