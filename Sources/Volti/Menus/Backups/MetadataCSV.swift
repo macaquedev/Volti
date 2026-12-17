@@ -160,6 +160,8 @@ enum MetadataCSV {
 
     enum PlanError: LocalizedError, Equatable {
         case unsupportedHeader
+        case unsupportedLegacyColumn
+        case invalidNumber(column: String, record: Int)
         case invalidEncoding
         case ambiguousHeader
         case invalidCSV
@@ -170,6 +172,8 @@ enum MetadataCSV {
         var errorDescription: String? {
             switch self {
             case .unsupportedHeader: "Include each of the 15 forScore columns exactly once."
+            case .unsupportedLegacyColumn: "The CSV header contains an empty or unsupported column."
+            case let .invalidNumber(column, record): "Invalid \(column) in CSV record \(record). No scores updated."
             case .invalidEncoding: "Use UTF-8 or UTF-16 with a byte order mark."
             case .ambiguousHeader: "Use unique column names, one Filename column and a consistent separator."
             case .invalidCSV: "The CSV file is empty or malformed."
@@ -244,6 +248,8 @@ enum MetadataCSV {
         guard Set(names).count == names.count else { throw PlanError.ambiguousHeader }
         let index = Dictionary(uniqueKeysWithValues: zip(names, names.indices))
         guard let filenameColumn = index["filename"] else { throw PlanError.missingFilename }
+        let supported = Set(columns.map { $0.lowercased() })
+        guard supported.isSuperset(of: names) else { throw PlanError.unsupportedLegacyColumn }
         let byName = Dictionary(grouping: scores.lazy.filter { !$0.isBookmark }) { $0.filename.lowercased() }
         enum Target: Hashable { case stored(Int64), unsaved(String) }
         var firstRecord: [Target: Int] = [:]
@@ -284,10 +290,25 @@ enum MetadataCSV {
             if let tags = value("Tags") { score.tags = tags.nilIfEmpty }
             if let labels = value("Labels") { score.labels = labels.nilIfEmpty }
             if let reference = value("Reference") { score.reference = reference.nilIfEmpty }
-            if let rating = value("Rating") { score.rating = min(5, max(0, Int(rating) ?? 0)) }
-            if let difficulty = value("Difficulty") { score.difficulty = min(3, max(0, Int(difficulty) ?? 0)) }
-            if let duration = value("Duration") { score.durationSeconds = MetadataValues.parseDuration(duration) }
-            if let tempo = value("Tempo") { score.tempo = Int(tempo) }
+            // Omitted cells preserve the original. Only explicit blanks and valid
+            // zero durations clear values. Reject malformed numbers before saving.
+            func number(_ column: String, in range: ClosedRange<Int>) throws -> Int? {
+                guard let text = value(column) else { return nil }
+                if text.isEmpty { return 0 }
+                guard let parsed = Int(text), range.contains(parsed) else {
+                    throw PlanError.invalidNumber(column: column, record: offset + 1)
+                }
+                return parsed
+            }
+            if let rating = try number("Rating", in: 0...5) { score.rating = rating }
+            if let difficulty = try number("Difficulty", in: 0...3) { score.difficulty = difficulty }
+            if let text = value("Duration") {
+                guard let duration = MetadataValues.parseDuration(text.isEmpty ? "0" : text, allowingZero: true) else {
+                    throw PlanError.invalidNumber(column: "Duration", record: offset + 1)
+                }
+                score.durationSeconds = duration == 0 ? nil : duration
+            }
+            if let tempo = try number("Tempo", in: 1...Int.max) { score.tempo = tempo == 0 ? nil : tempo }
             if let key = value("Key") { score.musicalKey = key.nilIfEmpty }
             if includeUnchanged || score != original { edits.append(score) }
         }

@@ -702,6 +702,7 @@ enum MetadataChecks {
         precondition(duration.editing(String(repeating: "9", count: 5000), previous: "5") == "5")
         checkCSV(score)
         checkCSVPlan(score)
+        checkLegacyCSV(score)
         checkCSVFormats(score)
         checkForScoreCSV(score)
 
@@ -800,6 +801,40 @@ enum MetadataChecks {
         other.filename = "SCORE.PDF"
         reject(header + first, .ambiguousFilename("Score.pdf"), using: [sample, other])
         print("PASS: CSV duplicate, conflicting, unchanged, ambiguous and unmatched records")
+    }
+
+    private static func checkLegacyCSV(_ sample: Score) {
+        var other = sample
+        other.id = 2
+        other.filename = "Other.pdf"
+        let scores = [sample, other]
+        let stray = "Filename,Title,Start Page,End Page\nScore.pdf,Part,2,3"
+        var invalid = [stray, "Filename,Title,\nScore.pdf,Part,"]
+        let overflow = String(Int.max) + "0"
+        for (column, value) in [("Rating", "bad"), ("Rating", "6"), ("Difficulty", "-1"),
+                                ("Difficulty", "4"), ("Duration", "bad"), ("Duration", overflow),
+                                ("Tempo", "bad"), ("Tempo", "-1"), ("Tempo", overflow)] {
+            invalid.append("Filename,Title,\(column)\nOther.pdf,Valid\nScore.pdf,Part,\(value)")
+        }
+        let accepted = invalid.filter { (try? MetadataCSV.plan(Data($0.utf8), to: scores)) != nil }
+        precondition(accepted.isEmpty, "Accepted malformed legacy records \(accepted)")
+        precondition(invalid.allSatisfy { MetadataCSV.apply($0, to: scores).isEmpty })
+        let csv = " Rating ,FILENAME,Difficulty,Duration,Tempo,Tags\n5,Score.pdf,3,1:05,120"
+        var expected = sample
+        expected.rating = 5
+        expected.difficulty = 3
+        expected.durationSeconds = 65
+        expected.tempo = 120
+        precondition(MetadataCSV.apply(csv, to: scores) == [expected])
+        expected.rating = 0
+        expected.difficulty = 0
+        expected.durationSeconds = nil
+        expected.tempo = nil
+        for duration in ["", "0", "0:00"] {
+            let clear = "Filename,Rating,Difficulty,Duration,Tempo\nScore.pdf,,,\(duration),"
+            precondition(MetadataCSV.apply(clear, to: scores) == [expected])
+        }
+        print("PASS: legacy CSV header, numeric validation, partial values and explicit clears")
     }
 
     private static func checkCSVFormats(_ sample: Score) {
