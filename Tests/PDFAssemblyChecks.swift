@@ -52,6 +52,16 @@ struct PDFAssemblyChecks {
             PDFDictionary(["A": shared]), PDFDictionary(["A": shared]),
             PDFDictionary(["A": remote]), PDFDictionary(["A": missing]), PDFDictionary(["A": unknown]),
         ]
+        let firstChain = links.count
+        let excluded = PDFValue.reference(writer.add(.dictionary(PDFDictionary([
+            "S": .name("GoTo"), "D": .text("Excluded"), "TestMarker": .name("OmittedAction"),
+        ]))))
+        let mixed = PDFValue.array([remote, excluded, shared])
+        for next in [excluded, shared, mixed, .reference(writer.add(mixed)), .array([excluded])] {
+            links.append(PDFDictionary(["A": .dictionary(PDFDictionary([
+                "S": .name("GoTo"), "D": .text("Coda"), "Next": next,
+            ]))]))
+        }
         let firstAction = links.count
         for destination in [omitted, .name("LegacyExcluded"), .text("Excluded")] {
             let action = PDFValue.dictionary(PDFDictionary([
@@ -101,6 +111,15 @@ struct PDFAssemblyChecks {
             precondition(action["S"] == .name("GoTo") && action["TestMarker"] == .name("OmittedAction"))
             precondition(action["D"] == .array([.reference(leaves[2].reference), .name("Fit")]))
         }
+        let chain = included.resolve(kept[firstChain]).dictionary!["A"]!.dictionary!
+        let retained = PDFValue.array([.reference(leaves[2].reference), .name("Fit")])
+        precondition(included.resolve(chain["Next"]).dictionary?["D"] == retained)
+        for index in [firstChain + 2, firstChain + 3] {
+            let parent = included.resolve(kept[index]).dictionary!["A"]!.dictionary!
+            let actions = included.resolve(parent["Next"]).array!
+            precondition(actions.count == 3 && actions.first == remote)
+            precondition(included.resolve(actions[1]).dictionary?["D"] == retained)
+        }
         var output = PDFPageAssembly()
         let selection = [(0, 90), (1, 0), (0, 0), (1, -90), (0, 180)] + (3..<pages.count).map { ($0, 0) }
         try output.append(PDFPageAssembly.Source(input), selecting: selection)
@@ -119,6 +138,17 @@ struct PDFAssemblyChecks {
             precondition(file.resolve(copied[4]["A"]).dictionary?["D"] == expected)
             precondition(copied[6]["A"] == remote && copied[7]["A"] == missing && copied[8]["A"] == unknown)
             precondition(copied.count == links.count)
+            for (index, link) in copied[firstChain..<firstAction].enumerated() {
+                let parent = file.resolve(link["A"]).dictionary!
+                precondition(parent["D"] == expected)
+                let next = parent["Next"]
+                switch index {
+                case 0, 4: if next != nil { dangling += 1 }
+                case 1: precondition(next == copied[4]["A"])
+                default:
+                    if file.resolve(next).array != [remote, copied[4]["A"]!] { dangling += 1 }
+                }
+            }
             dangling += copied.dropFirst(firstAction).filter { $0["A"] != nil }.count
         }
         // An indirect action must never be queued and left behind as an unreachable object.

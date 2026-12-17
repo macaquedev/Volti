@@ -168,6 +168,14 @@ struct PDFPageAssembly {
             return destination
         }
 
+        // Drop the whole action before its reference enters the copy queue.
+        // A GoTo without its destination would leave a broken link.
+        func omittedAction(_ value: PDFValue) -> Bool {
+            guard let action = file.resolve(value).dictionary,
+                  file.resolve(action["S"]).name == "GoTo", let target = action["D"] else { return false }
+            return includedDestination(target) == nil
+        }
+
         // Indirect references form a graph. Queue each object once, including
         // shared fonts, photos, cyclic annotations and their appearance streams.
         var pending: [(source: PDFReference, target: PDFReference)] = []
@@ -187,11 +195,18 @@ struct PDFPageAssembly {
                 let detached = dictionary["IRT"]?.reference.map(excluded.contains) == true
                 for (key, entry) in dictionary.entries {
                     if detached && (key == "IRT" || key == "RT") { continue }
-                    // Skip a local action before copying its reference. Dropping only
-                    // /D would leave an incomplete GoTo and queue the action object.
-                    if key == "A", !excluded.isEmpty, let action = file.resolve(entry).dictionary,
-                       file.resolve(action["S"]).name == "GoTo", let target = action["D"],
-                       includedDestination(target) == nil { continue }
+                    if !excluded.isEmpty {
+                        if key == "A", omittedAction(entry) { continue }
+                        if key == "Next", file.resolve(dictionary["S"]).name != nil {
+                            if let chain = file.resolve(entry).array {
+                                let kept = chain.filter { !omittedAction($0) }
+                                if kept.count != chain.count {
+                                    if !kept.isEmpty { result[key] = .array(kept.map(copy)) }
+                                    continue
+                                }
+                            } else if omittedAction(entry) { continue }
+                        }
+                    }
                     if key == "Dest" || (key == "D" && file.resolve(dictionary["S"]).name == "GoTo") {
                         guard let destination = includedDestination(entry) else { continue }
                         result[key] = copy(destination)
