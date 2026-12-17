@@ -18,6 +18,7 @@ struct AnnotationToolbar: View {
     @State private var editingPreset: UUID?
     @AppStorage(SettingsReset.drawingPresetsKey) private var storedPresets: Data?
     @State private var showsPresets = false
+    @State private var toolbarWidth: CGFloat = 1024
     @Environment(ShellModel.self) private var shell
     @Environment(\.scenePhase) private var phase
     @Environment(TabsModel.self) private var tabs
@@ -40,6 +41,7 @@ struct AnnotationToolbar: View {
             Theme.annotationBar.background.ignoresSafeArea()
         }
         .annotationBarSurface()
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { toolbarWidth = $0 }
         .offset(y: gripTranslation)
         .opacity(reader.pencilActivity.exit == .never ? 1 : 0)
         .disabled(annotations.showsDiscardPrompt)
@@ -180,7 +182,8 @@ struct AnnotationToolbar: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 0) {
                         ForEach(annotations.presets) { preset in
-                            PresetButton(preset: preset, annotations: annotations, editingID: $editingPreset)
+                            PresetButton(preset: preset, annotations: annotations, editingID: $editingPreset,
+                                         toolbarWidth: toolbarWidth)
                         }
                         Button {
                             let id = annotations.addPreset()
@@ -242,7 +245,7 @@ struct AnnotationToolbar: View {
             let count = annotations.scoreLayers.count + annotations.pageLayers(annotations.editingPage).count
             toolButton(count > 1 ? "square.3.layers.3d.top.filled" : "square.3.layers.3d",
                        label: "Layers", identifier: "annotation.layers",
-                       isSelected: annotations.showsLayers, angle: .degrees(120)) {
+                       isSelected: annotations.showsLayers, angle: .degrees(120), layerChoices: true) {
                 if tabs.tiledAnnotations != nil {
                     shell.annotationPaletteID = nil
                 } else {
@@ -272,9 +275,9 @@ struct AnnotationToolbar: View {
 
     private func toolButton(
         _ symbol: String, label: String, identifier: String, isSelected: Bool,
-        angle: Angle = .zero, action: @escaping () -> Void
+        angle: Angle = .zero, layerChoices: Bool = false, action: @escaping () -> Void
     ) -> some View {
-        Button(action: action) {
+        QuickChoiceButton(offersChoices: layerChoices, action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 22, weight: .regular))
                 .rotationEffect(angle)
@@ -282,11 +285,98 @@ struct AnnotationToolbar: View {
                 .frame(width: AnnotationToolbarMetrics.toolWidth, height: AnnotationToolbarMetrics.toolRowHeight)
                 .background(isSelected ? Theme.annotationBar.selection : .clear)
                 .contentShape(Rectangle())
+        } choices: {
+            LayerChoices(annotations: annotations, page: annotations.editingPage)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityIdentifier(identifier)
+    }
+}
+
+/// Native primary actions preserve ordinary taps and leave drag recognition to the system.
+private struct QuickChoiceButton<Icon: View, Choices: View>: View {
+    let offersChoices: Bool
+    let action: () -> Void
+    var sizeMenu: (() -> UIMenu)? = nil
+    @ViewBuilder let icon: () -> Icon
+    @ViewBuilder let choices: () -> Choices
+    @AppStorage(SettingsKeys.popUpMenus) private var enabled = true
+
+    var body: some View {
+        if enabled, offersChoices, let sizeMenu {
+            icon()
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+                .overlay {
+                    StrokeMenuButton(action: action, menu: sizeMenu)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+        } else if offersChoices && enabled {
+            Menu { choices() } label: { icon() } primaryAction: { action() }
+                .menuOrder(.fixed)
+                .menuIndicator(.hidden)
+                .tint(.primary)
+        } else {
+            Button(action: action, label: icon)
+        }
+    }
+}
+
+/// SwiftUI ControlGroup wraps after three items. Use UIKit's compact palette for this row.
+private struct StrokeMenuButton: UIViewRepresentable {
+    let action: () -> Void
+    let menu: () -> UIMenu
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.showsMenuAsPrimaryAction = false
+        return button
+    }
+
+    func updateUIView(_ button: UIButton, context: Context) {
+        button.isEnabled = context.environment.isEnabled
+        // A stable identifier replaces the earlier action as selection and presets change.
+        button.addAction(UIAction(identifier: .init("annotation.stroke.tap")) { _ in action() },
+                         for: .primaryActionTriggered)
+        button.menu = menu()
+    }
+}
+
+private struct LayerChoices: View {
+    let annotations: AnnotationModel
+    let page: Int
+
+    var body: some View {
+        Section {
+            Toggle(isOn: Binding(get: { annotations.isEditingPDFLayer }, set: { _ in
+                guard annotations.isEditing, annotations.editingPage == page else { return }
+                annotations.selectPDFLayer()
+            })) {
+                Label("PDF", systemImage: "doc")
+            }
+            .menuActionDismissBehavior(.enabled)
+        }
+        rows(annotations.scoreLayers)
+        rows(annotations.pageLayers(page))
+    }
+
+    @ViewBuilder private func rows(_ layers: [AnnotationLayer]) -> some View {
+        if !layers.isEmpty {
+            Section {
+                ForEach(layers) { layer in
+                    Toggle(isOn: Binding(get: { annotations.activeLayerID == layer.id }, set: { _ in
+                        guard annotations.isEditing, annotations.editingPage == page,
+                              annotations.layers.contains(layer) else { return }
+                        annotations.select(layer)
+                    })) {
+                        Label(layer.name, systemImage: "scribble")
+                    }
+                    .menuActionDismissBehavior(.enabled)
+                }
+            }
+        }
     }
 }
 
@@ -365,9 +455,9 @@ private struct ToolOptionsButton<Options: View>: View {
                     .menuOrder(.fixed)
                     .menuIndicator(.hidden)
             } else {
-                Button {
+                QuickChoiceButton(offersChoices: tool == .eraser, action: {
                     if selected { showingOptions = true } else { annotations.tool = tool }
-                } label: { icon }
+                }, sizeMenu: eraserMenu) { icon } choices: { EmptyView() }
                 .popover(isPresented: $showingOptions) { options() }
             }
         }
@@ -376,26 +466,80 @@ private struct ToolOptionsButton<Options: View>: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(identifier)
     }
+
+    private func eraserMenu() -> UIMenu {
+        StrokeSizes.eraser.menu { size in
+            guard annotations.isEditing else { return }
+            annotations.eraserWidth = CGFloat(size)
+        }
+    }
 }
 
 private struct EraserSizePopover: View {
     let annotations: AnnotationModel
 
-    private var range: ClosedRange<CGFloat> { 2...60 }
+    private let range: ClosedRange<CGFloat> = 2...42
 
     var body: some View {
-        HStack(spacing: 14) {
-            Slider(value: Bindable(annotations).eraserWidth, in: range)
+        // Older versions allowed 60 pt. Opening the slider should not rewrite the stored value.
+        let size = Binding(get: { min(range.upperBound, max(range.lowerBound, annotations.eraserWidth)) },
+                           set: { annotations.eraserWidth = $0 })
+        HStack(spacing: 11) {
+            Slider(value: size, in: range)
                 .tint(Theme.annotationBar.accent)
                 .accessibilityIdentifier("annotation.eraser.size")
             Circle()
                 .fill(Theme.annotationBar.accent)
-                .frame(width: 8 + annotations.eraserWidth * 0.45, height: 8 + annotations.eraserWidth * 0.45)
-                .frame(width: 30, height: 30)
+                .frame(width: size.wrappedValue, height: size.wrappedValue)
+                .frame(width: range.upperBound, height: range.upperBound)
         }
-        .padding(.horizontal, 18)
-        .frame(width: 330, height: 64)
+        .padding(.leading, 24)
+        .padding(.trailing, 11)
+        .frame(width: 320, height: 64)
         .presentationCompactAdaptation(.popover)
+    }
+}
+
+private enum StrokeSizes {
+    case shape(AnnotationShape), eraser
+
+    @MainActor
+    func menu(_ choose: @escaping (Int) -> Void) -> UIMenu {
+        let (sizes, unit) = switch self {
+        case .shape: ([10, 21, 31, 47, 73], "%")
+        case .eraser: ([9, 16, 24, 34], " pt")
+        }
+        let actions = sizes.map { size in
+            UIAction(title: "\(size)\(unit)", image: sample(size)) { _ in choose(size) }
+        }
+        let row = UIMenu(options: [.displayInline, .displayAsPalette], children: actions)
+        return UIMenu(title: "Size", children: [row])
+    }
+
+    // Menus require image labels. Keep the artwork monochrome so UIKit can tint it.
+    @MainActor
+    private func sample(_ size: Int) -> UIImage {
+        let bounds = CGSize(width: 32, height: 24)
+        return UIGraphicsImageRenderer(size: bounds).image { renderer in
+            let context = renderer.cgContext
+            context.setLineCap(.round)
+            context.setLineJoin(.round)
+            switch self {
+            case .shape(let shape):
+                for stroke in shape.glyphStrokes(in: bounds, lineWidth: AnnotationShape.width(Double(size))) {
+                    context.setLineWidth(stroke.diameter)
+                    context.addLines(between: stroke.points)
+                    context.strokePath()
+                }
+            case .eraser:
+                let diameter = CGFloat(size) * 0.6
+                let offset = max(0.1, (20 - diameter) * 0.35)
+                context.setLineWidth(diameter)
+                context.move(to: CGPoint(x: 16 - offset, y: 12 - offset))
+                context.addLine(to: CGPoint(x: 16 + offset, y: 12 + offset))
+                context.strokePath()
+            }
+        }.withRenderingMode(.alwaysTemplate)
     }
 }
 
@@ -403,6 +547,7 @@ private struct PresetButton: View {
     let preset: AnnotationPreset
     let annotations: AnnotationModel
     @Binding var editingID: UUID?
+    let toolbarWidth: CGFloat
     @Environment(ShellModel.self) private var shell
 
     private var isSelected: Bool { annotations.tool == .preset(preset.id) }
@@ -410,19 +555,58 @@ private struct PresetButton: View {
         Binding(get: { editingID == preset.id }, set: { if !$0 && editingID == preset.id { editingID = nil } })
     }
 
-    var body: some View {
-        Button {
-            if !isSelected { annotations.tool = .preset(preset.id) }
-            else if preset.kind == .stamp || preset.kind == .arc {
-                if shell.dockedWidth > 0 { shell.annotationPaletteID = preset.id }
-                else { annotations.showsToolPanel.toggle() }
-            }
-            else { editingID = preset.id }
-        } label: {
-            PresetGlyph(preset: preset)
-                .frame(width: AnnotationToolbarMetrics.presetWidth, height: AnnotationToolbarMetrics.toolRowHeight)
-                .annotationToolSelection(isSelected)
+    private func chooseSize(_ value: Int) {
+        // A held preset can be inactive. Never retarget the change to the active tool.
+        guard annotations.isEditing, annotations.presets.contains(preset) else { return }
+        var edited = preset
+        switch preset.kind {
+        case .stamp: edited.stampSize = Double(value)
+        case .arc: edited.width = AnnotationShape.width(Double(value))
+        default: return
         }
+        if edited != preset { annotations.update(edited) }
+    }
+
+    private var shapeMenu: (() -> UIMenu)? {
+        guard preset.kind == .arc else { return nil }
+        return { StrokeSizes.shape(preset.shape).menu(chooseSize) }
+    }
+
+    private var offersSizes: Bool { preset.kind == .stamp || preset.kind == .arc }
+
+    private func select() {
+        if !isSelected {
+            annotations.tool = .preset(preset.id)
+        } else if offersSizes {
+            if shell.dockedWidth > 0 { shell.annotationPaletteID = preset.id }
+            else { annotations.showsToolPanel.toggle() }
+        } else {
+            editingID = preset.id
+        }
+    }
+
+    private var presetButton: some View {
+        QuickChoiceButton(offersChoices: offersSizes, action: select, sizeMenu: shapeMenu) {
+            PresetGlyph(preset: preset)
+                .scaleEffect(preset.kind == .stamp ? toolbarWidth / 1024 * preset.stampWidth / 34 : 1)
+                .frame(width: AnnotationToolbarMetrics.presetWidth, height: AnnotationToolbarMetrics.toolRowHeight)
+                .clipped()
+                .annotationToolSelection(isSelected)
+        } choices: {
+            if preset.kind == .stamp {
+                Section("Size") {
+                    Button("Extra small") { chooseSize(20) }
+                    Button("Small") { chooseSize(40) }
+                    Button("Medium") { chooseSize(60) }
+                    Button("Large") { chooseSize(80) }
+                    Button("Extra large") { chooseSize(100) }
+                }
+            }
+        }
+    }
+
+    var body: some View {
+        presetButton
         .buttonStyle(.plain)
         .accessibilityLabel(preset.kind.title)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -472,7 +656,8 @@ struct PresetGlyph: View {
                 }
             }
         case .arc:
-            ShapeGlyph(shape: preset.shape, tint: settingsTint ?? preset.shapeColour.color, lineWidth: 1.2)
+            ShapeGlyph(shape: preset.shape, tint: settingsTint ?? preset.shapeColour.color,
+                       lineWidth: 1.2, filled: preset.fillsShape)
                 .frame(width: 34, height: 22)
         case .stamp:
             StampGlyph(stamp: StampLibrary.stamp(id: preset.stamp), colour: settingsTint ?? preset.colour.color)
