@@ -1,25 +1,28 @@
 import SwiftUI
 
 struct BrushEditor: View {
+    let preset: AnnotationPreset
     let annotations: AnnotationModel
-    @State private var draft: AnnotationPreset
     @State private var confirmingDelete = false
     @Environment(\.dismiss) private var dismiss
 
-    init(preset: AnnotationPreset, annotations: AnnotationModel) {
-        self.annotations = annotations
-        _draft = State(initialValue: preset)
+    private var draft: AnnotationPreset {
+        annotations.presets.first { $0.id == preset.id } ?? preset
+    }
+
+    private var binding: Binding<AnnotationPreset> {
+        Binding(get: { draft }, set: { annotations.update($0) })
     }
 
     private var preview: some View {
         Canvas { context, size in
+            let sample = BrushSize.Preview(value: draft.brushSize, in: size)
             var path = Path()
-            path.move(to: CGPoint(x: size.width * 0.16, y: size.height * 0.5))
-            path.addCurve(
-                to: CGPoint(x: size.width * 0.84, y: size.height * 0.5),
-                control1: CGPoint(x: size.width * 0.46, y: -size.height * 0.22),
-                control2: CGPoint(x: size.width * 0.54, y: size.height * 1.22))
-            context.stroke(path, with: .color(draft.colour.color), style: StrokeStyle(lineWidth: draft.previewWidth, lineCap: .round))
+            path.move(to: sample.start)
+            path.addQuadCurve(to: sample.centre, control: sample.firstControl)
+            path.addQuadCurve(to: sample.end, control: sample.secondControl)
+            context.stroke(path, with: .color(draft.colour.color),
+                           style: StrokeStyle(lineWidth: sample.lineWidth, lineCap: .round))
         }
         .frame(height: 60)
         .background {
@@ -34,7 +37,7 @@ struct BrushEditor: View {
     private var size: some View {
         VStack(alignment: .leading, spacing: 1) {
             Text("Size")
-            PercentageSlider(title: "Brush Style", value: $draft.brushSize, id: "annotation.brush.size")
+            PercentageSlider(title: "Brush Style", value: binding.brushSize, id: "annotation.brush.size")
         }
         .frame(height: 48)
     }
@@ -73,15 +76,18 @@ struct BrushEditor: View {
             HStack {
                 Text("Colour")
                 Spacer()
-                InkColourWell(colour: $draft.colour)
+                InkColourWell(colour: binding.colour)
             }
             .frame(height: 47)
             Divider().padding(.bottom, 7)
-            InkControls(colour: $draft.colour)
+            InkControls(colour: binding.colour)
             Divider().padding(.top, 10)
-            Toggle("Overlay", isOn: $draft.overlay)
-                .frame(height: 46)
-                .disabled(draft.colour.alpha >= 1)
+            let opaque = draft.colour.alpha >= 1
+            Toggle(isOn: binding.overlay) {
+                Text("Overlay").opacity(opaque ? 0.4 : 1)
+            }
+            .frame(height: 46)
+            .disabled(opaque)
             Spacer(minLength: 0)
             actions.padding(.bottom, 10)
         }
@@ -90,7 +96,6 @@ struct BrushEditor: View {
         .tint(Theme.annotationBar.accent)
         .frame(width: 240, height: 628)
         .presentationCompactAdaptation(.popover)
-        .onChange(of: draft) { _, updated in annotations.update(updated) }
     }
 }
 

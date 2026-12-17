@@ -62,8 +62,9 @@ enum AnnotationRenderer {
         let format = UIGraphicsImageRendererFormat()
         format.scale = scale
         format.opaque = false
-        let pageSize = CGSize(width: size.width / crop.width, height: size.height / crop.height)
-        let visible = CGRect(x: crop.minX * pageSize.width, y: crop.minY * pageSize.height, width: size.width, height: size.height)
+        let paper = PageCrop.paper(in: CGRect(origin: .zero, size: size), showing: crop)
+        let pageSize = paper.size
+        let visible = CGRect(x: -paper.minX, y: -paper.minY, width: size.width, height: size.height)
         let transform = pageToView(pageSize)
         var result: UIImage?
         UITraitCollection(userInterfaceStyle: .light).performAsCurrent {
@@ -79,12 +80,14 @@ enum AnnotationRenderer {
                     context.cgContext.rotate(by: angle * .pi / 180)
                     context.cgContext.translateBy(x: -page.midX, y: -page.midY)
                 }
-                let drawn = angle == 0 ? visible : page
+                // The clip in page coordinates bounds the visible ink after rotation.
+                // Never ask PencilKit to rasterize the entire enlarged sheet.
+                let drawn = angle == 0 ? visible : context.cgContext.boundingBoxOfClipPath.intersection(page)
                 for content in contents {
                     if let image = content.image {
                         UIImage(cgImage: image).draw(in: imageRect(image, width: pageSize.width))
                     }
-                    if let drawing = content.drawing, !drawing.strokes.isEmpty {
+                    if let drawing = content.drawing, !drawing.strokes.isEmpty, !drawn.isEmpty {
                         drawing.transformed(using: transform)
                             .image(from: drawn, scale: scale)
                             .draw(in: drawn)

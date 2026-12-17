@@ -173,7 +173,7 @@ struct LayersPanel: View {
             Button { annotations.togglePDFVisibility() } label: {
                 Image(systemName: hidden ? "eye.slash" : "eye")
                     .font(.system(size: 17))
-                    .foregroundStyle(Theme.panel.annotationAccent)
+                    .foregroundStyle(Theme.panel.accent)
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(.plain)
@@ -196,7 +196,7 @@ struct LayersPanel: View {
         } label: {
             Image(systemName: "plus")
                 .font(.system(size: 21, weight: .regular))
-                .foregroundStyle(Theme.panel.annotationAccent)
+                .foregroundStyle(Theme.panel.accent)
                 .frame(maxWidth: .infinity)
                 .frame(height: 52)
                 .contentShape(Rectangle())
@@ -232,9 +232,11 @@ private struct LayerRow: View {
                     isNaming = false
                     withAnimation(Motion.editToggle) { revealedID = layer.id }
                 } label: {
-                    Image(systemName: "minus.circle.fill")
-                        .font(.system(size: 22))
-                        .foregroundStyle(.white, Theme.status.destructive)
+                    Image(systemName: "minus")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 22, height: 22)
+                        .background(Theme.status.destructive, in: Circle())
                         .frame(width: 28, height: 44)
                         .contentShape(Rectangle())
                 }
@@ -253,6 +255,7 @@ private struct LayerRow: View {
             .accessibilityAddTraits(isActive ? .isSelected : [])
             .accessibilityIdentifier("annotation.layers.row.\(layer.name)")
             nameField
+                .padding(.trailing, editing ? 15 : 0)
             if !editing { controls.padding(.leading, 4) }
         }
         .padding(.leading, LayersMetrics.leading)
@@ -345,7 +348,7 @@ private struct LayerRow: View {
                             .foregroundStyle(Theme.panel.sidebar).offset(x: 2, y: 2)
                     }
                 }
-                .foregroundStyle(enabled ? Theme.panel.annotationAccent : Theme.panel.disabledText)
+                .foregroundStyle(enabled ? Theme.panel.accent : Theme.panel.disabledText)
                 .frame(width: 44, height: 33)
                 .contentShape(Rectangle())
         }
@@ -388,9 +391,14 @@ private struct LayerThumbnail: View {
         ZStack(alignment: .top) {
             if renderer != nil {
                 Theme.page.paper
-                if let paper { Image(uiImage: paper).resizable().scaledToFit() }
+                if let paper {
+                    Image(uiImage: paper).resizable()
+                        .frame(width: imageSize.width, height: imageSize.height)
+                }
+                // Dim just the score preview. Its edits sit above the wash.
+                Theme.shadow.opacity(0.1)
             } else {
-                Checkerboard(cell: 7)
+                Checkerboard(cell: 8)
             }
             if let layer, let image = AnnotationRenderer.image(
                 of: [annotations.content(of: layer, page: page)], size: imageSize, scale: displayScale) {
@@ -400,7 +408,7 @@ private struct LayerThumbnail: View {
         .frame(width: size.width, height: size.height)
         .clipShape(RoundedRectangle(cornerRadius: isActive ? 3 : 0))
         .overlay(RoundedRectangle(cornerRadius: isActive ? 3 : 0)
-            .strokeBorder(isActive ? Theme.panel.annotationAccent : Theme.panel.thumbnailOutline, lineWidth: isActive ? 2 : 0.5))
+            .strokeBorder(isActive ? Theme.panel.accent : Theme.panel.thumbnailOutline.opacity(0.45), lineWidth: isActive ? 2 : 1))
         .task(id: page) {
             guard let renderer else { return }
             let rendered = await renderer.originalPageImage(physical: page, width: size.width * displayScale)

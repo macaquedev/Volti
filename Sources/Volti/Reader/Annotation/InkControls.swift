@@ -11,6 +11,7 @@ struct InkColourWell: UIViewControllerRepresentable {
     }
 
     func updateUIViewController(_ presenter: Presenter, context: Context) {
+        presenter.panelStyle = context.environment.panelStyle
         presenter.colour = $colour
         presenter.well.selectedColor = colour.uiColor
         presenter.well.supportsAlpha = supportsOpacity
@@ -23,6 +24,7 @@ struct InkColourWell: UIViewControllerRepresentable {
     final class Presenter: UIViewController, UIColorPickerViewControllerDelegate {
         var colour: Binding<RGBA>
         let well = UIColorWell()
+        var panelStyle = UIUserInterfaceStyle.unspecified
 
         init(colour: Binding<RGBA>) {
             self.colour = colour
@@ -49,7 +51,7 @@ struct InkColourWell: UIViewControllerRepresentable {
         @objc private func showColours() {
             guard presentedViewController == nil else { return }
             let picker = UIColorPickerViewController()
-            picker.overrideUserInterfaceStyle = Theme.panelScheme == .dark ? .dark : .light
+            picker.overrideUserInterfaceStyle = panelStyle
             picker.modalPresentationStyle = .popover
             picker.popoverPresentationController?.sourceView = well
             picker.popoverPresentationController?.sourceRect = well.bounds

@@ -1,13 +1,28 @@
 import Foundation
 import GRDB
 
+private func paper(_ id: Int64) -> AnnotationDocument {
+    AnnotationDocument(scoreID: id, sha256: "original", addedAt: Date(timeIntervalSince1970: 123.456789))
+}
+
+private func makePapers(_ db: Database, count: Int) throws {
+    try db.execute(sql: """
+        CREATE TABLE score(id INTEGER PRIMARY KEY, sha256 TEXT, addedAt DATETIME,
+                           pageCount INTEGER, deletedAt DATETIME, missingFilename TEXT)
+        """)
+    for id in 1...count {
+        try db.execute(sql: "INSERT INTO score(id, sha256, addedAt, pageCount) VALUES (?, 'original', ?, 10)",
+                       arguments: [id, Date(timeIntervalSince1970: 123.456789)])
+    }
+}
+
 func checkLayers() throws {
     let queue = try DatabaseQueue()
     var migrator = DatabaseMigrator()
     ReaderMigrations.register(in: &migrator)
     ReaderMigrations.markOrientation(in: &migrator)
     try queue.write { db in
-        try db.execute(sql: "CREATE TABLE score(id INTEGER PRIMARY KEY); INSERT INTO score VALUES (1), (2);")
+        try makePapers(db, count: 2)
     }
     try migrator.migrate(queue)
     try queue.write { db in
@@ -37,7 +52,7 @@ func checkLayers() throws {
         layers: [layer(-1, 1), layer(-2, 0)],
         drawings: [source: ink, sibling: ink], images: [source: image, sibling: image],
         marks: [text(-3, source), text(-4, sibling)])
-    let first = try store.commit(scoreID: 1, replacing: empty, with: draft)
+    let first = try store.commit(paper(1), replacing: empty, with: draft)
     let a = first.layerIDs[-1]!, b = first.layerIDs[-2]!
     precondition(a > 0 && b > 0 && a != b)
     let initial = first.snapshot
@@ -51,9 +66,85 @@ func checkLayers() throws {
     precondition(initial.marks == [text(originalID, original), text(otherID, other)])
     try queue.write { try $0.execute(sql: "INSERT INTO forScoreImportedLayer VALUES (?)", arguments: [b]) }
 
+    // A different PDF can take the same row without changing any layer.
+    let doc = paper(1)
+    for change in ["sha256 = 'replacement'", "addedAt = '2020-01-01 00:00:00.000'",
+                   "missingFilename = 'A.pdf'", "deletedAt = CURRENT_TIMESTAMP", "pageCount = 0"] {
+        try queue.write { try $0.execute(sql: "UPDATE score SET \(change) WHERE id = 1") }
+        let count = try changes()
+        do {
+            _ = try store.loadCurrent(doc)
+            preconditionFailure("Entered editing with a stale document")
+        } catch ReaderStorage.Conflict.score {}
+        do {
+            _ = try store.commit(doc, replacing: initial, with: empty)
+            preconditionFailure("Cleared another document's layer graph")
+        } catch ReaderStorage.Conflict.score {}
+        let after = try changes()
+        precondition(count == after)
+        try assertSaved(initial)
+        try queue.write {
+            try $0.execute(sql: """
+                UPDATE score SET sha256 = ?, addedAt = ?, missingFilename = NULL, deletedAt = NULL,
+                                 pageCount = 10 WHERE id = 1
+                """, arguments: [doc.sha256, doc.addedAt])
+        }
+    }
+    let checked = try store.loadCurrent(doc)
+    precondition(checked == initial)
+    print("PASS: stale PDF, reused score ID, missing, deleted and unavailable paper reject entry and commit")
+
+    let fm = FileManager.default
+    let folder = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? fm.removeItem(at: folder) }
+    let recovery = AnnotationRecovery(folder: folder)
+    func verify(_ expected: AnnotationRecovery.Match, for document: AnnotationDocument = paper(1),
+                baseline: AnnotationSnapshot) throws {
+        let result = try recovery.find(for: document, baseline: baseline)
+        precondition(result == expected)
+    }
+    let journal = UUID()
+    try verify(.none, baseline: initial)
+    var interrupted = initial
+    interrupted.marks[0].content = "🎼 crescendo"
+    interrupted.layers.append(layer(-9, 2))
+    interrupted.marks.append(text(-10, DrawingKey(layerID: -9, page: 3)))
+    interrupted.drawings[original] = image
+    interrupted.images[other] = nil
+    try recovery.preserve(interrupted, for: doc, replacing: initial, id: journal)
+    try verify(.resume(journal, interrupted), baseline: initial)
+    try verify(.conflict, baseline: empty)
+    try verify(.conflict, for: .init(scoreID: 1, sha256: "new", addedAt: doc.addedAt), baseline: initial)
+    try verify(.conflict, for: .init(scoreID: 1, sha256: doc.sha256, addedAt: Date()), baseline: initial)
+    try verify(.none, for: paper(2), baseline: initial)
+    try assertSaved(initial)
+
+    // Two failed disconnects never overwrite each other. Retrying a recovered
+    // session updates only its own journal and a successful exit consumes it.
+    let different = UUID()
+    try recovery.preserve(draft, for: doc, replacing: empty, id: different)
+    interrupted.marks[0].content = "second interruption"
+    try recovery.preserve(interrupted, for: doc, replacing: initial, id: journal)
+    try verify(.resume(journal, interrupted), baseline: initial)
+    try recovery.remove(for: doc, id: journal)
+    try verify(.conflict, baseline: initial)
+    try verify(.resume(different, draft), baseline: empty)
+    let damaged = folder.appendingPathComponent("1-00000000-0000-0000-0000-000000000000.plist")
+    try Data([0]).write(to: damaged)
+    try verify(.resume(different, draft), baseline: empty)
+    try recovery.remove(for: doc, id: different)
+    do {
+        _ = try recovery.find(for: doc, baseline: empty)
+        preconditionFailure("A damaged journal was silently ignored")
+    } catch is DecodingError {}
+    try fm.removeItem(at: damaged)
+    try verify(.none, baseline: empty)
+    try assertSaved(initial)
+    print("PASS: disconnected annotation drafts require matching identity and exact checkpoint, recover independently")
+
     // Saving an unmodified session (including an undo) must not touch SQL rows.
     let before = try changes()
-    let unchanged = try store.commit(scoreID: 1, replacing: initial, with: initial)
+    let unchanged = try store.commit(paper(1), replacing: initial, with: initial)
     let after = try changes()
     precondition(before == after && unchanged.snapshot == initial && unchanged.layerIDs.isEmpty)
 
@@ -63,18 +154,18 @@ func checkLayers() throws {
     copy.images[target] = image
     copy.marks.append(text(-5, target))
     copy.marks.reverse()
-    let copied = try store.commit(scoreID: 1, replacing: initial, with: copy).snapshot
+    let copied = try store.commit(paper(1), replacing: initial, with: copy).snapshot
     let afterCopy = try changes()
     precondition(afterCopy - after == 3, "Copy must only insert the drawing, image and new mark")
     let copyID = copied.marks[2].id!
     precondition(copyID > otherID && copied.marks == initial.marks + [text(copyID, target)])
     precondition(copied.drawings == copy.drawings && copied.images == copy.images)
     do {
-        _ = try store.commit(scoreID: 1, replacing: initial, with: empty)
+        _ = try store.commit(paper(1), replacing: initial, with: empty)
         preconditionFailure("Stale tab deleted newer annotations")
     } catch AnnotationStore.CommitError.stale {}
     try assertSaved(copied)
-    let cleared = try store.commit(scoreID: 1, replacing: copied, with: initial).snapshot
+    let cleared = try store.commit(paper(1), replacing: copied, with: initial).snapshot
     precondition(cleared == initial)
 
     // Reorder and retarget an existing layer without replacing its identity.
@@ -83,20 +174,20 @@ func checkLayers() throws {
     retargeted.layers[0].page = other.page
     retargeted.images[other] = ink
     retargeted.drawings[other] = image
-    let reordered = try store.commit(scoreID: 1, replacing: initial, with: retargeted)
+    let reordered = try store.commit(paper(1), replacing: initial, with: retargeted)
     precondition(reordered.layerIDs.isEmpty)
     retargeted.layers.reverse() // Ties in position resolve by ascending database ID.
     precondition(reordered.snapshot == retargeted)
-    let restored = try store.commit(scoreID: 1, replacing: retargeted, with: initial)
+    let restored = try store.commit(paper(1), replacing: retargeted, with: initial)
     precondition(restored.snapshot == initial)
 
     let foreignDraft = AnnotationSnapshot(layers: [layer(-1, 0, score: 2)], marks: [text(-2, source)])
-    let foreign = try store.commit(scoreID: 2, replacing: empty, with: foreignDraft).snapshot
+    let foreign = try store.commit(paper(2), replacing: empty, with: foreignDraft).snapshot
     func reject(_ edit: (inout AnnotationSnapshot) -> Void) throws {
         var bad = initial
         edit(&bad)
         do {
-            _ = try store.commit(scoreID: 1, replacing: initial, with: bad)
+            _ = try store.commit(paper(1), replacing: initial, with: bad)
             preconditionFailure("Accepted a duplicate ID or foreign reference")
         } catch AnnotationStore.CommitError.invalid {}
         try assertSaved(initial)
@@ -129,14 +220,14 @@ func checkLayers() throws {
             """)
     }
     do {
-        _ = try store.commit(scoreID: 1, replacing: initial, with: edit)
+        _ = try store.commit(paper(1), replacing: initial, with: edit)
         preconditionFailure("Expected transaction rollback")
     } catch let error as DatabaseError {
         precondition(error.message == "Injected delete failure")
     }
     try assertSaved(initial)
     try queue.write { try $0.execute(sql: "DROP TRIGGER reject_delete") }
-    let result = try store.commit(scoreID: 1, replacing: initial, with: edit)
+    let result = try store.commit(paper(1), replacing: initial, with: edit)
     let final = result.snapshot
     let destination = DrawingKey(layerID: result.layerIDs[-6]!, page: moved.page)
     precondition(final.layers.count == 2 && final.layers[1] == edit.layers[0])
@@ -147,7 +238,7 @@ func checkLayers() throws {
     try assertSaved(final)
     let imported = try queue.read { try Int64.fetchAll($0, sql: "SELECT layerID FROM forScoreImportedLayer") }
     precondition(imported == [b])
-    let deleted = try store.commit(scoreID: 1, replacing: final, with: empty)
+    let deleted = try store.commit(paper(1), replacing: final, with: empty)
     precondition(deleted.snapshot == empty)
     try assertSaved(empty)
     try assertSaved(foreign, scoreID: 2)
@@ -164,7 +255,7 @@ private func checkPDFLayers() throws {
     ReaderMigrations.register(in: &migrator)
     ReaderMigrations.markOrientation(in: &migrator)
     try queue.write { db in
-        try db.execute(sql: "CREATE TABLE score(id INTEGER PRIMARY KEY); INSERT INTO score VALUES (1), (2);")
+        try makePapers(db, count: 2)
     }
     try migrator.migrate(queue, upTo: "reader-last-half")
     try queue.write { db in
@@ -193,7 +284,7 @@ private func checkPDFLayers() throws {
     draft.layers += [pdf(-1), pdf(-2, page: 1)]
     draft.marks.append(AnnotationMark(id: -3, layerID: -1, page: 0, kind: .text, content: "Cue",
                                      x: 10, y: 20, size: 30, colour: "#000000"))
-    let saved = try store.commit(scoreID: 1, replacing: baseline, with: draft)
+    let saved = try store.commit(paper(1), replacing: baseline, with: draft)
     let id = saved.layerIDs[-1]!
     precondition(saved.snapshot.layers.map(\.id) == [id, saved.layerIDs[-2], 2, 1])
     precondition(saved.snapshot.marks.first?.layerID == id)
@@ -201,10 +292,10 @@ private func checkPDFLayers() throws {
     var edited = saved.snapshot
     edited.layers[0].isVisible = false
     edited.marks[0].content = "Pause"
-    let result = try store.commit(scoreID: 1, replacing: saved.snapshot, with: edited)
+    let result = try store.commit(paper(1), replacing: saved.snapshot, with: edited)
     precondition(result.snapshot == edited && result.snapshot.marks[0].id == markID)
     precondition(result.snapshot.layers[1].isVisible && result.snapshot.layers[2].isVisible)
-    let other = try store.commit(scoreID: 2, replacing: AnnotationSnapshot(), with: AnnotationSnapshot(layers: [pdf(-1, score: 2)]))
+    let other = try store.commit(paper(2), replacing: AnnotationSnapshot(), with: AnnotationSnapshot(layers: [pdf(-1, score: 2)]))
     precondition(other.snapshot.layers.first?.isPDFLayer == true)
 
     // Preceding edits must roll back on a duplicate, a score-wide PDF layer, or invalid page.
@@ -213,7 +304,7 @@ private func checkPDFLayers() throws {
         bad.layers[0].isVisible = true
         bad.layers.append(invalid)
         do {
-            _ = try store.commit(scoreID: 1, replacing: edited, with: bad)
+            _ = try store.commit(paper(1), replacing: edited, with: bad)
             preconditionFailure("Invalid PDF layer saved")
         } catch let error as DatabaseError {
             precondition(error.resultCode == .SQLITE_CONSTRAINT)
@@ -225,7 +316,7 @@ private func checkPDFLayers() throws {
         var bad = edited
         change(&bad)
         do {
-            _ = try store.commit(scoreID: 1, replacing: edited, with: bad)
+            _ = try store.commit(paper(1), replacing: edited, with: bad)
             preconditionFailure("Accepted PDF layer contents from another page")
         } catch AnnotationStore.CommitError.invalid {}
     }
@@ -245,7 +336,7 @@ private func checkTextBoxes() throws {
     ReaderMigrations.register(in: &migrator)
     ReaderMigrations.markOrientation(in: &migrator)
     try queue.write { db in
-        try db.execute(sql: "CREATE TABLE score(id INTEGER PRIMARY KEY); INSERT INTO score VALUES (1)")
+        try makePapers(db, count: 1)
     }
     try migrator.migrate(queue, upTo: "reader-pdf-layer")
     try queue.write { db in
@@ -263,30 +354,30 @@ private func checkTextBoxes() throws {
     var draft = before
     draft.marks.append(AnnotationMark(id: -1, layerID: 1, page: 0, kind: .text, content: "",
                                       x: 100, y: 75, size: 21, colour: "#000000", textWidth: 209))
-    let blank = try store.commit(scoreID: 1, replacing: before, with: draft).snapshot
+    let blank = try store.commit(paper(1), replacing: before, with: draft).snapshot
     precondition(blank.marks.count == 3 && blank.marks[2].content.isEmpty && blank.marks[2].textWidth == 209)
     var resized = blank
     resized.marks[2].content = "Repeat softly\n\n𝄞  C♯\n"
     resized.marks[2].textWidth = 88.75
     resized.marks[2].x += 40
-    _ = try store.commit(scoreID: 1, replacing: blank, with: resized)
+    _ = try store.commit(paper(1), replacing: blank, with: resized)
     let reopened = try store.loadCurrent(scoreID: 1)
     precondition(reopened == resized && Array(reopened.marks.prefix(2)) == before.marks)
     do {
-        _ = try store.commit(scoreID: 1, replacing: blank, with: before)
+        _ = try store.commit(paper(1), replacing: blank, with: before)
         preconditionFailure("Stale editor replaced a resized text box")
     } catch AnnotationStore.CommitError.stale {}
     for index in [1, 2] {
         var invalid = reopened
         invalid.marks[index].textWidth = index == 1 ? 100 : 0
         do {
-            _ = try store.commit(scoreID: 1, replacing: reopened, with: invalid)
+            _ = try store.commit(paper(1), replacing: reopened, with: invalid)
             preconditionFailure("Invalid box width accepted")
         } catch let error as DatabaseError {
             precondition(error.resultCode == .SQLITE_CONSTRAINT)
         }
     }
-    let restored = try store.commit(scoreID: 1, replacing: reopened, with: blank)
+    let restored = try store.commit(paper(1), replacing: reopened, with: blank)
     precondition(restored.snapshot == blank)
     print("PASS: text migration, blank and multiline boxes, resize, stale writes and stamp preservation")
 }
@@ -297,7 +388,7 @@ private func checkVisiblePage() throws {
     ReaderMigrations.register(in: &migrator)
     ReaderMigrations.markOrientation(in: &migrator)
     try queue.write { db in
-        try db.execute(sql: "CREATE TABLE score(id INTEGER PRIMARY KEY); INSERT INTO score VALUES (1), (2)")
+        try makePapers(db, count: 2)
     }
     try migrator.migrate(queue)
     try queue.write { db in
@@ -327,6 +418,10 @@ private func checkVisiblePage() throws {
     precondition(clone.layers.map(\.id) == [6] && clone.marks.map(\.content) == ["Clone"])
     let full = try store.loadCurrent(scoreID: 1)
     precondition(full.layers.count == 5 && full.images.count == 4 && full.drawings.count == 4 && full.marks.count == 4)
+    let scoped = full.layers.filter { $0.applies(to: 3) }
+    precondition(scoped.map(\.id) == [4, 3, 1, 2])
+    precondition(scoped.filter(\.isVisible) == page.layers)
+    precondition(full.layers.filter { $0.applies(to: 4) }.map(\.id) == [3, 5])
     print("PASS: thumbnail filters attachments by page, score and visibility, preserving paint order")
 }
 
@@ -336,7 +431,7 @@ private func checkScoreCopies() throws {
     ReaderMigrations.register(in: &migrator)
     ReaderMigrations.markOrientation(in: &migrator)
     try queue.write { db in
-        try db.execute(sql: "CREATE TABLE score(id INTEGER PRIMARY KEY); INSERT INTO score VALUES (1), (2), (3), (4);")
+        try makePapers(db, count: 4)
     }
     try migrator.migrate(queue)
     try queue.write { db in
@@ -359,7 +454,7 @@ private func checkScoreCopies() throws {
 
     let store = AnnotationStore(dbQueue: queue)
     let original = try store.loadCurrent(scoreID: 1)
-    try queue.write { try AnnotationRecords.copy(from: 1, to: 2, pageOffset: 0, in: $0) }
+    try queue.write { try AnnotationRecords.copy(from: 1, to: 2, destinations: .init(offset: 0), in: $0) }
     let clone = try store.loadCurrent(scoreID: 2)
     precondition(clone.layers.count == 4 && clone.marks.count == 3)
     precondition(Set(clone.layers.map(\.id)).isDisjoint(with: original.layers.map(\.id)))
@@ -374,14 +469,14 @@ private func checkScoreCopies() throws {
     edited.marks[0].content = "Clone\nonly"
     edited.drawings[DrawingKey(layerID: clone.layers[1].id!, page: 0)] = Data([9])
     edited.images[DrawingKey(layerID: clone.layers[2].id!, page: 1)] = Data([8])
-    _ = try store.commit(scoreID: 2, replacing: clone, with: edited)
+    _ = try store.commit(paper(2), replacing: clone, with: edited)
     let unchanged = try store.loadCurrent(scoreID: 1)
     precondition(unchanged == original)
 
     // Merge in reverse ID order, so the edited clone must occupy pages 0...3.
     try queue.write { db in
-        try AnnotationRecords.copy(from: 2, to: 3, pageOffset: 0, in: db)
-        try AnnotationRecords.copy(from: 1, to: 3, pageOffset: 4, in: db)
+        try AnnotationRecords.copy(from: 2, to: 3, destinations: .init(offset: 0), in: db)
+        try AnnotationRecords.copy(from: 1, to: 3, destinations: .init(offset: 4), in: db)
     }
     let merged = try store.loadCurrent(scoreID: 3)
     precondition(merged.layers.map(\.page) == [1, 5, nil, nil, 1, 1, 5, 5])
@@ -399,21 +494,21 @@ private func checkScoreCopies() throws {
     // A conflicting PDF page in the second source must undo both copies.
     do {
         try queue.write { db in
-            try AnnotationRecords.copy(from: 1, to: 4, pageOffset: 0, in: db)
-            try AnnotationRecords.copy(from: 2, to: 4, pageOffset: 0, in: db)
+            try AnnotationRecords.copy(from: 1, to: 4, destinations: .init(offset: 0), in: db)
+            try AnnotationRecords.copy(from: 2, to: 4, destinations: .init(offset: 0), in: db)
         }
         preconditionFailure("Overlapping PDF layers should abort the entire merge")
     } catch let error as DatabaseError { precondition(error.resultCode == .SQLITE_CONSTRAINT) }
     for (source, offset) in [(Int64(4), 0), (1, -1), (1, Int.max), (99, 0)] {
         do {
-            try queue.write { try AnnotationRecords.copy(from: source, to: 4, pageOffset: offset, in: $0) }
+            try queue.write { try AnnotationRecords.copy(from: source, to: 4, destinations: .init(offset: offset), in: $0) }
             preconditionFailure("Invalid copy should be rejected")
         } catch AnnotationStore.CommitError.invalid {}
     }
     do {
         try queue.write { db in
             try db.execute(sql: "INSERT INTO annotationImage VALUES (3, 2, X'FF')")
-            try AnnotationRecords.copy(from: 1, to: 4, pageOffset: 4, in: db)
+            try AnnotationRecords.copy(from: 1, to: 4, destinations: .init(offset: 4), in: db)
         }
         preconditionFailure("A PDF layer cannot have content on a different page")
     } catch AnnotationStore.CommitError.invalid {}

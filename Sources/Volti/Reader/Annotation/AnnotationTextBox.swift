@@ -17,6 +17,7 @@ final class AnnotationTextBox: UIView, UITextViewDelegate {
     private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
     private var dragOrigin: AnnotationMark?
     private var pageScale: CGFloat = 1
+    var hasPendingEdit: Bool { active || dragOrigin != nil }
     private var active = false
     private var applying = false
 
@@ -26,8 +27,9 @@ final class AnnotationTextBox: UIView, UITextViewDelegate {
         super.init(frame: .zero)
         overrideUserInterfaceStyle = Theme.annotationBarScheme == .light ? .light : .dark
         tintColor = UIColor(Theme.annotationBar.accent)
-        layer.cornerRadius = 7
-        backgroundColor = UIColor(white: 0.93, alpha: 1)
+        // The score and overlapping boxes remain visible through the editor.
+        layer.cornerRadius = 5
+        backgroundColor = UIColor.black.withAlphaComponent(0.0625)
         addGestureRecognizer(tap)
 
         text.backgroundColor = .clear
@@ -41,7 +43,7 @@ final class AnnotationTextBox: UIView, UITextViewDelegate {
 
         for handle in [move, resize] {
             handle.bounds.size = CGSize(width: 32, height: 32)
-            handle.backgroundColor = .white
+            handle.backgroundColor = UIColor.white.withAlphaComponent(0.8)
             handle.layer.cornerRadius = 16
             handle.layer.borderColor = tintColor.cgColor
             handle.layer.borderWidth = 2
@@ -120,7 +122,7 @@ final class AnnotationTextBox: UIView, UITextViewDelegate {
     func setActive(_ value: Bool) {
         active = value
         tap.isEnabled = !value
-        move.alpha = value ? 0.3 : 1
+        move.alpha = value ? 0.125 : 1
         resize.isHidden = value || !isUserInteractionEnabled
         more.isHidden = !value
         text.isUserInteractionEnabled = value
@@ -206,10 +208,10 @@ final class AnnotationTextBox: UIView, UITextViewDelegate {
     }
 
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText replacement: String) -> Bool {
-        guard UserDefaults.standard.object(forKey: "setting.annotationDoubleSpacePeriod") as? Bool == false,
-              replacement == ". ", range.length == 1, let current = textView.text,
-              let previous = Range(range, in: current), current[previous] == " " else { return true }
-        textView.text = current.replacingCharacters(in: previous, with: "  ")
+        guard textView.markedTextRange == nil, let current = textView.text,
+              let adjusted = AnnotationToolSettings.overridingPeriod(in: current, range: range, replacement: replacement)
+        else { return true }
+        textView.text = adjusted
         textView.selectedRange = NSRange(location: range.location + 2, length: 0)
         textViewDidChange(textView)
         return false

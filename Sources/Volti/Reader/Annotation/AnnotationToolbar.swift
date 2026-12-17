@@ -13,6 +13,11 @@ struct AnnotationToolbar: View {
     let annotations: AnnotationModel
     @State private var gripTranslation: CGFloat = 0
     @State private var editingPreset: UUID?
+    @AppStorage(SettingsReset.drawingPresetsKey) private var storedPresets: Data?
+    @State private var showsPresets = false
+    @Environment(ShellModel.self) private var shell
+    @Environment(\.scenePhase) private var phase
+    @Environment(TabsModel.self) private var tabs
 
     var body: some View {
         VStack(spacing: 0) {
@@ -33,6 +38,54 @@ struct AnnotationToolbar: View {
         }
         .annotationBarSurface()
         .offset(y: gripTranslation)
+        .opacity(reader.pencilActivity.exit == .never ? 1 : 0)
+        .allowsHitTesting(reader.pencilActivity.exit == .never)
+        .accessibilityHidden(reader.pencilActivity.exit != .never)
+        .onChange(of: storedPresets, initial: true) { _, _ in
+            annotations.refreshPresets()
+            if let id = editingPreset, !annotations.presets.contains(where: { $0.id == id }) {
+                editingPreset = nil
+            }
+        }
+        .onChange(of: phase) { _, phase in
+            if phase != .active { reader.pencilActivity = PencilActivity() }
+        }
+        .task(id: reader.pencilActivity) { [scheduled = reader.pencilActivity] in
+            guard let delay = scheduled.delay else { return }
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard !Task.isCancelled, tabs.active === reader, annotations.isEditing,
+                  reader.pencilActivity.claimExit(for: scheduled) else { return }
+            guard tabs.placeholderTitle == nil, reader.annotations === annotations,
+                  let window = reader.pencilSurface?.window, window.isKeyWindow,
+                  window.windowScene?.activationState == .foregroundActive,
+                  window.rootViewController?.presentedViewController == nil,
+                  phase == .active, !shell.panels.isPresented, shell.menus.overlay == nil,
+                  !showsPresets, !annotations.showsDiscardPrompt,
+                  !annotations.showsLayers, !annotations.showsToolPanel,
+                  !annotations.hiddenLayerWarning, annotations.tool != .text else { return }
+            annotations.finishEditing(saving: true)
+        }
+        .onDisappear { reader.pencilActivity = PencilActivity() }
+        .onReceive(NotificationCenter.default.publisher(for: .pencilPresetPicker)) { event in
+            if (event.object as? AnnotationModel) === annotations { showsPresets = true }
+        }
+        .popover(isPresented: $showsPresets) {
+            ScrollView(.horizontal) {
+                HStack(spacing: 0) {
+                    ForEach(annotations.presets) { preset in
+                        Button {
+                            annotations.tool = .preset(preset.id)
+                            showsPresets = false
+                        } label: {
+                            PresetGlyph(preset: preset).frame(width: 44, height: 44)
+                        }
+                        .accessibilityLabel(preset.kind.title)
+                    }
+                }
+            }
+            .frame(width: 352, height: 52)
+            .presentationCompactAdaptation(.popover)
+        }
     }
 
     private var hairline: some View {
@@ -55,7 +108,7 @@ struct AnnotationToolbar: View {
                 grip
                 barButton("xmark", label: "Cancel", identifier: "annotation.cancel") {
                     if !UserDefaults.standard.bool(forKey: AnnotationDiscardPrompt.preference),
-                       annotations.needsDiscardConfirmation() {
+                       !annotations.canCancelWithoutDiscarding {
                         annotations.showsDiscardPrompt = true
                     } else {
                         annotations.finishEditing(saving: false)
@@ -146,27 +199,47 @@ struct AnnotationToolbar: View {
             toolButton("ruler", label: "Ruler", identifier: "annotation.ruler", isSelected: annotations.isRulerActive) {
                 annotations.isRulerActive.toggle()
             }
-            LassoButton(annotations: annotations)
+            ToolOptionsButton(annotations: annotations, tool: .lasso, symbol: annotations.lassoShape.symbol,
+                              label: "Select", identifier: "annotation.lasso") { choosing in
+                LassoShapePicker(annotations: annotations, choosing: choosing)
+            }
             toolButton("character.cursor.ibeam", label: "Text", identifier: "annotation.text", isSelected: annotations.tool == .text) {
                 annotations.tool = .text
             }
-            EraserButton(annotations: annotations)
+            ToolOptionsButton(annotations: annotations, tool: .eraser, symbol: "eraser",
+                              label: "Eraser", identifier: "annotation.eraser") { _ in
+                EraserSizePopover(annotations: annotations)
+            }
             ClearLayerButton(annotations: annotations)
             divider
-            toolButton("arrow.uturn.backward", label: "Undo", identifier: "annotation.undo", isSelected: false) {
+            toolButton("arrowshape.turn.up.backward", label: "Undo", identifier: "annotation.undo", isSelected: false) {
                 annotations.undoManager?.undo()
             }
             .disabled(!annotations.canUndo)
             .frame(width: 53)
-            toolButton("arrow.uturn.forward", label: "Redo", identifier: "annotation.redo", isSelected: false) {
+            toolButton("arrowshape.turn.up.forward", label: "Redo", identifier: "annotation.redo", isSelected: false) {
                 annotations.undoManager?.redo()
             }
             .disabled(!annotations.canRedo)
             .frame(width: 53)
             divider
-            toolButton("square.3.layers.3d", label: "Layers", identifier: "annotation.layers",
+            let count = annotations.scoreLayers.count + annotations.pageLayers(annotations.editingPage).count
+            toolButton(count > 1 ? "square.3.layers.3d.top.filled" : "square.3.layers.3d",
+                       label: "Layers", identifier: "annotation.layers",
                        isSelected: annotations.showsLayers, angle: .degrees(120)) {
                 withAnimation(Motion.layersPanel) { annotations.showsLayers.toggle() }
+            }
+            .overlay {
+                if count > 1 {
+                    Text(String(count))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 11, height: 12)
+                        .minimumScaleFactor(0.6)
+                        .transformEffect(CGAffineTransform(a: 1, b: -0.55, c: 0, d: 1, tx: 0, ty: 3))
+                        .offset(x: 4, y: 2)
+                        .allowsHitTesting(false)
+                }
             }
         }
         .frame(height: AnnotationToolbarMetrics.toolRowHeight)
@@ -199,10 +272,25 @@ struct AnnotationToolbar: View {
 
 private struct ClearLayerButton: View {
     let annotations: AnnotationModel
-    @State private var confirming = false
-
     var body: some View {
-        Button { confirming = true } label: {
+        let page = annotations.editingPage
+        let selected = annotations.activeLayerID
+        let multiple = annotations.hasMultipleClearLayers
+        Menu {
+            if multiple {
+                Button("Clear Active Layer", systemImage: "xmark.square", role: .destructive) {
+                    guard annotations.isEditing, annotations.editingPage == page,
+                          annotations.activeLayerID == selected else { return }
+                    annotations.clearActiveLayer()
+                }
+            }
+            Button(multiple ? "Clear All Layers" : "Clear",
+                   systemImage: multiple ? "xmark.bin" : "xmark.square", role: .destructive) {
+                guard annotations.isEditing, annotations.editingPage == page,
+                      annotations.hasMultipleClearLayers == multiple else { return }
+                annotations.clearAllLayers()
+            }
+        } label: {
             Image(systemName: "trash")
                 .font(.system(size: 22, weight: .regular))
                 .foregroundStyle(Theme.annotationBar.accent)
@@ -210,107 +298,89 @@ private struct ClearLayerButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .tint(Theme.status.destructive)
         .accessibilityLabel("Clear layer")
         .accessibilityIdentifier("annotation.clear")
-        .confirmationDialog("Clear this layer on this page?", isPresented: $confirming, titleVisibility: .visible) {
-            Button("Clear", role: .destructive) { annotations.clearActiveLayer() }
-        }
+        .menuOrder(.fixed)
     }
 }
 
-private struct LassoButton: View {
-    let annotations: AnnotationModel
-    @State private var choosing = false
-
-    private var isSelected: Bool { annotations.tool == .lasso }
-
-    var body: some View {
-        Button {
-            if isSelected { choosing = true } else { annotations.tool = .lasso }
-        } label: {
-            Image(systemName: annotations.lassoShape.symbol)
-                .font(.system(size: 22, weight: .regular))
-                .foregroundStyle(Theme.annotationBar.accent)
-                .frame(width: AnnotationToolbarMetrics.toolWidth, height: AnnotationToolbarMetrics.toolRowHeight)
-                .background(isSelected ? Theme.annotationBar.selection : .clear)
-                .overlay(alignment: .bottom) {
-                    if isSelected {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(Theme.annotationBar.presetMenuIndicator)
-                            .padding(.bottom, 2)
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Select")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityIdentifier("annotation.lasso")
-        .popover(isPresented: $choosing) {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("Lasso")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                ForEach(LassoShape.allCases) { shape in
-                    Button {
-                        annotations.lassoShape = shape
-                        choosing = false
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: "checkmark").opacity(annotations.lassoShape == shape ? 1 : 0).frame(width: 18)
-                            Image(systemName: shape.symbol).frame(width: 24)
-                            Text(shape.title)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 16)
-                        .frame(height: 44)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("annotation.lasso.\(shape.rawValue)")
+private extension View {
+    func annotationToolSelection(_ isSelected: Bool) -> some View {
+        self
+            .background(isSelected ? Theme.annotationBar.selection : .clear)
+            .overlay(alignment: .bottom) {
+                if isSelected {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Theme.annotationBar.presetMenuIndicator)
+                        .padding(.bottom, 2)
                 }
             }
-            .frame(width: 200)
-            .presentationCompactAdaptation(.popover)
-        }
+            .contentShape(Rectangle())
     }
 }
 
-private struct EraserButton: View {
+private struct ToolOptionsButton<Options: View>: View {
     let annotations: AnnotationModel
-    @State private var editing = false
-
-    private var isSelected: Bool { annotations.tool == .eraser }
+    let tool: AnnotationTool
+    let symbol: String
+    let label: String
+    let identifier: String
+    @ViewBuilder let options: (Binding<Bool>) -> Options
+    @State private var showingOptions = false
 
     var body: some View {
+        let selected = annotations.tool == tool
         Button {
-            if isSelected { editing = true } else { annotations.tool = .eraser }
+            if selected { showingOptions = true } else { annotations.tool = tool }
         } label: {
-            Image(systemName: "eraser")
+            Image(systemName: symbol)
                 .font(.system(size: 22, weight: .regular))
                 .foregroundStyle(Theme.annotationBar.accent)
                 .frame(width: AnnotationToolbarMetrics.toolWidth, height: AnnotationToolbarMetrics.toolRowHeight)
-                .background(isSelected ? Theme.annotationBar.selection : .clear)
-                .overlay(alignment: .bottom) {
-                    if isSelected {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(Theme.annotationBar.presetMenuIndicator)
-                            .padding(.bottom, 2)
-                    }
-                }
-                .contentShape(Rectangle())
+                .annotationToolSelection(selected)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Eraser")
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityIdentifier("annotation.eraser")
-        .popover(isPresented: $editing) {
-            EraserSizePopover(annotations: annotations)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
+        .popover(isPresented: $showingOptions) { options($showingOptions) }
+    }
+}
+
+private struct LassoShapePicker: View {
+    let annotations: AnnotationModel
+    @Binding var choosing: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Lasso")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+            ForEach(LassoShape.allCases) { shape in
+                Button {
+                    annotations.lassoShape = shape
+                    choosing = false
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark").opacity(annotations.lassoShape == shape ? 1 : 0).frame(width: 18)
+                        Image(systemName: shape.symbol).frame(width: 24)
+                        Text(shape.title)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("annotation.lasso.\(shape.rawValue)")
+            }
         }
+        .frame(width: 200)
+        .presentationCompactAdaptation(.popover)
     }
 }
 
@@ -353,16 +423,7 @@ private struct PresetButton: View {
         } label: {
             PresetGlyph(preset: preset)
                 .frame(width: AnnotationToolbarMetrics.presetWidth, height: AnnotationToolbarMetrics.toolRowHeight)
-                .background(isSelected ? Theme.annotationBar.selection : .clear)
-                .overlay(alignment: .bottom) {
-                    if isSelected {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(Theme.annotationBar.presetMenuIndicator)
-                            .padding(.bottom, 2)
-                    }
-                }
-                .contentShape(Rectangle())
+                .annotationToolSelection(isSelected)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(preset.kind.title)
@@ -384,6 +445,7 @@ private struct PresetButton: View {
 
 struct PresetGlyph: View {
     let preset: AnnotationPreset
+    var settingsTint: Color? = nil
 
     var body: some View {
         switch preset.kind {
@@ -393,23 +455,29 @@ struct PresetGlyph: View {
             if weight >= 10 {
                 Circle().fill(ink).frame(width: weight, height: weight)
             } else {
+                let light = preset.colour.red > 0.9 && preset.colour.green > 0.9 && preset.colour.blue > 0.9
                 Canvas { context, size in
                     var path = Path()
                     let inset = 2 + weight / 2
                     path.move(to: CGPoint(x: inset, y: inset))
                     path.addLine(to: CGPoint(x: size.width - inset, y: size.height - inset))
-                    if preset.colour.red > 0.9 && preset.colour.green > 0.9 && preset.colour.blue > 0.9 {
+                    if light && settingsTint == nil {
                         context.stroke(path, with: .color(Theme.annotationBar.lightInkHalo), style: StrokeStyle(lineWidth: weight + 1, lineCap: .round))
                     }
                     context.stroke(path, with: .color(ink), style: StrokeStyle(lineWidth: weight, lineCap: .round))
                 }
                 .frame(width: 25, height: 25)
+                .background {
+                    if settingsTint != nil && !light {
+                        Circle().fill(Color(white: 0.6)).frame(width: 30, height: 30)
+                    }
+                }
             }
         case .arc:
-            ShapeGlyph(shape: preset.shape, tint: preset.shapeColour.color, lineWidth: 1.2)
+            ShapeGlyph(shape: preset.shape, tint: settingsTint ?? preset.shapeColour.color, lineWidth: 1.2)
                 .frame(width: 34, height: 22)
         case .stamp:
-            StampGlyph(stamp: StampLibrary.stamp(id: preset.stamp), colour: preset.colour.color)
+            StampGlyph(stamp: StampLibrary.stamp(id: preset.stamp), colour: settingsTint ?? preset.colour.color)
                 .frame(width: 34, height: 34)
         }
     }

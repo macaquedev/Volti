@@ -9,6 +9,9 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     let page: Int
     let layerID: Int64
     private let canvas = BrushCanvas()
+    // PencilKit can change the canvas before its delegate publishes to the model.
+    private var publishedDrawing = PKDrawing()
+    private lazy var pencilHover = PencilHover(model: model, canvas: canvas)
     private let imageLayer = CALayer()
     private var shownImage: CGImage?
     private let imageMask = ImageMaskLayer()
@@ -128,8 +131,8 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
             return
         }
         model.undoManager = canvas.undoManager
-        model.clearCanvas = { [weak self] in self?.replaceDrawing(PKDrawing()) }
         model.reloadLiveDrawing = { [weak self] in self?.loadDrawing() }
+        model.liveEditsAreSettled = { [weak self] in self?.liveEditsAreSettled == true }
         model.commitLiveEdits = { [weak self] in
             self?.finishInlineEdit()
             return self?.commitSelection() ?? true
@@ -165,8 +168,20 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         }
     }
 
+    private var liveEditsAreSettled: Bool {
+        let gesture = canvas.drawingGestureRecognizer.state
+        guard window != nil, model.editingPage == page, model.activeLayerID == layerID,
+              !isLoading, gesture != .began, gesture != .changed, pendingInk == nil,
+              erasePath == nil, shapePreview.path == nil, pendingPDFAction == nil,
+              dragStartOffset == nil, selection?.hasChanges != true,
+              !textBoxes.values.contains(where: { $0.hasPendingEdit }) else { return false }
+        // An unchanged lasso temporarily removes its strokes from the canvas.
+        return (selection?.originalDrawing ?? canvas.drawing) == publishedDrawing
+    }
+
     func loadDrawing() {
         setDrawingSilently(model.drawing(layerID: layerID, page: page).transformed(using: toView))
+        publishedDrawing = canvas.drawing
     }
 
     func reloadImage() {
@@ -194,6 +209,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     }
 
     func applyTool() {
+        pencilHover.hide()
         removeLassoPopup()
         guard commitSelection() else { return }
         canvas.isRulerActive = model.isRulerActive
@@ -217,7 +233,10 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
             guard let preset = model.selectedPreset else { return }
             switch preset.kind {
             case .pen, .highlighter:
-                let variable = preset.kind == .pen && UserDefaults.standard.string(forKey: SettingsKeys.variableWidth) != VariableWidth.off.rawValue
+                // PencilKit's native pen handles pressure and tilt together.
+                let variable = preset.kind == .pen
+                    && UserDefaults.standard.string(forKey: SettingsKeys.variableWidth) != VariableWidth.off.rawValue
+                    && (PencilPreferences.enabled(PencilPreferences.pressure) || PencilPreferences.enabled(PencilPreferences.tilt))
                 canvas.setBrush(color: preset.colour.uiColor, diameter: preset.width, variable: variable)
                 usesTouchLayer = false
             case .arc, .stamp:
@@ -267,6 +286,7 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
     }
 
     private func finishErasing() {
+        model.didErase(on: page, layerID: layerID)
         guard let path = erasePath else { return }
         erasePath = nil
         let edited = shownImage.flatMap { image -> CGImage? in
@@ -339,7 +359,8 @@ final class AnnotationEditorView: UIView, PKCanvasViewDelegate {
         // A failed paste can still float over an active pen. Unlike a lifted
         // original it hides no strokes, so keep edits underneath it for retry.
         if let selection, !selection.isCopy || model.tool == .lasso { return }
-        var drawing = canvasView.drawing
+        publishedDrawing = canvasView.drawing
+        var drawing = publishedDrawing
         selection?.originalDrawing = drawing
         if let pendingInk, drawing.strokes.count > pendingInk.start {
             self.pendingInk = nil

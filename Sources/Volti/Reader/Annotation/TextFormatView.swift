@@ -95,7 +95,7 @@ final class TextFormatView: UIViewController, UIPickerViewDelegate, UIPickerView
         (pickerView.bounds.width - 20) * Column.allCases[component].fraction
     }
 
-    func pickerView(_ pickerView: UIPickerView, rowHeightForComponent component: Int) -> CGFloat { 22 }
+    func pickerView(_ pickerView: UIPickerView, rowHeightForComponent component: Int) -> CGFloat { 24 }
 
     func pickerView(_ pickerView: UIPickerView, viewForRow row: Int, forComponent component: Int,
                     reusing view: UIView?) -> UIView {
@@ -119,7 +119,7 @@ final class TextFormatView: UIViewController, UIPickerViewDelegate, UIPickerView
             label.font = TextFont.font(family: family, style: style, size: points)
             label.text = String(Int(points))
         case .colour:
-            label.font = .systemFont(ofSize: 25)
+            label.font = .systemFont(ofSize: 22)
             label.textAlignment = .center
             label.textColor = colours[row].uiColor
             label.text = "●"
@@ -129,7 +129,7 @@ final class TextFormatView: UIViewController, UIPickerViewDelegate, UIPickerView
         return sample
     }
 
-    /// A 48-point sample deliberately extends past the picker's 22-point row.
+    /// A 48-point sample deliberately extends past the picker's 24-point row.
     private final class Sample: UIView {
         let label = UILabel()
 

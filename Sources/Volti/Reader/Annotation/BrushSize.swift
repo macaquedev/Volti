@@ -15,6 +15,28 @@ enum BrushSize {
         clamped((width - minimum) / step)
     }
 
+    static func previewWidth(_ value: Double) -> Double {
+        1 + clamped(value) * 0.19
+    }
+
+    // The two quadratic arcs span 140 pt. Their peaks are halfway to
+    // the control points, moving inward as the preview stroke thickens.
+    struct Preview {
+        let start, firstControl, centre, secondControl, end: CGPoint
+        let lineWidth: CGFloat
+
+        init(value: Double, in size: CGSize) {
+            lineWidth = BrushSize.previewWidth(value)
+            let x = size.width / 2, y = size.height / 2
+            let offset = y - lineWidth / 2
+            start = CGPoint(x: x - 70, y: y)
+            firstControl = CGPoint(x: x - 35, y: y - offset)
+            centre = CGPoint(x: x, y: y)
+            secondControl = CGPoint(x: x + 35, y: y + offset)
+            end = CGPoint(x: x + 70, y: y)
+        }
+    }
+
     // PencilKit pen and monoline control points include a two-point margin
     // around the radius. PKInkingTool.width is a different, tool-specific unit.
     static func pointSize(forDiameter width: CGFloat) -> CGFloat {

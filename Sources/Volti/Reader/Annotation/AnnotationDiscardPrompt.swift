@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// The iPad action sheet doesn't display SwiftUI's dialog suppression switch.
 struct AnnotationDiscardPrompt: View {
     static let preference = "annotation.discardWithoutAsking"
     let annotations: AnnotationModel
@@ -14,23 +13,19 @@ struct AnnotationDiscardPrompt: View {
                 Text("Are you sure?")
                     .font(.system(size: 16))
                     .padding(.top, 6)
-                HStack(spacing: 12) {
-                    Text("Always:").font(.system(size: 13)).foregroundStyle(.secondary)
-                    Toggle("Always", isOn: $remember)
-                        .labelsHidden()
-                        .tint(Theme.panel.accent)
-                        .accessibilityIdentifier("annotation.discard.always")
-                }
-                .frame(height: 44)
-                .offset(x: 4, y: 2)
+                RememberChoiceToggle(remember: $remember, spacing: 12, identifier: "annotation.discard.always")
+                    .frame(height: 44)
+                    .offset(x: 4, y: 2)
                 Spacer(minLength: 0)
-                action("Keep Working", id: "keep", perform: keepWorking)
+                PromptChoiceButton(title: "Keep Working", action: keepWorking)
+                    .accessibilityIdentifier("annotation.keep")
                     .keyboardShortcut(.cancelAction)
-                action("Do Not Save", id: "discard", destructive: true) {
+                PromptChoiceButton(title: "Do Not Save", destructive: true) {
                     if annotations.finishEditing(saving: false) && remember {
                         UserDefaults.standard.set(true, forKey: Self.preference)
                     }
                 }
+                .accessibilityIdentifier("annotation.discard")
             }
             .padding(16)
             .frame(width: 300, height: 248)
@@ -41,20 +36,6 @@ struct AnnotationDiscardPrompt: View {
             .accessibilityAddTraits(.isModal)
         }
         .panelSurface()
-    }
-
-    private func action(_ title: String, id: String, destructive: Bool = false,
-                        perform: @escaping () -> Void) -> some View {
-        Button(action: perform) {
-            Text(title)
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(destructive ? Theme.status.destructiveText : Theme.panel.primaryText)
-                .frame(maxWidth: .infinity)
-                .frame(height: 48)
-                .background(Theme.panel.ink.opacity(0.20), in: Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("annotation." + id)
     }
 
     private func keepWorking() { annotations.showsDiscardPrompt = false }

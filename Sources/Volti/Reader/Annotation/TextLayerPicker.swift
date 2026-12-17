@@ -34,7 +34,6 @@ struct TextLayerPicker: View {
             }
         }
         .background(.black.opacity(0.17))
-        .preferredColorScheme(Theme.panelScheme)
     }
 
     @ViewBuilder private func row(_ layer: AnnotationLayer?) -> some View {

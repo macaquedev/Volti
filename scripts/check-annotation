@@ -2,8 +2,31 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
-trap 'rm -f "$tmp/check-annotation" "$tmp/check-stamp"; rmdir "$tmp"' EXIT
-swiftc Sources/Volti/Reader/Annotation/{AnnotationTool,BrushSize,AnnotationSpace,AnnotationShape}.swift Tests/AnnotationToolChecks.swift -o "$tmp/check-annotation"
+trap 'rm -f "$tmp/check-annotation" "$tmp/check-stamp" "$tmp/check-pencil" "$tmp/check-clear" "$tmp/Clear.swift"; rmdir "$tmp"' EXIT
+swiftc -whole-module-optimization Sources/Volti/Reader/Annotation/{AnnotationTool,BrushSize,AnnotationSpace,AnnotationShape}.swift \
+    Sources/Volti/Settings/SettingsReset.swift Tests/AnnotationToolChecks.swift -o "$tmp/check-annotation"
 "$tmp/check-annotation"
-swiftc Sources/Volti/Reader/Annotation/Stamps/{CustomStamps,StampDrawing}.swift Tests/StampDrawingChecks.swift -o "$tmp/check-stamp"
+swiftc -whole-module-optimization Sources/Volti/Reader/Annotation/Stamps/{CustomStamps,StampDrawing}.swift Tests/StampDrawingChecks.swift -o "$tmp/check-stamp"
 "$tmp/check-stamp"
+swiftc -whole-module-optimization -swift-version 6 Sources/Volti/Settings/PencilPreferences.swift Tests/PencilChecks.swift -o "$tmp/check-pencil"
+"$tmp/check-pencil"
+# Test the production model without a PencilKit runtime.
+annotations=Sources/Volti/Reader/Annotation
+{
+    cat Tests/AnnotationClearChecks.swift
+    echo 'extension AnnotationLayer {'
+    sed -n '/^    var isScoreLayer:/,/^    static func renderOrder(/p' "$annotations/AnnotationRecords.swift"
+    echo '}'
+    sed -n '/^struct DrawingKey:/,/^}/p' "$annotations/AnnotationRecords.swift"
+    sed -n '/^struct LayerContent:/,/^}/p' "$annotations/AnnotationRenderer.swift"
+    echo 'extension AnnotationModel {'
+    sed -nE '
+        /^    (private )?func (orderedLayers|hasContent|marks|deleteMark|restoreMark|registerUndo|marksChanged|touch|cache|invalidateImage|storeImage|currentContents)\(/,/^    }/p
+        /^    private func decodedImage\(/,/^    }/p
+        /^    private func hasImage\(|^    var activeLayer:/p
+        /^    var hasMultipleClearLayers:/,/^    func duplicate\(_ layer:/ { /func duplicate/d; p; }
+    ' "$annotations/AnnotationModel.swift"
+    echo '}'
+} >"$tmp/Clear.swift"
+swiftc -swift-version 6 -parse-as-library "$tmp/Clear.swift" -o "$tmp/check-clear"
+"$tmp/check-clear"

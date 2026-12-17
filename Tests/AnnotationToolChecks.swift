@@ -2,10 +2,32 @@ import Foundation
 
 @main
 struct AnnotationToolChecks {
+    private static func checkDrawingReset(_ defaults: UserDefaults) {
+        let oldPen = UUID(), newPen = UUID()
+        defaults.set(Data([1, 2, 3]), forKey: "annotation.presets")
+        defaults.set(oldPen.uuidString, forKey: "setting.defaultAnnotationTool")
+        AnnotationTool.preset(oldPen).remember(in: defaults)
+        let protected = ["annotation.presets.brushScale", "annotation.eraserWidth", "annotation.barAtBottom",
+                         "setting.pencilAutoEnter", "setting.variableWidth", "setting.pencilTilt", "setting.pencilPressure",
+                         "settings.profiles", "settings.activeProfile", "restriction.deleting", "shortcuts.bindings"]
+        for key in protected { defaults.set(key, forKey: key) }
+        for _ in 0..<2 {
+            SettingsReset.drawingPresets(in: defaults)
+            precondition(defaults.object(forKey: "annotation.presets") == nil)
+            precondition(protected.allSatisfy { defaults.string(forKey: $0) == $0 })
+            precondition(defaults.string(forKey: "setting.defaultAnnotationTool") == oldPen.uuidString)
+            precondition(defaults.data(forKey: "annotation.lastTool") != nil)
+            precondition(AnnotationTool.onEntry(presets: [(newPen, "pen")], defaults: defaults) == .preset(newPen))
+        }
+        print("Drawing reset preserves independent preferences and falls back from stale preset IDs")
+    }
+
     static func main() {
         let suite = UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
+        checkDrawingReset(defaults)
+        defaults.removePersistentDomain(forName: suite)
         let pen = UUID(), stamp = UUID()
         let presets = [(pen, "pen"), (stamp, "stamp")]
         func entry() -> AnnotationTool { .onEntry(presets: presets, defaults: defaults) }
@@ -23,6 +45,63 @@ struct AnnotationToolChecks {
         defaults.set("unknown", forKey: "setting.defaultAnnotationTool")
         precondition(entry() == .preset(pen))
         print("Remembered, default, removed and unknown annotation tool checks passed")
+        defaults.removePersistentDomain(forName: suite)
+        let duplicate = UUID(), highlighter = UUID(), arc = UUID()
+        let tools = presets + [(duplicate, "pen"), (highlighter, "highlighter"), (arc, "arc")]
+        func selected() -> AnnotationTool { .onEntry(presets: tools, defaults: defaults) }
+        var options = AnnotationToolSettings(presets: tools, defaults: defaults)
+        precondition(options.defaultID == nil && options.ignored.isEmpty)
+        let families: [AnnotationToolSettings.Family: AnnotationTool] = [
+            .stamps: .preset(stamp), .shapes: .preset(arc), .lasso: .lasso, .text: .text, .erase: .eraser,
+        ]
+        precondition(families.count == AnnotationToolSettings.Family.allCases.count)
+        for family in families.keys {
+            options.ignored = [family]
+            options.save(in: defaults)
+            for (other, tool) in families {
+                tool.remember(in: defaults)
+                precondition(selected() == (family == other ? .preset(pen) : tool))
+            }
+        }
+        options.ignored = Set(families.keys)
+        options.save(in: defaults)
+        AnnotationTool.preset(highlighter).remember(in: defaults)
+        precondition(selected() == .preset(highlighter))
+        for id in [duplicate, arc, stamp, highlighter] {
+            options.defaultID = id
+            options.save(in: defaults)
+            AnnotationTool.text.remember(in: defaults)
+            precondition(AnnotationTool.onEntry(presets: tools.reversed(), defaults: defaults) == .preset(id))
+            let removed = tools.filter { $0.0 != id }
+            precondition(AnnotationTool.onEntry(presets: removed, defaults: defaults) == .preset(pen))
+            precondition(AnnotationToolSettings(presets: removed, defaults: defaults).defaultID == nil)
+        }
+        options.defaultID = nil
+        options.save(in: defaults)
+        precondition(AnnotationToolSettings(presets: tools, defaults: defaults).ignored == Set(families.keys))
+        precondition(selected() == .preset(pen))
+        AnnotationTool.preset(duplicate).remember(in: defaults)
+        precondition(selected() == .preset(duplicate))
+        defaults.set(false, forKey: "setting.rememberTool")
+        defaults.set("stamp", forKey: "setting.defaultAnnotationTool")
+        options = AnnotationToolSettings(presets: tools, defaults: defaults)
+        precondition(options.defaultID == stamp)
+        options.save(in: defaults)
+        precondition(defaults.object(forKey: "setting.rememberTool") == nil)
+        precondition(selected() == .preset(stamp))
+        print("Independent remembered families and per-preset defaults passed")
+
+        func shortcut(_ range: NSRange, _ replacement: String = ". ") -> String? {
+            AnnotationToolSettings.overridingPeriod(in: "🎵 cue ", range: range, replacement: replacement, defaults: defaults)
+        }
+        let range = NSRange(location: 6, length: 1)
+        precondition(shortcut(range) == "🎵 cue  ")
+        precondition(shortcut(range, " ") == nil)
+        precondition(shortcut(NSRange(location: 5, length: 1)) == nil)
+        precondition(shortcut(NSRange(location: 6, length: 0)) == nil)
+        defaults.set(true, forKey: AnnotationToolSettings.doubleSpaceKey)
+        precondition(shortcut(range) == nil)
+        print("Annotation text period preference and UTF-16 replacement checks passed")
         // Widths from a 2x iPad screenshot, including antialiased edge coverage.
         for (setting, pixels) in [(0.0, 1.84), (3, 3.38), (28, 16.40), (59, 32.24), (100, 53.94)] {
             precondition(abs(BrushSize.width(setting) * 2 - pixels) < 0.35)
@@ -36,7 +115,25 @@ struct AnnotationToolChecks {
         precondition(BrushSize.width(-1) == BrushSize.width(0) && BrushSize.value(for: .nan) == 0)
         precondition(BrushSize.width(200) == BrushSize.width(100))
         print("Brush widths, endpoints and all 101 dial positions passed")
+        checkBrushPreview()
         checkShapes()
+    }
+
+    private static func checkBrushPreview() {
+        // Measured from the Brush Style samples at 2x, in pixels.
+        for (setting, peak, stroke) in [(0.0, 29.5, 2.0), (3, 29, 3), (59, 24, 24), (100, 20, 40)] {
+            let sample = BrushSize.Preview(value: setting, in: CGSize(width: 206, height: 60))
+            precondition(sample.centre == CGPoint(x: 103, y: 30))
+            precondition(sample.start == CGPoint(x: 33, y: 30) && sample.end == CGPoint(x: 173, y: 30))
+            precondition(abs(sample.lineWidth * 2 - stroke) < 0.5)
+            for (control, x) in [(sample.firstControl, 68.0), (sample.secondControl, 138.0)] {
+                precondition(control.x == x)
+                let midpoint = (control.y + sample.centre.y) / 2
+                let delta = control.x < sample.centre.x ? -peak : peak
+                precondition(abs((midpoint - sample.centre.y) * 2 - delta) < 0.5)
+            }
+        }
+        print("Brush Style preview endpoints, extrema and stroke widths passed")
     }
 
     private static func checkShapes() {

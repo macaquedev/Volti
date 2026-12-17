@@ -16,6 +16,9 @@ struct AnnotationLayer: Codable, Identifiable, Hashable, FetchableRecord, Mutabl
 
     var isScoreLayer: Bool { page == nil }
 
+    /// Hidden layers still participate in Clear All, copies and editable exports.
+    func applies(to physicalPage: Int) -> Bool { isScoreLayer || page == physicalPage }
+
     /// Paint edits to the PDF first, beneath all ordinary score and page layers.
     private var renderKey: (Int, Int, Int64) {
         (isPDFLayer ? 0 : isScoreLayer ? 1 : 2, position, id ?? 0)
@@ -77,12 +80,12 @@ struct AnnotationMark: Codable, Identifiable, Hashable, FetchableRecord, Mutable
     mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }
 
-struct DrawingKey: Hashable, Sendable {
+struct DrawingKey: Codable, Hashable, Sendable {
     let layerID: Int64
     let page: Int
 }
 
-struct AnnotationSnapshot: Equatable, Sendable {
+struct AnnotationSnapshot: Codable, Equatable, Sendable {
     var layers: [AnnotationLayer] = []
     var drawings: [DrawingKey: Data] = [:]
     var images: [DrawingKey: Data] = [:]
@@ -96,6 +99,25 @@ private protocol AnnotationRow: MutablePersistableRecord, Equatable {
 extension AnnotationLayer: AnnotationRow {}
 extension AnnotationMark: AnnotationRow {}
 
+/// Pins edits to the PDF opened by the renderer. A rename is harmless, a
+/// replacement at the same row ID or a same-hash clone is a different score.
+struct AnnotationDocument: Codable, Equatable, Sendable {
+    let scoreID: Int64
+    let sha256: String
+    let addedAt: Date
+
+    init(scoreID: Int64, sha256: String, addedAt: Date) {
+        self.scoreID = scoreID
+        self.sha256 = sha256
+        // Fresh imports may still have sub-millisecond precision in memory.
+        self.addedAt = Date.fromDatabaseValue(addedAt.databaseValue) ?? addedAt
+    }
+
+    fileprivate func pages(in db: Database, range: Range<Int>? = nil) throws -> Range<Int> {
+        try ReaderStorage.pages(in: db, scoreID: scoreID, sha256: sha256, addedAt: addedAt, documentRange: range)
+    }
+}
+
 struct AnnotationStore: Sendable {
     let dbQueue: DatabaseQueue
 
@@ -108,6 +130,19 @@ struct AnnotationStore: Sendable {
             case .invalid: "These annotations contain invalid layer or mark references."
             }
         }
+    }
+
+    func load(_ document: AnnotationDocument) async throws -> AnnotationSnapshot {
+        try await dbQueue.read { try Self.checkedSnapshot($0, document) }
+    }
+
+    func loadCurrent(_ document: AnnotationDocument) throws -> AnnotationSnapshot {
+        try dbQueue.read { try Self.checkedSnapshot($0, document) }
+    }
+
+    private static func checkedSnapshot(_ db: Database, _ document: AnnotationDocument) throws -> AnnotationSnapshot {
+        _ = try document.pages(in: db)
+        return try snapshot(db, scoreID: document.scoreID)
     }
 
     func load(scoreID: Int64, visiblePage: Int? = nil) async throws -> AnnotationSnapshot {
@@ -139,15 +174,31 @@ struct AnnotationStore: Sendable {
             marks: marks)
     }
 
+    /// Read after rollback, never from the middle of a failed batch.
+    func currentPages(_ document: AnnotationDocument) throws -> ReaderStorage.Pages {
+        try dbQueue.read { db in
+            _ = try document.pages(in: db)
+            return try ReaderStorage.Pages(db, scoreID: document.scoreID)
+        }
+    }
+
     /// Compare and apply the whole session under the same write lock. Positive IDs
     /// must belong to this score. Negative IDs exist only in the editing session.
-    func commit(scoreID: Int64, replacing baseline: AnnotationSnapshot, with edited: AnnotationSnapshot)
-        throws -> (snapshot: AnnotationSnapshot, layerIDs: [Int64: Int64])
+    func commit(_ document: AnnotationDocument, replacing baseline: AnnotationSnapshot, with edited: AnnotationSnapshot,
+                markers: ReaderStorage.MarkerDraft = .init(), documentRange: Range<Int>? = nil)
+        throws -> (snapshot: AnnotationSnapshot, layerIDs: [Int64: Int64], pages: ReaderStorage.Pages?)
     {
         try dbQueue.write { db in
+            let scoreID = document.scoreID
+            guard markers.isEmpty || documentRange != nil else { throw ReaderStorage.Conflict.score }
+            let range = try document.pages(in: db, range: documentRange)
             let current = try Self.snapshot(db, scoreID: scoreID)
             guard current == baseline else { throw CommitError.stale }
-            guard current != edited else { return (current, [:]) }
+            for (marker, edit) in markers.changes {
+                try marker.apply(edit, in: db, owner: scoreID, pages: range)
+            }
+            let pages = markers.isEmpty ? nil : try ReaderStorage.Pages(db, scoreID: scoreID)
+            guard current != edited else { return (current, [:], pages) }
 
             guard edited.layers.allSatisfy({ $0.scoreID == scoreID }) else { throw CommitError.invalid }
             let layers = try Self.persist(db, current.layers, edited.layers)
@@ -172,7 +223,7 @@ struct AnnotationStore: Sendable {
             // Move surviving marks before cascading deletion of their old layers.
             try AnnotationMark.deleteAll(db, keys: marks.deleted)
             try AnnotationLayer.deleteAll(db, keys: layers.deleted)
-            return (try Self.snapshot(db, scoreID: scoreID), layers.inserted)
+            return (try Self.snapshot(db, scoreID: scoreID), layers.inserted, pages)
         }
     }
 

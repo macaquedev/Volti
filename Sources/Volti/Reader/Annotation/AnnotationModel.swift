@@ -14,7 +14,9 @@ enum LassoShape: String, CaseIterable, Identifiable {
 @MainActor
 @Observable
 final class AnnotationModel {
-    let scoreID: Int64
+    let document: AnnotationDocument
+    var scoreID: Int64 { document.scoreID }
+    @ObservationIgnored private var recoveryID: UUID?
     @ObservationIgnored private let store: AnnotationStore
 
     private(set) var layers: [AnnotationLayer] = []
@@ -33,9 +35,12 @@ final class AnnotationModel {
     // MARK: Editing session
 
     private(set) var isEditing = false
+    // Clear and completed eraser strokes prompt on Cancel even on blank
+    // paper. This belongs to the edit session, never to the saved page.
+    @ObservationIgnored private(set) var hasErased = false
     private(set) var editingPage = 0
     private(set) var activeLayerID: Int64?
-    var presets: [AnnotationPreset] { didSet { PresetLibrary.save(presets) } }
+    private(set) var presets: [AnnotationPreset]
     var tool: AnnotationTool {
         didSet {
             if oldValue != tool { showsToolPanel = false }
@@ -78,6 +83,8 @@ final class AnnotationModel {
     var canUndo = false
     var canRedo = false
 
+    @ObservationIgnored weak var markerReader: ReaderModel?
+    @ObservationIgnored private var markerDraft = ReaderStorage.MarkerDraft()
     @ObservationIgnored private var baseline: AnnotationSnapshot?
     @ObservationIgnored private var automaticLayerID: Int64?
     @ObservationIgnored private var nextDraftID: Int64 = -1
@@ -89,12 +96,12 @@ final class AnnotationModel {
     @ObservationIgnored var onSessionChange: () -> Void = {}
     @ObservationIgnored var onToolChange: () -> Void = {}
     @ObservationIgnored weak var undoManager: UndoManager?
-    @ObservationIgnored var clearCanvas: () -> Void = {}
     @ObservationIgnored var reloadLiveDrawing: () -> Void = {}
+    @ObservationIgnored var liveEditsAreSettled: () -> Bool = { false }
     @ObservationIgnored var commitLiveEdits: () -> Bool = { true }
 
-    init(scoreID: Int64, store: AnnotationStore) {
-        self.scoreID = scoreID
+    init(document: AnnotationDocument, store: AnnotationStore) {
+        self.document = document
         self.store = store
         barAtBottom = UserDefaults.standard.bool(forKey: "annotation.barAtBottom")
         let presets = PresetLibrary.load()
@@ -102,7 +109,7 @@ final class AnnotationModel {
         tool = presets.first(where: { $0.kind == .pen }).map { .preset($0.id) } ?? .eraser
         Task { [weak self] in
             do {
-                let snapshot = try await store.load(scoreID: scoreID)
+                let snapshot = try await store.load(document)
                 guard let self, baseline == nil else { return }
                 refresh(snapshot)
             } catch {
@@ -122,7 +129,17 @@ final class AnnotationModel {
     }
 
     private func restore(_ snapshot: AnnotationSnapshot) throws {
-        let decoded = try snapshot.drawings.mapValues { try PKDrawing(data: $0) }
+        // Discard and cross-window refresh often change only a few pages.
+        // A local draft may differ even when the two snapshots are identical.
+        var decoded: [DrawingKey: PKDrawing] = [:]
+        decoded.reserveCapacity(snapshot.drawings.count)
+        for (key, data) in snapshot.drawings {
+            if !unsavedDrawings.contains(key), let drawing = drawings[key], baseline?.drawings[key] == data {
+                decoded[key] = drawing
+            } else {
+                decoded[key] = try PKDrawing(data: data)
+            }
+        }
         accept(snapshot, drawings: decoded)
     }
 
@@ -132,6 +149,7 @@ final class AnnotationModel {
             invalidateImage(key)
         }
         baseline = snapshot
+        hasErased = false
         self.drawings = drawings
         layers = snapshot.layers
         imageData = snapshot.images
@@ -158,8 +176,8 @@ final class AnnotationModel {
     var pdfLayer: AnnotationLayer? { layers.first { $0.isPDFLayer && $0.page == editingPage } }
     var isEditingPDFLayer: Bool { activeLayer?.isPDFLayer == true }
 
-    private func visibleLayers(on page: Int) -> [AnnotationLayer] {
-        layers.filter { $0.isScoreLayer || $0.page == page }.sorted(by: AnnotationLayer.renderOrder)
+    private func orderedLayers(on page: Int) -> [AnnotationLayer] {
+        layers.filter { $0.applies(to: page) }.sorted(by: AnnotationLayer.renderOrder)
     }
 
     var activeLayer: AnnotationLayer? { layers.first { $0.id == activeLayerID } }
@@ -186,38 +204,82 @@ final class AnnotationModel {
             marks: marks(layerID: id, page: page).filter { includingLive || $0.kind != .text })
     }
 
-    func overlayImage(frame: PageFrame, size: CGSize, scale: CGFloat, ink: InkLayer = .everything, editorShown: Bool = true) -> UIImage? {
-        overlayImage(page: frame.physical, size: size, scale: scale, crop: frame.region, angle: frame.angle, ink: ink, editorShown: editorShown)
-    }
-
-    func overlayImage(
-        page: Int, size: CGSize, scale: CGFloat, crop: CGRect = PageCrop.full, angle: Double = 0, ink: InkLayer = .everything,
-        editorShown: Bool = true
-    ) -> UIImage? {
-        let ordered = visibleLayers(on: page)
-        let contents = ordered.filter(\.isVisible).map { layer in
+    func overlayImages(
+        frame: PageFrame, size: CGSize, scale: CGFloat, editorShown: Bool
+    ) -> (annotation: UIImage?, highlight: UIImage?) {
+        let page = frame.physical
+        let contents = orderedLayers(on: page).filter(\.isVisible).map { layer in
             let isLive = editorShown && isEditing && page == editingPage && layer.id == activeLayerID
             return content(of: layer, page: page, includingLive: !isLive)
         }
-        return AnnotationRenderer.image(of: contents, size: size, scale: scale, crop: crop, angle: angle, ink: ink)
+        func render(_ ink: InkLayer) -> UIImage? {
+            AnnotationRenderer.image(of: contents, size: size, scale: scale, crop: frame.region, angle: frame.angle, ink: ink)
+        }
+        return (render(.withoutHighlighter), render(.highlighterOnly))
     }
 
     func hasAnnotations(on page: Int) -> Bool {
-        visibleLayers(on: page).contains { layer in
-            guard let id = layer.id else { return false }
-            return hasImage(layerID: id, page: page) || !drawing(layerID: id, page: page).strokes.isEmpty
-                || !marks(layerID: id, page: page).isEmpty
+        orderedLayers(on: page).contains { hasContent($0, on: page) }
+    }
+
+    private func hasContent(_ layer: AnnotationLayer, on page: Int) -> Bool {
+        guard let id = layer.id else { return false }
+        // The caches aren't observable. Track their published revision.
+        _ = contentRevision
+        let key = DrawingKey(layerID: id, page: page)
+        return hasImage(key) || drawings[key]?.strokes.isEmpty == false
+            || marks.contains { $0.layerID == id && $0.page == page }
+    }
+
+    // Marker changes are part of Done/Cancel, separate from drawing undo.
+    var canEditMarkers: Bool {
+        isEditing && activeLayer?.isVisible == true && markerReader?.editableRange?.contains(editingPage) == true
+            && (tool != .eraser || !Restrictions.preventsDeleting)
+    }
+
+    func displayed(_ button: PageButton) -> PageButton? {
+        guard case .button(let shown) = markerDraft.displayed(.button(button)) else { return nil }
+        return shown
+    }
+
+    func displayed(_ link: PageLink) -> PageLink? {
+        guard case .link(let shown) = markerDraft.displayed(.link(link)) else { return nil }
+        return shown
+    }
+
+    @discardableResult
+    func erase(_ marker: ReaderStorage.Marker) -> Bool {
+        tool == .eraser && stage(.erase, on: marker)
+    }
+
+    @discardableResult
+    func move(_ marker: ReaderStorage.Marker, to point: CGPoint) -> Bool {
+        tool != .eraser && stage(.move(point), on: marker)
+    }
+
+    private func isCurrent(_ marker: ReaderStorage.Marker) -> Bool {
+        switch marker {
+        case .button(let button): button.page == editingPage && markerReader?.buttons.contains(button) == true
+        case .link(let link): link.fromPage == editingPage && markerReader?.links.contains(link) == true
         }
+    }
+
+    private func stage(_ edit: ReaderStorage.Marker.Edit, on marker: ReaderStorage.Marker) -> Bool {
+        guard canEditMarkers, markerDraft.stage(edit, on: marker, isCurrent: isCurrent) else { return false }
+        markerReader?.onMarkersChange()
+        return true
     }
 
     // MARK: Session
 
     func beginEditing(page: Int) {
         guard !isEditing else { return }
+        let latest: AnnotationSnapshot
         do {
-            let latest = try store.loadCurrent(scoreID: scoreID)
+            latest = try store.loadCurrent(document)
             if latest != baseline { try restore(latest) }
         } catch { report(error); return }
+        resumeDisconnectedDraft(replacing: latest)
         presets = PresetLibrary.load()
         tool = .onEntry(presets: presets.map { ($0.id, $0.kind.rawValue) })
         pencilOnly = UserDefaults.standard.bool(forKey: SettingsKeys.preventFingerDrawing)
@@ -226,22 +288,69 @@ final class AnnotationModel {
         onSessionChange()
     }
 
+    /// A background draft is independent of the last committed page.
+    func preserveDisconnectedDraft() throws {
+        guard isEditing, let baseline else { return }
+        // A pasted selection may still exist only on the live canvas. Land it
+        // in memory before journaling, without committing to the database.
+        let settled = commitLiveEdits()
+        let edited = try draft()
+        guard edited != baseline else {
+            // An unsuccessful drop reports its own error. Keep prior recovery
+            // data while the selection can still be moved and retried.
+            if settled { clearRecovery() }
+            return
+        }
+        let id = recoveryID ?? UUID()
+        try AnnotationRecovery.local.preserve(edited, for: document, replacing: baseline, id: id)
+        recoveryID = id
+    }
+
+    private func resumeDisconnectedDraft(replacing latest: AnnotationSnapshot) {
+        do {
+            switch try AnnotationRecovery.local.find(for: document, baseline: latest) {
+            case .none: return
+            case .conflict:
+                onError("An unsaved annotation draft was kept separately. It can only reopen with the original score and saved annotations.")
+            case let .resume(id, edited):
+                try restore(edited)
+                recoveryID = id
+                // The database checkpoint is still the undo/discard target. Ink
+                // changed in the draft must not be reused when restoring it.
+                baseline = latest
+                unsavedDrawings = Set(edited.drawings.keys.filter { edited.drawings[$0] != latest.drawings[$0] })
+                nextDraftID = min(nextDraftID, (layers.compactMap(\.id).min() ?? 0) - 1,
+                                  (marks.compactMap(\.id).min() ?? 0) - 1)
+                onError("Recovered unsaved annotations. Tap Done to save or Cancel to discard them.")
+            }
+        } catch { report(error) }
+    }
+
+    private func clearRecovery() {
+        guard let recoveryID else { return }
+        do {
+            try AnnotationRecovery.local.remove(for: document, id: recoveryID)
+            self.recoveryID = nil
+        } catch { report(error) }
+    }
+
     /// Finish the old page before a turn replaces its canvas. A failed save must
     /// leave the page, the live drawing and its undo stack available for retry.
     func moveEditing(to page: Int) -> Bool {
-        guard isEditing, page != editingPage else { return true }
+        guard isEditing else { return true }
+        // Split frames can replace the canvas without changing physical pages.
+        guard page != editingPage else { return commitLiveEdits() }
         guard save() else { return false }
         prepare(page: page)
         return true
     }
 
-    func needsDiscardConfirmation() -> Bool {
-        guard commitLiveEdits() else { return true }
-        do {
-            return try draft() != baseline
-        } catch {
-            return true
-        }
+    /// Check the same content as Save without landing a floating selection or
+    /// ending an edit before the user decides whether to keep working.
+    var canCancelWithoutDiscarding: Bool {
+        guard isEditing, !hasErased, recoveryID == nil, markerDraft.isEmpty, let baseline,
+              liveEditsAreSettled(), let edited = try? draft() else { return false }
+        return edited == baseline
     }
 
     @discardableResult
@@ -254,6 +363,11 @@ final class AnnotationModel {
             do {
                 if let baseline { try restore(baseline) }
             } catch { report(error); return false }
+            clearRecovery()
+            if !markerDraft.isEmpty {
+                markerDraft = .init()
+                markerReader?.onMarkersChange()
+            }
         }
         tool.remember()
         isEditing = false
@@ -273,7 +387,8 @@ final class AnnotationModel {
         guard let baseline else { return false }
         do {
             let edited = try draft()
-            let result = try store.commit(scoreID: scoreID, replacing: baseline, with: edited)
+            let result = try store.commit(document, replacing: baseline, with: edited, markers: markerDraft,
+                                          documentRange: markerDraft.isEmpty ? nil : markerReader?.editableRange)
             var savedDrawings = [DrawingKey: PKDrawing]()
             for (key, drawing) in drawings where edited.drawings[key] != nil {
                 let id = result.layerIDs[key.layerID] ?? key.layerID
@@ -281,10 +396,22 @@ final class AnnotationModel {
             }
             if let id = activeLayerID { activeLayerID = result.layerIDs[id] ?? id }
             accept(result.snapshot, drawings: savedDrawings)
+            clearRecovery()
             lastLayer[editingPage] = activeLayerID
             undoManager?.removeAllActions()
+            markerDraft = .init()
             onCommit(result.snapshot)
+            if let pages = result.pages { markerReader?.publish(pages) }
             return true
+        } catch ReaderStorage.Conflict.marker {
+            // Retain every drawing and still-current marker edit for explicit retry.
+            do {
+                let pages = try store.currentPages(document)
+                markerReader?.publish(pages)
+                markerDraft.retainCurrent(isCurrent)
+                report(ReaderStorage.Conflict.marker)
+            } catch { report(error) }
+            return false
         } catch {
             report(error)
             return false
@@ -313,8 +440,10 @@ final class AnnotationModel {
             images[key] = data
         }
         let included = layers.filter { layer in
-            guard let id = layer.id, id == automaticLayerID || (layer.isPDFLayer && id < 0 && layer.isVisible) else { return true }
-            let key = DrawingKey(layerID: id, page: editingPage)
+            // A recovered draft can reopen on a different page of the paper.
+            guard let id = layer.id, let page = layer.page,
+                  id == automaticLayerID || (layer.isPDFLayer && id < 0 && layer.isVisible) else { return true }
+            let key = DrawingKey(layerID: id, page: page)
             return ink[key] != nil || images[key] != nil || marks.contains(where: { $0.layerID == id })
         }
         return AnnotationSnapshot(layers: included, drawings: ink, images: images, marks: marks)
@@ -329,8 +458,8 @@ final class AnnotationModel {
             pageLayer = insertLayer(page: page, name: "Layer 1")
             automaticLayerID = pageLayer.id
         }
-        if let active = activeLayer, active.isScoreLayer || active.page == page { return }
-        if let id = lastLayer[page], layers.contains(where: { $0.id == id && ($0.page == page || $0.isScoreLayer) }) {
+        if let active = activeLayer, active.applies(to: page) { return }
+        if let id = lastLayer[page], layers.contains(where: { $0.id == id && $0.applies(to: page) }) {
             activeLayerID = id
         } else {
             activeLayerID = pageLayer.id
@@ -350,14 +479,6 @@ final class AnnotationModel {
         drawings[key] = drawing
         unsavedDrawings.insert(key)
         contentRevision += 1
-    }
-
-    func clearActiveLayer() {
-        guard let layerID = activeLayerID else { return }
-        clearCanvas()
-        for mark in marks(layerID: layerID, page: editingPage) { deleteMark(mark) }
-        let key = DrawingKey(layerID: layerID, page: editingPage)
-        if hasImage(key) { replaceImage(nil, key: key) }
     }
 
     // MARK: Raster images
@@ -546,7 +667,7 @@ final class AnnotationModel {
 
     private func assign(_ mark: AnnotationMark, to layerID: Int64) {
         guard let index = marks.firstIndex(where: { $0.id == mark.id }),
-              layers.contains(where: { $0.id == layerID && ($0.isScoreLayer || $0.page == mark.page) }) else { return }
+              layers.contains(where: { $0.id == layerID && $0.applies(to: mark.page) }) else { return }
         let previous = marks[index].layerID
         guard previous != layerID else { return }
         marks[index].layerID = layerID
@@ -600,9 +721,12 @@ final class AnnotationModel {
     }
 
     func addLayer(scoreWide: Bool) {
+        // A floating selection can fail to land. Keep the draft and its
+        // automatic page layer untouched until that succeeds.
+        guard commitLiveEdits() else { return }
         let page = scoreWide ? nil : editingPage
         if !scoreWide { automaticLayerID = nil }
-        select(insertLayer(page: page, name: nextName(page: page)))
+        activate(insertLayer(page: page, name: nextName(page: page)))
     }
 
     /// The PDF row owns edits to this page. The music itself remains visible.
@@ -615,6 +739,10 @@ final class AnnotationModel {
 
     func select(_ layer: AnnotationLayer) {
         guard layer.id != activeLayerID, commitLiveEdits() else { return }
+        activate(layer)
+    }
+
+    private func activate(_ layer: AnnotationLayer) {
         activeLayerID = layer.id
         onSessionChange()
         onContentChange()
@@ -690,26 +818,141 @@ final class AnnotationModel {
         return result
     }
 
+    var hasMultipleClearLayers: Bool {
+        var found = false
+        for layer in layers where layer.applies(to: editingPage) {
+            // A blank PDF overlay doesn't count as a separate layer. Include
+            // lifted or pending content that hasn't reached the model yet.
+            if layer.isPDFLayer, !hasContent(layer, on: editingPage),
+               layer.id != activeLayerID || !layer.isVisible || liveEditsAreSettled() { continue }
+            if found { return true }
+            found = true
+        }
+        return false
+    }
+
+    func didErase(on page: Int, layerID: Int64) {
+        guard isEditing, page == editingPage, layerID == activeLayerID else { return }
+        hasErased = true
+    }
+
+    func clearActiveLayer() {
+        if let activeLayer { clearLayer(activeLayer) }
+    }
+
     func clearLayer(_ layer: AnnotationLayer) {
-        guard let id = layer.id else { return }
+        clearLayers([layer])
+    }
+
+    func clearAllLayers() {
+        // The layer list includes hidden layers, PDF overlays and score layers.
+        clearLayers(orderedLayers(on: editingPage))
+    }
+
+    private func clearLayers(_ layers: [AnnotationLayer]) {
+        // A lifted selection can fail to land. Never let it reappear on Save.
         guard commitLiveEdits() else { return }
-        replaceContent(LayerContent(image: nil, drawing: nil, marks: []),
-                       at: DrawingKey(layerID: id, page: editingPage))
+        let empty = LayerContent(image: nil, drawing: nil, marks: [])
+        let changes = layers.compactMap { layer -> LayerEdit? in
+            guard let id = layer.id else { return nil }
+            return LayerEdit(key: DrawingKey(layerID: id, page: editingPage), contents: empty)
+        }
+        if !changes.isEmpty, replaceContent(changes) { hasErased = true }
+    }
+
+    private struct LayerEdit {
+        let key: DrawingKey
+        var contents: LayerContent
+        var markOffsets: [Int]?
+        var originalInk = false
+        var originalImage: Data?
+
+        var isEmpty: Bool { originalImage == nil && contents.isEmpty }
     }
 
     private func replaceContent(_ contents: LayerContent, at key: DrawingKey, undoable: Bool = true) {
-        guard layers.contains(where: { $0.id == key.layerID }) else { return }
-        if undoable {
-            guard let previous = currentContents(key) else { return }
-            registerUndo { $0.replaceContent(previous, at: key) }
+        replaceContent([LayerEdit(key: key, contents: contents)], undoable: undoable)
+    }
+
+    @discardableResult
+    private func replaceContent(_ changes: [LayerEdit], undoable: Bool = true) -> Bool {
+        // Preflight the whole page before clearing anything. Keep unedited PNG
+        // bytes so undo neither re-encodes nor pins every decoded image.
+        var previous: [LayerEdit] = []
+        for change in changes {
+            let key = change.key
+            guard key.page == editingPage, layers.contains(where: {
+                $0.id == key.layerID && $0.applies(to: key.page)
+            }) else { return false }
+            guard undoable else { continue }
+            guard var contents = currentContents(key) else {
+                onError("Couldn’t read the annotations on this page.")
+                return false
+            }
+            let data = unsavedImages.contains(key) ? nil : imageData[key]
+            if data != nil { contents.image = nil }
+            previous.append(LayerEdit(key: key, contents: contents, originalInk: !unsavedDrawings.contains(key),
+                                      originalImage: data))
         }
-        marks.removeAll { $0.layerID == key.layerID && $0.page == key.page }
-        marks.append(contentsOf: contents.marks)
-        drawings[key] = contents.drawing
-        unsavedDrawings.insert(key)
-        storeImage(contents.image, key: key)
-        if activeLayerID == key.layerID && editingPage == key.page { reloadLiveDrawing() }
+
+        var inverses: [LayerEdit] = []
+        var reload = false
+        for (index, change) in changes.enumerated() {
+            let key = change.key
+            if undoable {
+                var inverse = previous[index]
+                if inverse.isEmpty && change.isEmpty { continue }
+                // Record positions after preceding layers were removed. Undo
+                // traverses them backwards, restoring interleaved marks exactly.
+                inverse.markOffsets = marks.indices.filter {
+                    marks[$0].layerID == key.layerID && marks[$0].page == key.page
+                }
+                inverses.append(inverse)
+            }
+            apply(change)
+            if activeLayerID == key.layerID { reload = true }
+        }
+        guard !undoable || !inverses.isEmpty else { return true }
+        if reload { reloadLiveDrawing() }
+        registerLayerUndo(inverses)
         marksChanged()
+        return true
+    }
+
+    private func registerLayerUndo(_ inverses: [LayerEdit]) {
+        guard let manager = undoManager else { return }
+        // Own both ends of each per-layer group. Closing an automatic event
+        // group here leaves UndoManager unable to register the next action.
+        let automatic = manager.groupsByEvent
+        let separate = manager.groupingLevel == 0 && (inverses.count > 1 || !automatic)
+        if separate && automatic { manager.groupsByEvent = false }
+        defer { if separate && automatic { manager.groupsByEvent = true } }
+        for inverse in inverses {
+            if separate { manager.beginUndoGrouping() }
+            registerUndo { $0.replaceContent([inverse]) }
+            if separate { manager.endUndoGrouping() }
+        }
+    }
+
+    private func apply(_ change: LayerEdit) {
+        let key = change.key
+        marks.removeAll { $0.layerID == key.layerID && $0.page == key.page }
+        if let offsets = change.markOffsets {
+            for (index, mark) in zip(offsets, change.contents.marks) {
+                marks.insert(mark, at: min(index, marks.count))
+            }
+        } else {
+            marks.append(contentsOf: change.contents.marks)
+        }
+        drawings[key] = change.contents.drawing
+        if change.originalInk { unsavedDrawings.remove(key) } else { unsavedDrawings.insert(key) }
+        if let data = change.originalImage {
+            invalidateImage(key)
+            imageData[key] = data
+            unsavedImages.remove(key)
+        } else {
+            storeImage(change.contents.image, key: key)
+        }
     }
 
     func duplicate(_ layer: AnnotationLayer) {
@@ -721,7 +964,7 @@ final class AnnotationModel {
         guard let copyID = copy.id else { return }
         let target = DrawingKey(layerID: copyID, page: page)
         replaceContent(copied(content, to: target), at: target, undoable: false)
-        select(copy)
+        activate(copy)
     }
 
     func merge(_ layer: AnnotationLayer) {
@@ -779,36 +1022,70 @@ final class AnnotationModel {
 
     // MARK: Presets
 
+    /// Edits and resets from other windows share one palette. Keep this
+    /// reader's tool if possible, and refresh its canvas only when necessary.
+    func refreshPresets() {
+        applyPresets(PresetLibrary.load())
+    }
+
+    private func applyPresets(_ updated: [AnnotationPreset]) {
+        guard updated != presets else { return }
+        let previous = selectedPreset
+        presets = updated
+        guard case .preset = tool else { return }
+        if selectedPreset == nil {
+            tool = .onEntry(presets: presets.map { ($0.id, $0.kind.rawValue) })
+        } else if previous != selectedPreset {
+            onToolChange()
+        }
+    }
+
     func addPreset() -> UUID {
         let preset = AnnotationPreset.newPen()
-        presets.append(preset)
+        applyPresets(PresetLibrary.edit { $0.append(preset) })
         tool = .preset(preset.id)
         return preset.id
     }
 
     func duplicate(_ preset: AnnotationPreset) {
-        var copy = preset
-        copy.id = UUID()
-        presets.append(copy)
+        applyPresets(PresetLibrary.edit { latest in
+            guard latest.contains(preset) else { return }
+            var copy = preset
+            copy.id = UUID()
+            latest.append(copy)
+        })
     }
 
     func update(_ preset: AnnotationPreset) {
-        guard let index = presets.firstIndex(where: { $0.id == preset.id }) else { return }
-        presets[index] = preset
-        onToolChange()
+        let previous = presets.first { $0.id == preset.id }
+        applyPresets(PresetLibrary.edit { latest in
+            guard let previous, let index = latest.firstIndex(of: previous) else { return }
+            latest[index] = preset
+        })
     }
 
     /// Long-press drag in the preset row drops the dragged preset into the target's slot.
     func movePreset(_ id: UUID, onto target: UUID) {
-        guard id != target, let from = presets.firstIndex(where: { $0.id == id }),
-              let to = presets.firstIndex(where: { $0.id == target }) else { return }
-        presets.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        applyPresets(PresetLibrary.edit { latest in
+            guard id != target, let from = latest.firstIndex(where: { $0.id == id }),
+                  let to = latest.firstIndex(where: { $0.id == target }) else { return }
+            latest.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+        })
     }
 
     func remove(_ preset: AnnotationPreset) {
-        guard presets.count > 1, let index = presets.firstIndex(where: { $0.id == preset.id }) else { return }
-        presets.remove(at: index)
-        if tool == .preset(preset.id) { tool = .preset(presets[max(0, index - 1)].id) }
+        var neighbour: UUID?
+        let updated = PresetLibrary.edit { latest in
+            guard latest.count > 1, let index = latest.firstIndex(of: preset) else { return }
+            latest.remove(at: index)
+            neighbour = latest[max(0, index - 1)].id
+        }
+        if tool == .preset(preset.id), let neighbour {
+            presets = updated
+            tool = .preset(neighbour)
+        } else {
+            applyPresets(updated)
+        }
     }
 }
 

@@ -113,22 +113,26 @@ struct AnnotationPreset: Codable, Identifiable, Hashable, Sendable {
         set { width = BrushSize.width(newValue) }
     }
 
-    var previewWidth: Double { 1 + brushSize * 0.19 }
+    var previewWidth: Double { BrushSize.previewWidth(brushSize) }
 
     static func newPen() -> Self {
         AnnotationPreset(kind: .pen, colour: RGBA(red: 0.75, green: 0, blue: 0), width: BrushSize.width(3))
     }
 
-    static let defaults: [AnnotationPreset] = [
-        AnnotationPreset(kind: .stamp, colour: .black, width: 40, stamp: StampLibrary.defaultID),
-        AnnotationPreset(kind: .arc, colour: .black, width: AnnotationShape.defaultWidth),
-        AnnotationPreset(kind: .pen, colour: .red, width: BrushSize.width(3)),
-        AnnotationPreset(kind: .pen, colour: .blue, width: BrushSize.width(3)),
-        AnnotationPreset(kind: .pen, colour: .black, width: BrushSize.width(3)),
-        AnnotationPreset(kind: .pen, colour: .black, width: BrushSize.width(28)),
-        AnnotationPreset(kind: .pen, colour: .white, width: BrushSize.width(28)),
-        AnnotationPreset(kind: .highlighter, colour: .yellow, width: BrushSize.width(59), overlay: true),
-    ]
+    // Each seed needs new identities so an editor in another window can't
+    // apply an edit or deletion from before a reset to the restored palette.
+    static func defaults() -> [AnnotationPreset] {
+        [
+            AnnotationPreset(kind: .stamp, colour: .black, width: 40, stamp: StampLibrary.defaultID),
+            AnnotationPreset(kind: .arc, colour: .black, width: AnnotationShape.defaultWidth),
+            AnnotationPreset(kind: .pen, colour: .red, width: BrushSize.width(3)),
+            AnnotationPreset(kind: .pen, colour: .blue, width: BrushSize.width(3)),
+            AnnotationPreset(kind: .pen, colour: .black, width: BrushSize.width(3)),
+            AnnotationPreset(kind: .pen, colour: .black, width: BrushSize.width(28)),
+            AnnotationPreset(kind: .pen, colour: .white, width: BrushSize.width(28)),
+            AnnotationPreset(kind: .highlighter, colour: .yellow, width: BrushSize.width(59), overlay: true),
+        ]
+    }
 }
 
 extension AnnotationPreset {
@@ -153,22 +157,37 @@ extension AnnotationPreset {
 
 @MainActor
 enum PresetLibrary {
-    private static let key = "annotation.presets"
+    private static let key = SettingsReset.drawingPresetsKey
     private static let stampDefaultKey = "annotation.presets.halfNoteStampDefault"
     private static let shapeKey = "annotation.presets.shapeScale"
     private static let brushKey = "annotation.presets.brushScale"
 
+    // A continuous slider changes at frame rate. Compare the encoded data
+    // with defaults to avoid decoding the palette on every movement.
+    private static var cache: (data: Data, presets: [AnnotationPreset])?
+
+    static func edit(_ change: (inout [AnnotationPreset]) -> Void) -> [AnnotationPreset] {
+        let original = load()
+        var updated = original
+        change(&updated)
+        if updated != original { save(updated) }
+        return updated
+    }
+
     static func load() -> [AnnotationPreset] {
-        guard let data = UserDefaults.standard.data(forKey: key),
+        let stored = UserDefaults.standard.data(forKey: key)
+        if let cache, stored == cache.data { return cache.presets }
+        guard let data = stored,
               let presets = try? JSONDecoder().decode([AnnotationPreset].self, from: data), !presets.isEmpty
         else {
-            let presets = AnnotationPreset.defaults
+            let presets = AnnotationPreset.defaults()
             save(presets)
             UserDefaults.standard.set(true, forKey: shapeKey)
             UserDefaults.standard.set(true, forKey: brushKey)
             UserDefaults.standard.set(true, forKey: stampDefaultKey)
             return presets
         }
+        cache = (data, presets)
         var updated = migratingBrushes(migratingOldStampDefault(presets))
         // Width 2 was the original shape default and is also a valid new
         // slider choice. Upgrade it only once, retaining colours and IDs.
@@ -191,7 +210,7 @@ enum PresetLibrary {
             (RGBA(red: 0.86, green: 0.1, blue: 0.1), 1.5), (RGBA(red: 0.1, green: 0.2, blue: 0.85), 1.5),
             (.black, 1.5), (.black, 6), (.white, 14), (.yellow, 16),
         ]
-        let defaults = AnnotationPreset.defaults
+        let defaults = AnnotationPreset.defaults()
         guard presets.count == defaults.count else { return presets }
         let start = defaults.count - original.count
         for (index, pair) in original.enumerated() {
@@ -222,7 +241,9 @@ enum PresetLibrary {
         return presets
     }
 
-    static func save(_ presets: [AnnotationPreset]) {
-        if let data = try? JSONEncoder().encode(presets) { UserDefaults.standard.set(data, forKey: key) }
+    private static func save(_ presets: [AnnotationPreset]) {
+        guard let data = try? JSONEncoder().encode(presets) else { return }
+        cache = (data, presets)
+        UserDefaults.standard.set(data, forKey: key)
     }
 }
