@@ -242,7 +242,7 @@ struct MIDIPane: View {
         .background {
             if segment == .presets {
                 PanelPrompt(isPresented: $adding, title: "New Preset", action: "Blank Preset",
-                            style: .actionSheet, centerInWindow: true,
+                            style: .actionSheet, anchor: .window,
                             alternative: .init(title: "Use Current Commands") { _ in
                                 useCurrent = true
                                 naming = true
@@ -340,7 +340,7 @@ struct MIDIPane: View {
             PanelPrompt(isPresented: Binding(
                 get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }
             ), title: "Delete “\(target?.name ?? "")”", message: "Are you sure?",
-                        action: "Delete", destructive: true, style: .actionSheet, centerInWindow: true,
+                        action: "Delete", destructive: true, style: .actionSheet, anchor: .window,
                         // The popover hides UIKit’s cancel action but still uses it for outside taps.
                         alternative: sizeClass == .regular ? .init(title: "Cancel") { _ in } : nil) { _ in
                 guard let updated = target?.removing(from: presets) else { return }

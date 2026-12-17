@@ -646,6 +646,7 @@ enum MetadataChecks {
         checkBookmarkMenu(score)
         checkCategoryRows(score)
         checkFilteredSections(score)
+        checkScoreSorts(score)
         checkLiveInput(score)
         let editor = MetadataEditor(scores: [score], library: LibraryModel())
         precondition(editor.values.key == "B♭m" && editor.updatedScores() == [score])
@@ -797,6 +798,58 @@ enum MetadataChecks {
         }
         editor.focus(nil)
         print("PASS: live Info formatting, UTF-16 selections, Tab and Shift-Tab transitions, spaces, correction and clearing")
+    }
+
+    private static func checkScoreSorts(_ sample: Score) {
+        precondition(ScoreSort.allCases == [.title, .newest, .reference, .rating, .difficulty, .key, .tempo, .duration])
+        func row(_ id: Int64, _ title: String, _ reference: String?, _ rating: Int, _ difficulty: Int,
+                 _ key: String?, _ tempo: Int?, _ seconds: Int?) -> Score {
+            var score = sample
+            score.id = id
+            score.title = title
+            score.addedAt = Date(timeIntervalSince1970: Double(id))
+            score.reference = reference
+            score.rating = rating
+            score.difficulty = difficulty
+            score.musicalKey = key
+            score.tempo = tempo
+            score.durationSeconds = seconds
+            return score
+        }
+        // Input is in title order. Newest first would reverse each tied pair.
+        let a = row(1, "A", nil, 0, 0, nil, nil, nil)
+        let b = row(2, "B", "10", 3, 1, "D♯", 90, 120)
+        let c = row(3, "C", "2", 2, 2, "Bm", 60, 180)
+        let d = row(4, "D", "Demo", 3, 3, "D♭", 90, 30)
+        let e = row(5, "E", "Demo", 4, 1, "C♯", 120, 30)
+        let empty = ScoreSort.available(in: [a])
+        precondition(ScoreSort.title.choices(in: empty) == [.title, .newest, .tempo])
+        precondition(ScoreSort.reference.choices(in: empty) == [.title, .newest, .reference, .tempo])
+        precondition(ScoreSort.available(in: [a, b]) == Set(ScoreSort.allCases))
+        precondition(ScoreSort.rating.sections(for: [a], score: { $0 }).isEmpty)
+        precondition(ScoreSort.rating.sections(for: [b], score: { $0 }).map(\.letter) == ["★★★"])
+        func check(_ sort: ScoreSort, _ expected: [Score], _ labels: [String]) {
+            let list = ScoreListDerived.make(scores: [a, b, c, d, e], sort: sort, recentOnly: false,
+                                             query: "", filter: ScoreFilter(), groupsByLetter: true, ignoreArticles: false)
+            precondition(list.visible == expected, sort.title)
+            precondition(list.sections.map(\.letter) == labels, sort.title)
+            if !labels.isEmpty { precondition(list.sections.flatMap(\.rows) == expected, sort.title) }
+        }
+        check(.title, [a, b, c, d, e], ["A", "B", "C", "D", "E"])
+        check(.newest, [e, d, c, b, a], [])
+        precondition(ScoreSort.rating.sectionHeading(for: nil) == "×")
+        precondition(ScoreSort.tempo.sectionHeading(for: nil) == nil)
+        check(.reference, [c, b, d, e, a], ["#", "D", "×"])
+        check(.rating, [e, b, d, c, a], ["★★★★", "★★★", "★★", "×"])
+        check(.difficulty, [d, c, b, e, a], ["●●●", "●●", "●", "×"])
+        check(.key, [e, d, b, c, a], ["C♯", "D♭", "D♯", "B m", "×"])
+        check(.tempo, [c, b, d, e, a], [])
+        check(.duration, [d, e, b, c, a], [])
+
+        // Individual occurrences must survive projection, including repeats and placeholders.
+        let occurrences: [Score?] = [d, a, nil, b, c, d, nil]
+        let order = ScoreSort.tempo.ordered(Array(occurrences.indices), score: { occurrences[$0] })
+        precondition(order == [4, 0, 3, 5, 1, 2, 6])
     }
 
     private static func checkFilteredSections(_ sample: Score) {

@@ -7,6 +7,9 @@ src=Sources/Volti
     echo 'import Observation'
     sed -n '/^enum SettingsKeys {/,/^}/p' "$src/Settings/SettingsPages.swift"
     sed 's/SortKey/ReferenceSortKey/g' "$src/Library/SortKey.swift"
+    cat "$src/Storage/MusicalKey.swift" "$src/Menus/Common/MenuSection.swift"
+    sed -n '/^enum ScoreSort:/,/^}/p' "$src/Settings/ViewingEnums.swift"
+    sed -n '/^extension ScoreSort {/,/^}/p' "$src/Menus/Scores/ScoreListDerived.swift"
     # Keep the bookmark payload and seek label logic, omitting GRDB conformance.
     sed -n '/^struct PageBookmark:/,/^    mutating func didInsert/{ /mutating func didInsert/!p; }' \
         "$src/Collections/Setlist.swift" | sed 's/, FetchableRecord, MutablePersistableRecord//'

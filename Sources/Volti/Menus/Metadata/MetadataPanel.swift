@@ -52,7 +52,7 @@ struct MetadataPanel: View {
                         PanelPrompt(isPresented: Binding(
                             get: { pendingOpen != nil }, set: { if !$0 { pendingOpen = nil } }
                         ), title: "Unsaved Changes", action: "Save And Continue",
-                                    style: .actionSheet, centerInWindow: true, enabled: !Restrictions.preventsMetadataEditing,
+                                    style: .actionSheet, anchor: .window, enabled: !Restrictions.preventsMetadataEditing,
                                     alternative: .init(title: "Do Not Save", destructive: true) { _ in
                                         if let target { open(editor.scores.first, in: target) }
                                     }) { _ in
@@ -84,7 +84,7 @@ struct MetadataPanel: View {
             PanelPrompt(isPresented: Binding(
                 get: { fetched != nil }, set: { if !$0 { fetched = nil } }
             ), title: info?.confirmation ?? "",
-                        action: "Fetch", destructive: true, style: .actionSheet, centerInWindow: true) { _ in
+                        action: "Fetch", destructive: true, style: .actionSheet, anchor: .window) { _ in
                 info?.apply(to: &editor.values)
             }
         }

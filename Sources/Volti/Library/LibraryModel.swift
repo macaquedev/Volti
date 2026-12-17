@@ -9,6 +9,7 @@ final class LibraryModel {
     @ObservationIgnored private var titleLocale = Locale.current
     private(set) var ignoreArticles = SortKey.ignoreArticles
     private(set) var scoresByTitle: [Score] = []
+    private(set) var scoreSorts = ScoreSort.available(in: [])
     private(set) var scoresByID: [Int64: Score] = [:]
     private(set) var ignoreSetlistArticles = SortKey.preference(SettingsKeys.ignoreSetlistArticles)
     private(set) var ignoreCategoryArticles = SortKey.preference(SettingsKeys.ignoreCategoryArticles)
@@ -215,6 +216,8 @@ final class LibraryModel {
     }
 
     private func rebuildDerived(previous: [Score]) {
+        let sorts = ScoreSort.available(in: scores)
+        if scoreSorts != sorts { scoreSorts = sorts }
         // A page turn changes the rows, not their order. Equal sort keys retain
         // fetch order, so require the same ID sequence and unique non-nil IDs.
         if scoresByID.count == visibleEntries.count, titleLocale == Locale.current,

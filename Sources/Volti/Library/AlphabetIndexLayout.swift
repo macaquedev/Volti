@@ -3,6 +3,10 @@ import Foundation
 /// Keep the endpoints readable in a compact picker while every intervening
 /// section remains reachable by dragging through the dots.
 struct AlphabetIndexLayout {
+    static func isVisible(sectionCount: Int, dots: Bool, searching: Bool) -> Bool {
+        dots ? sectionCount > 1 : !searching && sectionCount > 5
+    }
+
     let letters: [String]
     let count: Int
     private let leading: Int
@@ -15,7 +19,8 @@ struct AlphabetIndexLayout {
         count = letters.count <= limit + leading ? letters.count : leading + limit - (limit.isMultiple(of: 2) ? 1 : 0)
     }
 
-    func label(at slot: Int) -> String {
+    func label(at slot: Int, dots: Bool = false) -> String {
+        if dots { return letters[slot] == "×" ? "×" : "•" }
         if count == letters.count { return letters[slot] }
         if slot >= leading && (slot - leading).isMultiple(of: 2) == false { return "•" }
         return letter(at: CGFloat(slot) + 0.5) ?? ""

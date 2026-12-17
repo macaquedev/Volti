@@ -2,6 +2,10 @@ import SwiftUI
 
 /// UIKit lets the panel use its own appearance and reject invalid keystrokes before they appear.
 struct PanelPrompt: UIViewControllerRepresentable {
+    enum Anchor {
+        case control, window, controlColumn
+    }
+
     struct Alternative {
         let title: String
         var destructive = false
@@ -15,7 +19,7 @@ struct PanelPrompt: UIViewControllerRepresentable {
     let action: String
     var destructive = false
     var style: UIAlertController.Style = .alert
-    var centerInWindow = false
+    var anchor: Anchor = .control
     var keyboard: UIKeyboardType = .default
     var allowedCharacters: CharacterSet?
     var configureField: ((UITextField) -> Void)?
@@ -31,9 +35,16 @@ struct PanelPrompt: UIViewControllerRepresentable {
         guard isPresented, presenter.presentedViewController == nil else { return }
         let alert = UIAlertController(title: title, message: message, preferredStyle: style)
         if let popover = alert.popoverPresentationController {
-            let anchor: UIView = centerInWindow ? (presenter.view.window ?? presenter.view) : presenter.view
-            popover.sourceView = anchor
-            popover.sourceRect = anchor.bounds
+            let control: UIView = presenter.view
+            let view: UIView = anchor == .control ? control : (control.window ?? control)
+            var rect = view.bounds
+            if anchor == .controlColumn {
+                let column = control.convert(control.bounds, to: view)
+                rect.origin.x = column.minX
+                rect.size.width = column.width
+            }
+            popover.sourceView = view
+            popover.sourceRect = rect
             popover.permittedArrowDirections = []
         }
         alert.overrideUserInterfaceStyle = context.environment.panelStyle

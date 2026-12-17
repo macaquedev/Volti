@@ -37,6 +37,7 @@ private enum PickerGroup: Hashable {
 
 /// The score picker: a titled, indexed, sortable score list; tapping a row adds that score.
 struct ScorePickerPane: View {
+    @Environment(LibraryModel.self) private var library
     let setlistID: Int64?
     let added: Set<Int64>
     let onAdd: ([Score]) -> Void
@@ -67,7 +68,7 @@ struct ScorePickerPane: View {
                 // PanelPrompt clears its presentation binding before invoking submit.
                 let request = addAllRequest
                 PanelPrompt(isPresented: $askingAddAll, title: "Add All", message: "Are you sure?",
-                            action: "Add All", destructive: true, style: .actionSheet) { _ in
+                            action: "Add All", destructive: true, style: .actionSheet, anchor: .controlColumn) { _ in
                     guard let scores, let request, request == addAllRequest else { return }
                     addAllRequest = nil
                     onAdd(scores)
@@ -93,7 +94,7 @@ struct ScorePickerPane: View {
                     Menu {
                         Section("Sorting") {
                             Picker("Sorting", selection: $sort) {
-                                ForEach(ScoreSort.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                                ForEach(sort.choices(in: library.scoreSorts)) { Label($0.title, systemImage: $0.symbol).tag($0) }
                             }
                         }
                     } label: { PickerCapsuleIcon(symbol: "ellipsis.circle") }
@@ -248,7 +249,7 @@ struct ScorePickerList<TopBar: View>: View {
                 .darkPanelList()
                 .revealsFindOnPull($findRevealed)
                 .overlay {
-                    if !showsGroupList, !derived.sections.isEmpty, query.isEmpty,
+                    if !showsGroupList, AlphabetIndexLayout.isVisible(sectionCount: derived.sections.count, dots: sort.usesDots, searching: !query.isEmpty),
                        !context.isLibrary || (settings.showIndexStrip && segment != .recent) {
                         indexStrip(proxy)
                     }
@@ -274,14 +275,14 @@ struct ScorePickerList<TopBar: View>: View {
 
     /// forScore centres the strip a little below the middle of the pane, with roomy letters.
     private func indexStrip(_ proxy: ScrollViewProxy) -> some View {
-        let letterHeight: CGFloat = 24
+        let letterHeight: CGFloat = sort.usesDots ? 19 : 24
         let total = letterHeight * CGFloat(derived.sections.count)
         return GeometryReader { geometry in
             // The insert card leaves room above and below for the two floating controls.
             let available = min(368, max(0, geometry.size.height - 120))
             AlphabetIndexStrip(
                 letters: derived.sections.map(\.letter), letterHeight: context.isLibrary ? 23 : letterHeight,
-                fontSize: context.isLibrary ? 11 : 13, abbreviates: context.isLibrary
+                fontSize: context.isLibrary ? 11 : 13, abbreviates: context.isLibrary, dots: sort.usesDots
             ) { proxy.scrollTo($0, anchor: .top) }
             .frame(height: context.isLibrary ? available : total)
             .position(x: geometry.size.width - (context.isLibrary ? 8 : 15),

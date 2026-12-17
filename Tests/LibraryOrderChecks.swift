@@ -1,5 +1,5 @@
 // Synthetic rows allow missing and duplicate IDs that a primary key normally excludes.
-struct Score: Equatable {
+struct Score: Equatable, Identifiable {
     var id: Int64?
     var title: String
     var sha256 = "original"
@@ -9,6 +9,11 @@ struct Score: Equatable {
     var composer = ""
     var lastOpenedAt: Date?
     var tempo: Int?
+    var durationSeconds: Int?
+    var reference: String?
+    var rating = 0
+    var difficulty = 0
+    var musicalKey: String?
     var bookmarkID: Int64?
     var parentScoreID: Int64?
     var isItemBookmark = false
@@ -40,6 +45,9 @@ enum SortKey {
     static var ignoreArticles = true
     static var settings: [String: Bool] = [:]
     static var setlistSorts = 0
+    nonisolated static func sectionLetter(_ title: String, ignoreArticles: Bool) -> String {
+        ReferenceSortKey.sectionLetter(title, ignoreArticles: ignoreArticles)
+    }
     static func preference(_ key: String) -> Bool { settings[key] ?? true }
     static func ordered<T>(_ items: [T], ignoreArticles: Bool, by name: (T) -> String) -> [T] {
         if T.self == Setlist.self { setlistSorts += 1 }
@@ -307,14 +315,50 @@ extension LibraryModel {
         precondition(flatSetlists(for: .manual, matching: " night ").isEmpty)
     }
 
+    func checkSetlistMetadataOrder() {
+        precondition(SetlistItemSort.allCases.map(\.title) == [
+            "Manual", "Title", "Fresh", "Shuffle", "Reference", "Rating", "Difficulty", "Key", "Tempo", "Duration"
+        ])
+        precondition(SetlistItemSort.manual.choices(in: ScoreSort.available(in: []))
+            == [.manual, .title, .fresh, .shuffle, .metadata(.tempo)])
+        updateIndexes([
+            Score(id: 1, title: "J", tempo: 80, durationSeconds: 20, reference: "Volume 2",
+                  rating: 2, difficulty: 3, musicalKey: "Dm"),
+            Score(id: 2, title: "Mark", rating: 4),
+            Score(id: 3, title: "Music", tempo: 80, durationSeconds: 20, reference: "Volume 10",
+                  rating: 4, difficulty: 1, musicalKey: "C"),
+            Score(id: 4, title: "Edited", tempo: 120, durationSeconds: 10, reference: "Volume 2",
+                  rating: 4, difficulty: 1, musicalKey: "D minor")
+        ])
+        let input: [Int64?] = [1, nil, 1, 2, 3, 4, 1]
+        let rows = input.enumerated().map { index, id in
+            DraftItem(SetlistItem(setlistID: 1, scoreID: id, placeholder: id == nil ? "Cue" : nil, position: index))
+        }
+        func check(_ sort: SetlistItemSort, _ positions: [Int], _ headings: [String] = []) {
+            let result = sort.arrange(rows, library: self, seed: 0, scoreID: \.scoreID,
+                                      placeholder: \.placeholderTitle, identity: { $0.id.hashValue })
+            precondition(result.rows == positions.map { rows[$0] })
+            precondition(result.sections.map(\.letter) == headings)
+            if !headings.isEmpty { precondition(result.sections.flatMap(\.rows) == result.rows) }
+        }
+        check(.manual, Array(input.indices))
+        check(.title, [1, 5, 0, 2, 6, 3, 4], ["C", "E", "J", "M"])
+        check(.metadata(.reference), [5, 0, 2, 6, 4, 3, 1], ["V", "×"])
+        check(.metadata(.rating), [5, 3, 4, 0, 2, 6, 1], ["★★★★", "★★", "×"])
+        check(.metadata(.difficulty), [0, 2, 6, 5, 4, 3, 1], ["●●●", "●", "×"])
+        check(.metadata(.key), [4, 5, 0, 2, 6, 3, 1], ["C", "D m", "×"])
+        check(.metadata(.tempo), [0, 2, 4, 6, 5, 1, 3])
+        check(.metadata(.duration), [5, 0, 2, 4, 6, 1, 3])
+    }
+
     func checkIndependentOrders() {
         updateIndexes([Score(id: 1, title: "The Aria", lastOpenedAt: .now), Score(id: 2, title: "Bass")])
         setlists = [Setlist(id: 1, title: "The Aria"), Setlist(id: 2, title: "Bass"), Setlist(id: 3, title: "A Trio", parentID: 1)]
         setlistItems = [SetlistItem(setlistID: 1, scoreID: 2), SetlistItem(setlistID: 1, scoreID: nil, placeholder: "A Cue"),
                         SetlistItem(setlistID: 1, scoreID: 1), SetlistItem(setlistID: 1, scoreID: 2)]
         func titles() -> [Int64?] {
-            SetlistItemSort.title.ordered(setlistItems, library: self, seed: 0, scoreID: \.scoreID,
-                                          placeholder: \.placeholder, identity: { _ in 0 }).map(\.scoreID)
+            SetlistItemSort.title.arrange(setlistItems.map(DraftItem.init), library: self, seed: 0, scoreID: \.scoreID,
+                                          placeholder: \.placeholderTitle, identity: { _ in 0 }).rows.map(\.scoreID)
         }
         let calls = SortKey.calls, lists = SortKey.setlistSorts
         precondition(titles() == [1, 2, 2, nil])
@@ -390,6 +434,7 @@ LibraryModel().checkBookmarkEntries()
 LibraryModel().checkButtonItems()
 LibraryModel().checkSetlistItems()
 LibraryModel().checkFlatSetlists()
+LibraryModel().checkSetlistMetadataOrder()
 LibraryModel().checkIndependentOrders()
 LibraryModel().checkOrder()
 print("Passed live score payloads, stable ties, preference and locale invalidation, structural and ambiguous IDs")

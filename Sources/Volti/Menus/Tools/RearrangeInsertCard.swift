@@ -149,7 +149,7 @@ struct TemplateScorePicker: View {
     private func options(for scores: [Score]) -> some View {
         Menu {
             Section("Sorting") {
-                ForEach(ScoreSort.allCases) { choice in
+                ForEach(sort.choices(in: library.scoreSorts)) { choice in
                     MenuChoice(title: choice.title, symbol: choice.symbol, value: choice, selection: $sort)
                 }
             }

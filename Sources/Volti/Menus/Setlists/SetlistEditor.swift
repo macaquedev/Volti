@@ -7,6 +7,7 @@ struct SetlistEditor: View {
     let replacingItemID: Int64?
     @Environment(AppModel.self) private var app
     @Environment(LibraryModel.self) private var library
+    @Environment(ViewingSettings.self) private var settings
     @Environment(TabsModel.self) private var tabs
     @Environment(\.dismiss) private var dismiss
     @State private var askingPlaceholder = false
@@ -22,8 +23,8 @@ struct SetlistEditor: View {
 
     private var hasChanges: Bool { draft != original }
 
-    private var shownItems: [DraftItem] {
-        sort.ordered(draft, library: library, seed: shuffleSeed,
+    private var shownItems: SetlistItemSort.Order<DraftItem> {
+        sort.arrange(draft, library: library, seed: shuffleSeed,
                      scoreID: \.scoreID, placeholder: \.placeholderTitle, identity: { $0.id.hashValue })
     }
 
@@ -89,7 +90,7 @@ struct SetlistEditor: View {
                     Menu {
                         Section("Sorting") {
                             Picker("Sorting", selection: $sort) {
-                                ForEach(SetlistItemSort.allCases) { Label($0.title, systemImage: $0.symbol).tag($0) }
+                                ForEach(sort.choices(in: library.scoreSorts)) { Label($0.title, systemImage: $0.symbol).tag($0) }
                             }
                         }
                     } label: { PickerCapsuleIcon(symbol: "ellipsis.circle") }
@@ -108,28 +109,29 @@ struct SetlistEditor: View {
                     .padding(.bottom, 8)
                     .listRowSeparator(.hidden)
                     .panelListRow(insetLeading: 20)
-                let displayed = shownItems
-                ForEach(displayed) { item in
-                    let score = library.score(id: item.scoreID)
-                    ScoreRowLabel(score: score, placeholder: item.placeholderTitle)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.leading, 16)
-                        .listRowSeparatorTint(Theme.panel.separator)
-                        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 12))
-                        .listRowBackground(selected == item.id ? Theme.panel.accent.opacity(0.12) : Color.clear)
-                        .contentShape(Rectangle())
-                        .rowAction { selected = selected == item.id ? nil : item.id }
-                        .accessibilityAddTraits(selected == item.id ? .isSelected : [])
-                        .accessibilityIdentifier("menu.setlist.editor.row.\(score?.title ?? item.placeholderTitle ?? "missing")")
+                shownItems.listRows(showHeaders: settings.showSectionHeaders) { displayed in
+                    ForEach(displayed) { item in
+                        let score = library.score(id: item.scoreID)
+                        ScoreRowLabel(score: score, placeholder: item.placeholderTitle)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.leading, 16)
+                            .listRowSeparatorTint(Theme.panel.separator)
+                            .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 12))
+                            .listRowBackground(selected == item.id ? Theme.panel.accent.opacity(0.12) : Color.clear)
+                            .contentShape(Rectangle())
+                            .rowAction { selected = selected == item.id ? nil : item.id }
+                            .accessibilityAddTraits(selected == item.id ? .isSelected : [])
+                            .accessibilityIdentifier("menu.setlist.editor.row.\(score?.title ?? item.placeholderTitle ?? "missing")")
+                    }
+                    .onDelete { offsets in
+                        let ids = Set(offsets.map { displayed[$0].id })
+                        draft.removeAll { ids.contains($0.id) }
+                        if let selected, ids.contains(selected) { self.selected = nil }
+                    }
+                    .onMove(perform: sort == .manual ? { source, destination in
+                        draft.move(fromOffsets: source, toOffset: destination)
+                    } : nil)
                 }
-                .onDelete { offsets in
-                    let ids = Set(offsets.map { displayed[$0].id })
-                    draft.removeAll { ids.contains($0.id) }
-                    if let selected, ids.contains(selected) { self.selected = nil }
-                }
-                .onMove(perform: sort == .manual ? { source, destination in
-                    draft.move(fromOffsets: source, toOffset: destination)
-                } : nil)
             }
             .darkPanelList()
             // The system reorder grip sits outside listRowInsets.
@@ -198,36 +200,83 @@ private struct DraftItem: Identifiable, Equatable {
     }
 }
 
-enum SetlistItemSort: String, CaseIterable, Identifiable {
-    case manual, title, fresh, shuffle, tempo
+enum SetlistItemSort: Hashable, CaseIterable, Identifiable {
+    case manual, title, fresh, shuffle, metadata(ScoreSort)
 
-    var id: String { rawValue }
-    var title: String { rawValue.capitalized }
-    @MainActor func ordered<T>(
-        _ items: [T], library: LibraryModel, seed: UInt64,
-        scoreID: (T) -> Int64?, placeholder: (T) -> String?, identity: (T) -> Int
-    ) -> [T] {
-        func score(_ item: T) -> Score? { library.score(id: scoreID(item)) }
-        func title(_ item: T) -> String { score(item)?.title ?? placeholder(item) ?? "" }
+    var id: Self { self }
+    static let allCases: [Self] = [.manual, .title, .fresh, .shuffle]
+        + ScoreSort.allCases.filter { $0 != .title && $0 != .newest }.map(Self.metadata)
+
+    func choices(in available: Set<ScoreSort>) -> [Self] {
+        Self.allCases.filter { mode in
+            guard case .metadata(let field) = mode else { return true }
+            return self == mode || available.contains(field)
+        }
+    }
+
+    var title: String {
         switch self {
-        case .manual: return items
-        case .title: return SortKey.ordered(items, ignoreArticles: library.ignoreArticles, by: title)
+        case .manual: "Manual"
+        case .title: ScoreSort.title.title
+        case .fresh: "Fresh"
+        case .shuffle: "Shuffle"
+        case .metadata(let field): field.title
+        }
+    }
+
+    var usesDots: Bool {
+        if case .metadata(let field) = self { return field.usesDots }
+        return false
+    }
+
+    struct Order<Row: Identifiable> {
+        let rows: [Row]
+        let sections: [IndexedSection<Row>]
+    }
+
+    /// Keep the actual occurrences, including the UUIDs of unsaved rows. Playback
+    /// and views with hidden headings must follow the same order as the sections.
+    @MainActor func arrange<Row: Identifiable>(
+        _ items: [Row], library: LibraryModel, seed: UInt64,
+        scoreID: (Row) -> Int64?, placeholder: (Row) -> String?, identity: (Row) -> Int
+    ) -> Order<Row> {
+        func score(_ item: Row) -> Score? { library.score(id: scoreID(item)) }
+        func title(_ item: Row) -> String { score(item)?.title ?? placeholder(item) ?? "" }
+        let ordered: [Row]
+        switch self {
+        case .manual: ordered = items
+        case .title: ordered = SortKey.ordered(items, ignoreArticles: library.ignoreArticles, by: title)
         case .fresh:
-            return items.sorted {
+            ordered = items.sorted {
                 (score($0)?.lastOpenedAt ?? .distantPast) < (score($1)?.lastOpenedAt ?? .distantPast)
             }
         case .shuffle:
-            return items.sorted { Self.shuffleKey(identity($0), seed) < Self.shuffleKey(identity($1), seed) }
-        case .tempo:
-            return items.sorted {
-                switch (score($0)?.tempo, score($1)?.tempo) {
-                case let (lhs?, rhs?): lhs < rhs
-                case (nil, _?): false
-                case (_?, nil): true
-                case (nil, nil): false
-                }
+            ordered = items.sorted { Self.shuffleKey(identity($0), seed) < Self.shuffleKey(identity($1), seed) }
+        case .metadata(let column):
+            if column.groupsMetadata {
+                // Ties use title order. Unrated scores precede placeholders in the missing group.
+                let pairs = items.map { (row: $0, score: score($0)) }
+                let scores = SortKey.ordered(pairs.filter { $0.score != nil }, ignoreArticles: library.ignoreArticles,
+                                             by: { $0.score?.title ?? "" })
+                ordered = column.ordered(scores, score: { $0.score }).map { $0.row }
+                    + pairs.filter { $0.score == nil }.map { $0.row }
+            } else {
+                ordered = column.ordered(items, score: score)
             }
         }
+        let sections: [IndexedSection<Row>]
+        switch self {
+        case .title:
+            sections = SectionBuilder.orderedGroups(ordered) {
+                SortKey.sectionLetter(title($0), ignoreArticles: library.ignoreArticles)
+            }
+        case .metadata(let column):
+            sections = column.sections(for: ordered, score: score)
+        default:
+            sections = []
+        }
+        guard !sections.isEmpty else { return Order(rows: ordered, sections: []) }
+        return Order(rows: sections.flatMap(\.rows), sections: sections)
     }
 
     private static func shuffleKey(_ identity: Int, _ seed: UInt64) -> UInt64 {
@@ -241,10 +290,29 @@ enum SetlistItemSort: String, CaseIterable, Identifiable {
     var symbol: String {
         switch self {
         case .manual: "list.bullet"
-        case .title: "a.circle"
         case .fresh: "arrow.up"
         case .shuffle: "shuffle"
-        case .tempo: "metronome"
+        case .title: ScoreSort.title.symbol
+        case .metadata(let field): field.symbol
+        }
+    }
+}
+
+extension SetlistItemSort.Order {
+    @MainActor @ViewBuilder
+    func listRows<Content: View>(showHeaders: Bool, @ViewBuilder content: @escaping ([Row]) -> Content) -> some View {
+        if !showHeaders || sections.isEmpty {
+            content(rows)
+        } else {
+            ForEach(sections) { section in
+                Section {
+                    content(section.rows)
+                } header: {
+                    PanelSectionHeader(title: section.letter, size: 17)
+                        .panelSectionHeader(leading: 20, background: Theme.panel.sidebar)
+                }
+                .id(section.letter)
+            }
         }
     }
 }

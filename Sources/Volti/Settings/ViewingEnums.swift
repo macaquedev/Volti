@@ -52,23 +52,21 @@ enum InterfaceStyle: String, CaseIterable, Identifiable {
 }
 
 enum ScoreSort: String, CaseIterable, Identifiable {
-    case title, newest, tempo
+    case title, newest, reference, rating, difficulty, key, tempo, duration
 
     var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .title: "Title"
-        case .newest: "Newest"
-        case .tempo: "Tempo"
-        }
-    }
+    var title: String { rawValue.capitalized }
 
     var symbol: String {
         switch self {
         case .title: "a.circle"
         case .newest: "doc.badge.plus"
+        case .reference: "person.text.rectangle"
+        case .rating: "star"
+        case .difficulty: "circle"
+        case .key: "tuningfork"
         case .tempo: "metronome"
+        case .duration: "timer"
         }
     }
 }

@@ -138,7 +138,7 @@ struct BookmarksMenu: View {
             PanelPrompt(isPresented: Binding(
                 get: { pendingOutline != nil }, set: { if !$0 { pendingOutline = nil } }
             ), title: "This will search the current PDF file for a table of contents, and import items that can be used as bookmarks. Would you like to continue?",
-                        action: "Import", style: .actionSheet, centerInWindow: true) { _ in
+                        action: "Import", style: .actionSheet, anchor: .window) { _ in
                 if let target { importIndexes(for: target) }
             }
             .allowsHitTesting(false)

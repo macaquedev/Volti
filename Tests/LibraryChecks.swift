@@ -55,7 +55,7 @@ for hasHash in [true, false] {
     let alphabet = (hasHash ? ["#"] : []) + "ABCDEFGHIJKLMNOPQRSTUVWXY".map(String.init)
     for capacity in [nil, 16, 9, 2] as [Int?] {
         let strip = AlphabetIndexLayout(alphabet, capacity: capacity)
-        let labels = (0..<strip.count).map(strip.label)
+        let labels = (0..<strip.count).map { strip.label(at: $0) }
         precondition(labels.first == alphabet.first && labels.last == alphabet.last)
         if capacity == nil { precondition(labels == alphabet) }
         else { precondition(labels.contains("•")) }
@@ -69,6 +69,14 @@ for hasHash in [true, false] {
 }
 precondition(AlphabetIndexLayout([]).letter(at: 0) == nil)
 precondition(AlphabetIndexLayout(["A"]).letter(at: 99) == "A")
+let ratings = AlphabetIndexLayout(["★★★★", "★★", "×"])
+precondition((0..<ratings.count).map { ratings.label(at: $0, dots: true) } == ["•", "•", "×"])
+precondition(ratings.letter(at: 0.5) == "★★★★" && ratings.letter(at: 1.5) == "★★")
+precondition(ratings.letter(at: 2.5) == "×")
+precondition(AlphabetIndexLayout.isVisible(sectionCount: 2, dots: true, searching: true))
+precondition(!AlphabetIndexLayout.isVisible(sectionCount: 1, dots: true, searching: false))
+precondition(!AlphabetIndexLayout.isVisible(sectionCount: 4, dots: false, searching: false))
+precondition(AlphabetIndexLayout.isVisible(sectionCount: 24, dots: false, searching: false))
 print("Passed compact picker index, all drag targets, full lists, empty and single-letter sections")
 
 // Rearrange inserts scores in tap order even after sorting the library.

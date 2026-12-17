@@ -121,10 +121,11 @@ struct ScoreRowLabel: View {
 struct ScoreBadgeLine: View {
     let badges: [ScoreRowDetails.Badge]
     var topSpacing: CGFloat = 4
+    var compact = false
 
     var body: some View {
         if !badges.isEmpty {
-            HStack(spacing: 8) {
+            HStack(spacing: compact ? 7 : 8) {
                 ForEach(badges) { badge in
                     let descriptor = badge.field.descriptor
                     HStack(spacing: 3) {
@@ -138,9 +139,10 @@ struct ScoreBadgeLine: View {
                     .accessibilityValue(badge.value)
                 }
             }
-            .font(.system(size: 10, weight: .bold, design: .rounded))
+            .font(.system(size: compact ? 9.5 : 10, weight: compact ? .semibold : .bold, design: .rounded))
             .foregroundStyle(Theme.panel.tertiaryText)
             .lineLimit(1)
+            .minimumScaleFactor(compact ? 0.72 : 1)
             .padding(.top, topSpacing)
         }
     }
@@ -345,7 +347,7 @@ struct ScoreGridCell: View {
                 } else if !details.subtitle.isEmpty {
                     Text(details.subtitle).font(.system(size: 13)).lineLimit(1)
                 }
-                ScoreBadgeLine(badges: details.badges)
+                ScoreBadgeLine(badges: details.badges, compact: true)
             }
         }
         .multilineTextAlignment(.center)
