@@ -29,7 +29,13 @@ struct PanelPrompt: UIViewControllerRepresentable {
     var allowsCancel = true
     let submit: (String) -> Void
 
-    func makeUIViewController(context: Context) -> Presenter { Presenter() }
+    func makeUIViewController(context: Context) -> Presenter {
+        let presenter = Presenter()
+        // Only the presented alert handles input. A transparent anchor can
+        // otherwise consume taps anywhere in the underlying menu.
+        presenter.view.isUserInteractionEnabled = false
+        return presenter
+    }
 
     func updateUIViewController(_ presenter: Presenter, context: Context) {
         guard isPresented, presenter.presentedViewController == nil else { return }
