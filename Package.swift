@@ -2,6 +2,10 @@
 
 import PackageDescription
 
+// Keep optimized builds for playback and drawing measurements. During rapid
+// layout work, opt into SwiftPM's default debug settings for shorter rebuilds.
+let fastDebug = Context.environment["VOLTI_FAST_DEBUG"] == "1"
+
 let package = Package(
     name: "Volti",
     platforms: [
@@ -26,8 +30,7 @@ let package = Package(
             resources: [.copy("Resources/Fonts")],
             swiftSettings: [
                 .define("VOLTI_REMOTE", .when(configuration: .debug)),
-                .unsafeFlags(["-O"], .when(configuration: .debug)),
-            ]
+            ] + (fastDebug ? [] : [.unsafeFlags(["-O"], .when(configuration: .debug))])
         ),
     ]
 )
