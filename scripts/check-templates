@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Verify persisted custom paper and independently editable repeats on the host."""
+from pathlib import Path
+import runpy
+import subprocess
+import tempfile
+
+import pymupdf as pdf
+
+root = Path(__file__).resolve().parents[1]
+assembly = runpy.run_path(str(root / "scripts/check-pdf-assembly"))
+with tempfile.TemporaryDirectory(prefix="volti-templates-") as tmp:
+    folder = Path(tmp)
+    binary, source, store, saved, repeated = (folder / p for p in ("check", "A.pdf", "store", "saved.pdf", "repeated.pdf"))
+    assembly["build"](binary, test="TemplateChecks.swift", extra=[root / "Sources/Volti/Menus/Tools/TemplateFiles.swift"])
+    assembly["source"](source, "A")
+    subprocess.run([binary, source, store, saved, repeated], check=True)
+    with pdf.open(source) as original:
+        for path, count in [(saved, 1), (repeated, 3)]:
+            assembly["check"](path, [original[0]] * count)
+            with pdf.open(path) as result:
+                assert not result.metadata["title"] and not result.metadata["author"]
+    print("PASS: template persistence and deletion, first page only, no inherited title, independent repeats, original intact")
