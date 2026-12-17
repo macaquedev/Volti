@@ -11,11 +11,15 @@ private final class PencilActivityTracker: UIGestureRecognizer {
     override func canBePrevented(by other: UIGestureRecognizer) -> Bool { false }
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
-        guard let reader, view === reader.pencilSurface,
-              reader.pencilActivity.exit != .never || touches.contains(where: { $0.type == .pencil })
+        guard let reader, view === reader.pencilSurface else { state = .failed; return }
+        let pencil = touches.contains { $0.type == .pencil }
+        let editing = reader.annotations?.isEditing == true ? reader.annotations : nil
+        let protection = editing?.pencilProtection ?? .disabled
+        guard pencil || reader.pencilActivity.exit != .never || protection == .pending || protection.showsHand
         else { state = .failed; return }
         contacts += touches.count
         reader.pencilActivity.touching = true
+        if pencil { editing?.pencilProtection.pencilContact() }
     }
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent) {

@@ -38,7 +38,41 @@ enum PencilPreferences {
     }
 }
 
-/// A toolbar task sleeps only in a Pencil-started session between contacts.
+/// Session-local. Enabling the preference alone is not evidence of Pencil use.
+enum PencilProtection {
+    case disabled, waiting, pending, restricted, manualFingers
+
+    // Idle release is documented, but the interval has not been measured.
+    static let idleDelay = Duration.seconds(60)
+
+    init(enabled: Bool, pencilStart: Bool) {
+        self = enabled ? (pencilStart ? .restricted : .waiting) : .disabled
+    }
+
+    var showsHand: Bool { self == .restricted || self == .manualFingers }
+    var monitorsIdle: Bool { self == .pending || self == .restricted }
+
+    mutating func pencilContact() {
+        if self == .waiting { self = .pending }
+    }
+
+    mutating func toggleHand() {
+        guard showsHand else { return }
+        self = self == .restricted ? .manualFingers : .restricted
+    }
+
+    /// Wait for the last touch to lift before reconfiguring a live canvas.
+    mutating func settle(_ activity: PencilActivity) {
+        if self == .pending && !activity.touching { self = .restricted }
+    }
+
+    mutating func releaseIfIdle(_ activity: PencilActivity, scheduled: PencilActivity) {
+        guard self == .restricted, activity == scheduled, activity.isIdle else { return }
+        self = .waiting
+    }
+}
+
+/// Contact revisions invalidate both auto-exit and idle-release deadlines.
 struct PencilActivity: Equatable {
     static let shortDelay = Duration.milliseconds(500)
     static let longDelay = Duration.seconds(2)
@@ -63,8 +97,10 @@ struct PencilActivity: Equatable {
         return true
     }
 
+    var isIdle: Bool { !touching && !hovering }
+
     var delay: Duration? {
-        guard !touching, !hovering else { return nil }
+        guard isIdle else { return nil }
         switch exit {
         case .short: return Self.shortDelay
         case .long: return Self.longDelay

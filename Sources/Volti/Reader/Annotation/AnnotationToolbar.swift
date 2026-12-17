@@ -56,6 +56,17 @@ struct AnnotationToolbar: View {
         .onChange(of: phase) { _, phase in
             if phase != .active { reader.pencilActivity = PencilActivity() }
         }
+        .task(id: annotations.pencilProtection.monitorsIdle ? reader.pencilActivity : nil) {
+            [scheduled = reader.pencilActivity] in
+            guard !Task.isCancelled, reader.pencilActivity == scheduled, annotations.isEditing,
+                  reader.annotations === annotations, annotations.pencilProtection.monitorsIdle else { return }
+            if annotations.pencilProtection == .pending { annotations.pencilProtection.settle(scheduled) }
+            guard scheduled.isIdle else { return }
+            do { try await Task.sleep(for: PencilProtection.idleDelay) } catch { return }
+            guard !Task.isCancelled, tabs.active === reader, reader.annotations === annotations,
+                  annotations.isEditing else { return }
+            annotations.pencilProtection.releaseIfIdle(reader.pencilActivity, scheduled: scheduled)
+        }
         .task(id: reader.pencilActivity) { [scheduled = reader.pencilActivity] in
             guard let delay = scheduled.delay else { return }
             do { try await Task.sleep(for: delay) } catch { return }
@@ -123,10 +134,11 @@ struct AnnotationToolbar: View {
                     }
                 }
                 Spacer()
-                if UserDefaults.standard.bool(forKey: SettingsKeys.preventFingerDrawing) {
+                if annotations.pencilProtection.showsHand {
                     barButton(annotations.pencilOnly ? "hand.raised" : "hand.raised.fill",
                               label: annotations.pencilOnly ? "Allow Finger Drawing" : "Only Draw with Pencil",
-                              identifier: "annotation.fingers") { annotations.pencilOnly.toggle() }
+                              identifier: "annotation.fingers") { annotations.pencilProtection.toggleHand() }
+                        .disabled(reader.pencilActivity.touching)
                 }
                 barButton("chevron.left", label: "Previous page", identifier: "annotation.previous") { reader.turn(.previous) }
                 barButton("chevron.right", label: "Next page", identifier: "annotation.next") { reader.turn(.next) }

@@ -53,7 +53,10 @@ final class AnnotationModel {
         get { Self.clipboard }
         set { Self.clipboard = newValue }
     }
-    var pencilOnly = false { didSet { onToolChange() } }
+    var pencilProtection = PencilProtection.disabled {
+        didSet { if (oldValue == .restricted) != pencilOnly { onToolChange() } }
+    }
+    var pencilOnly: Bool { pencilProtection == .restricted }
     var isRulerActive = false { didSet { onToolChange() } }
     var lassoShape = LassoShape(rawValue: UserDefaults.standard.string(forKey: "annotation.lassoShape") ?? "") ?? .freeform {
         didSet {
@@ -276,7 +279,7 @@ final class AnnotationModel {
 
     // MARK: Session
 
-    func beginEditing(page: Int) {
+    func beginEditing(page: Int, pencilStart: Bool) {
         guard !isEditing else { return }
         let latest: AnnotationSnapshot
         do {
@@ -286,7 +289,8 @@ final class AnnotationModel {
         resumeDisconnectedDraft(replacing: latest, page: page)
         presets = PresetLibrary.load()
         tool = .onEntry(presets: presets.map { ($0.id, $0.kind.rawValue) })
-        pencilOnly = UserDefaults.standard.bool(forKey: SettingsKeys.preventFingerDrawing)
+        pencilProtection = PencilProtection(
+            enabled: UserDefaults.standard.bool(forKey: SettingsKeys.preventFingerDrawing), pencilStart: pencilStart)
         isEditing = true
         prepare(page: page)
         onSessionChange()

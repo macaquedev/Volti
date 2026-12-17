@@ -3,6 +3,7 @@ import Foundation
 @main
 struct PencilChecks {
     static func main() {
+        checkProtection()
         typealias Pref = PencilPreferences
         precondition(Pref.Exit.allCases.map(\.rawValue) == ["Short", "Long", "Never"])
         precondition(Pref.Tap.allCases.map(\.rawValue) == ["Preset picker", "Undo", "Off"])
@@ -63,5 +64,52 @@ struct PencilChecks {
             precondition(activity.exit == .never && !activity.claimExit(for: current))
         }
         print("Pencil menus, idle delays, interrupted deadlines and single save attempts passed")
+    }
+
+    private static func checkProtection() {
+        var activity = PencilActivity()
+        var off = PencilProtection(enabled: false, pencilStart: true)
+        off.pencilContact()
+        off.settle(activity)
+        precondition(off == .disabled && !off.showsHand)
+
+        var manual = PencilProtection(enabled: true, pencilStart: false)
+        activity.hovering = true
+        manual.settle(activity)
+        precondition(manual == .waiting && !manual.showsHand)
+        activity.hovering = false
+        activity.touching = true
+        manual.pencilContact()
+        manual.settle(activity)
+        precondition(manual == .pending && !manual.showsHand)
+        activity.touching = false
+        manual.settle(activity)
+        precondition(manual == .restricted && manual.showsHand && activity.delay == nil)
+
+        let deadline = activity
+        activity.touching = true
+        activity.touching = false
+        manual.releaseIfIdle(activity, scheduled: deadline)
+        precondition(manual == .restricted)
+        activity.hovering = true
+        manual.releaseIfIdle(activity, scheduled: activity)
+        precondition(manual == .restricted)
+        activity.hovering = false
+        manual.toggleHand()
+        manual.pencilContact()
+        manual.settle(activity)
+        manual.releaseIfIdle(activity, scheduled: activity)
+        precondition(manual == .manualFingers && manual.showsHand)
+        manual.toggleHand()
+        precondition(manual == .restricted)
+        manual.releaseIfIdle(activity, scheduled: activity)
+        precondition(manual == .waiting && !manual.showsHand)
+
+        let oldSession = activity
+        activity.exit = .never
+        var started = PencilProtection(enabled: true, pencilStart: true)
+        started.releaseIfIdle(activity, scheduled: oldSession)
+        precondition(started == .restricted && started.showsHand)
+        print("Pencil protection, manual entry, hand override and idle release passed")
     }
 }
