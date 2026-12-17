@@ -56,7 +56,8 @@ struct PanelHost: View {
         case .libraries:
             CenteredCard(width: 580, height: 660) { LibrariesPanel() }
         case .backups:
-            CenteredCard(width: 580, height: 650) { BackupsPanel() }
+            CenteredCard(width: 580, height: 660) { BackupsPanel(delivery: $delivery) }
+                .ignoresSafeArea(.container)
         case .bookmark(let draft):
             CenteredCard(width: 580, height: 660, respectsKeyboard: true) { BookmarkCard(draft: draft) }
                 .ignoresSafeArea(.container)

@@ -7,7 +7,7 @@ import UIKit
 /// Only a disposable copy is sent to another app. The result owns its
 /// temporary directory until the system share or print activity completes.
 struct ExportedFile: Sendable, Identifiable {
-    enum Kind: String { case pdf, score = "4sc", setlist = "4ss", csv }
+    enum Kind: String { case pdf, score = "4sc", setlist = "4ss", csv, tsv }
 
     let url: URL
     let annotationCount: Int

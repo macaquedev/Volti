@@ -14,22 +14,27 @@ private struct BackupTransfer: Transferable {
 }
 
 private enum BackupsRoute: Hashable {
-    case recentlyDeleted, recentlyUpdated
+    case recentlyDeleted, recentlyUpdated, importCSV, previewCSV(DiskFile)
 }
 
 struct BackupsPanel: View {
+    @Binding var delivery: ShareDelivery?
     @Environment(AppModel.self) private var app
+    @Environment(ShellModel.self) private var shell
     @Environment(\.scenePhase) private var scenePhase
     @State private var path: [BackupsRoute] = []
     @State private var updates: [CropBackup] = []
 
     var body: some View {
         NavigationStack(path: $path) {
-            BackupsRoot(path: $path, updatedCount: updates.count)
+            BackupsRoot(path: $path, delivery: $delivery, updatedCount: updates.count)
                 .navigationDestination(for: BackupsRoute.self) { route in
                     switch route {
                     case .recentlyDeleted: RecentlyDeletedView { path.removeLast() }
                     case .recentlyUpdated: RecentlyUpdatedView(backups: $updates) { path.removeLast() }
+                    case .importCSV:
+                        CSVImportBrowser(close: shell.dismissPanel) { path.append(.previewCSV($0)) }
+                    case .previewCSV(let file): CSVImportPreview(file: file)
                     }
                 }
         }
@@ -52,6 +57,7 @@ private struct BackupsRoot: View {
     private static let contentInset: CGFloat = 20
 
     @Binding var path: [BackupsRoute]
+    @Binding var delivery: ShareDelivery?
     let updatedCount: Int
     @Environment(AppModel.self) private var app
     @Environment(LibraryModel.self) private var library
@@ -64,16 +70,14 @@ private struct BackupsRoot: View {
     @State private var restoring: BackupFile?
     @State private var renaming: BackupFile?
     @State private var newName = ""
-    @State private var importingCSV = false
-    @State private var csvFile: ExportedFile?
     @State private var message: String?
     @State private var importingForScore = false
     @State private var forScoreProgress: (done: Int, total: Int)?
 
     var body: some View {
         VStack(spacing: 0) {
-            CardHeader(title: "Backups") {
-                csvMenu
+            CardHeader(title: "Backups", topInset: 10, horizontalInset: 10, height: 64) {
+                MetadataCSVMenu(delivery: $delivery) { path.append(.importCSV) }
             } trailing: {
                 PillTextButton(title: isEditing ? "Done" : "Edit") {
                     withAnimation(Motion.editToggle) { isEditing.toggle() }
@@ -149,10 +153,6 @@ private struct BackupsRoot: View {
             guard case .success(let url) = result else { return }
             importForScore(url)
         }
-        .fileImporter(isPresented: $importingCSV, allowedContentTypes: [.commaSeparatedText, .plainText]) { result in
-            guard case .success(let url) = result else { return }
-            importCSV(url)
-        }
     }
 
     private func header(_ title: String) -> some View {
@@ -161,25 +161,6 @@ private struct BackupsRoot: View {
             .padding(.top, 14)
             .padding(.bottom, 2)
             .panelSectionHeader(leading: Self.contentInset, background: Theme.panel.card)
-    }
-
-    private var csvMenu: some View {
-        Menu {
-            Button("Export Metadata CSV", systemImage: "square.and.arrow.up") { exportCSV() }
-            Button("Import Metadata CSV\u{2026}", systemImage: "square.and.arrow.down") { importingCSV = true }
-        } label: {
-            Image(systemName: "scroll")
-                .font(.system(size: 19))
-                .foregroundStyle(Theme.panel.primaryText)
-                .frame(width: 44, height: 44)
-                .background(Theme.panel.control, in: Circle())
-                .overlay(Circle().strokeBorder(Theme.panel.controlOutline))
-        }
-        .accessibilityLabel("CSV")
-        .accessibilityIdentifier("menu.backups.csv")
-        .sheet(item: $csvFile) { file in
-            ActivityView(file: file)
-        }
     }
 
     private func itemRow(_ title: String, symbol: String, count: Int, route: BackupsRoute) -> some View {
@@ -341,40 +322,6 @@ private struct BackupsRoot: View {
             forScoreProgress = nil
         }
     }
-
-    private func exportCSV() {
-        do {
-            let csv = MetadataCSV.export(library.scoresByTitle)
-            csvFile = try ExportedFile(data: Data(csv.utf8), title: "Volti Metadata", kind: .csv)
-        } catch { message = error.localizedDescription }
-    }
-
-    private func importCSV(_ url: URL) {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-            message = "The CSV file could not be read."
-            return
-        }
-        let originals = library.scores
-        let updated = MetadataCSV.apply(text, to: originals)
-        app.services.libraryAccess.startImport {
-            await app.save(updated, originals: originals)
-            message = "Updated \(updated.count) \(updated.count == 1 ? "score" : "scores") from the CSV."
-        }
-    }
-}
-
-private struct ActivityView: UIViewControllerRepresentable {
-    let file: ExportedFile
-
-    func makeUIViewController(context: Context) -> UIActivityViewController {
-        let controller = UIActivityViewController(activityItems: [file.url], applicationActivities: nil)
-        controller.completionWithItemsHandler = { [file] _, _, _, _ in file.discard() }
-        return controller
-    }
-
-    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 // MARK: Item lists
