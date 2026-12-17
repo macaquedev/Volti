@@ -11,6 +11,13 @@ struct Setlist: Codable, Identifiable, Hashable, FetchableRecord, MutablePersist
     var position: Int
     var createdAt: Date
 
+    /// The captured date may still have submillisecond precision after insertion.
+    /// Moving or reordering a list does not change its identity.
+    func matchesStoredList(_ row: Setlist) -> Bool {
+        id != nil && row.id == id && row.title == title && row.isFolder == isFolder
+            && row.createdAt == Date.fromDatabaseValue(createdAt.databaseValue)
+    }
+
     mutating func didInsert(_ inserted: InsertionSuccess) { id = inserted.rowID }
 }
 

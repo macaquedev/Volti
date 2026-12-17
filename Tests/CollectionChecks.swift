@@ -632,6 +632,12 @@ private func checkCopyTargets(in db: DatabaseQueue) async throws {
     var reused = list
     reused.createdAt = list.createdAt.addingTimeInterval(-60)
     try await reject(reused)
+    do {
+        try await store.renameSetlist(reused, to: "Stale Rename")
+        preconditionFailure("A stale swipe renamed a replacement with the same ID and title")
+    } catch CollectionsStore.ItemError.stale {}
+    let untouched = try await db.read { try Setlist.fetchOne($0, key: list.id!)! }
+    precondition(untouched.title == list.title)
     try await store.renameSetlist(list, to: "Renamed Target")
     try await reject(list, from: snapshot)
     let renamed = try await db.read { try Setlist.fetchOne($0, key: list.id!)! }

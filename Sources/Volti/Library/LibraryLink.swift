@@ -141,11 +141,9 @@ extension ScoreStore {
     }
 
     nonisolated func linkURL(_ link: LibraryLink, from list: Setlist) throws -> URL? {
-        guard !list.isFolder, let id = list.id, link == .setlist(list.title) else { return nil }
+        guard !list.isFolder, list.id != nil, link == .setlist(list.title) else { return nil }
         return try dbQueue.read { db in
-            guard let current = try link.setlistTarget(in: db), current.id == id,
-                  current.title == list.title,
-                  current.createdAt == Date.fromDatabaseValue(list.createdAt.databaseValue) else { return nil }
+            guard let current = try link.setlistTarget(in: db), list.matchesStoredList(current) else { return nil }
             return link.url
         }
     }

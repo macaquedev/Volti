@@ -55,7 +55,8 @@ struct CollectionsStore: Sendable {
         guard let id = list.id else { throw ItemError.stale }
         try await dbQueue.write { db in
             let target = Setlist.filter(Column("id") == id && Column("title") == list.title)
-            guard try target.updateAll(db, Column("title").set(to: title)) == 1 else { throw ItemError.stale }
+            guard let row = try target.fetchOne(db), list.matchesStoredList(row),
+                  try target.updateAll(db, Column("title").set(to: title)) == 1 else { throw ItemError.stale }
         }
     }
 
@@ -86,8 +87,7 @@ struct CollectionsStore: Sendable {
 
     private static func currentSetlist(_ list: Setlist, activeID: Int64? = nil, in db: Database) throws -> Setlist {
         guard let id = list.id, let row = try Setlist.fetchOne(db, key: id),
-              row.createdAt == Date.fromDatabaseValue(list.createdAt.databaseValue),
-              row.title == list.title, row.parentID == list.parentID, row.isFolder == list.isFolder
+              list.matchesStoredList(row), row.parentID == list.parentID
         else { throw ItemError.stale }
         if let activeID, try libraryID(forSetlist: id, in: db) != activeID { throw ItemError.stale }
         return row
