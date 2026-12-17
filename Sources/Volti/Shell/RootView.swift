@@ -90,12 +90,19 @@ struct RootView: View {
                 VStack {
                     HStack {
                         Spacer()
-                        Button("Exit Performance Mode", systemImage: "xmark.circle.fill") {
+                        Button {
                             settings.performanceMode = false
                             shell.controlsVisible = true
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .resizable()
+                                .frame(width: 22.5, height: 22.5)
+                                .foregroundStyle(Theme.accent.onPaper)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
-                        .labelStyle(.iconOnly)
-                        .font(.title).foregroundStyle(.blue).frame(width: 48, height: 48)
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Exit Performance Mode")
                         .accessibilityIdentifier("performance.exit")
                     }
                     Spacer()

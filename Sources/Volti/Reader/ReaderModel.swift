@@ -34,6 +34,7 @@ final class ReaderModel: Identifiable {
     @ObservationIgnored var arrive: (_ page: Int, _ x: Double, _ y: Double) -> Void = { _, _, _ in }
     @ObservationIgnored var revealTextMatch: (_ page: Int, _ area: CGRect?) -> Void = { _, _ in }
     @ObservationIgnored var performExternal: (PageButton) -> Void = { _ in }
+    @ObservationIgnored var onIndicatorChange: () -> Void = {}
     @ObservationIgnored var onCropsChange: () -> Void = {}
     @ObservationIgnored private(set) var storage: ReaderStorage?
     @ObservationIgnored private(set) var annotations: AnnotationModel?
@@ -107,7 +108,7 @@ final class ReaderModel: Identifiable {
     func accept(_ pages: ReaderStorage.Pages, localGuide: Bool = false) {
         // Crops already refresh the canvas. Don't replace it after its own drag.
         let refreshGuide: Bool
-        if !localGuide, isHalfStep, renderer?.adjustmentsInUse == pages.adjustments,
+        if !localGuide, renderer?.adjustmentsInUse == pages.adjustments,
            let key = guideKey(for: currentPage) {
             refreshGuide = savedPages?.halfTurnGuides[key] != pages.halfTurnGuides[key]
         } else {
@@ -115,7 +116,10 @@ final class ReaderModel: Identifiable {
         }
         savedPages = pages
         if let renderer { applySavedAdjustments(to: renderer) }
-        if refreshGuide { onCropsChange() }
+        if refreshGuide {
+            if isHalfStep { onCropsChange() }
+            else { onIndicatorChange() }
+        }
         updateMarkers()
     }
 

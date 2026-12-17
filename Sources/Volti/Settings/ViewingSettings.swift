@@ -18,6 +18,8 @@ final class ViewingSettings {
     var pageAdvance: PageAdvance { didSet { save(pageAdvance.rawValue, "setting.pageAdvance") } }
     var twoUp: Bool { didSet { save(twoUp, "twoUp") } }
     var halfPageTurns: Bool { didSet { save(halfPageTurns, "halfPageTurns") } }
+    var showTurnIndicators: Bool { didSet { save(showTurnIndicators, "setting.showTurnIndicators") } }
+    var multiPagePartialTurns: Bool { didSet { save(multiPagePartialTurns, "setting.multiPagePartialTurns") } }
     var sepia: Bool { didSet { save(sepia, "sepia") } }
     var performanceMode: Bool { didSet { save(performanceMode, "performanceMode") } }
     var rightToLeft: Bool {
@@ -47,6 +49,8 @@ final class ViewingSettings {
         pageAdvance = defaults.string(forKey: "setting.pageAdvance").flatMap(PageAdvance.init) ?? .visiblePages
         twoUp = flag("twoUp", false)
         halfPageTurns = flag("halfPageTurns", false)
+        showTurnIndicators = flag("setting.showTurnIndicators", false)
+        multiPagePartialTurns = flag("setting.multiPagePartialTurns", false)
         sepia = flag("sepia", false)
         performanceMode = flag("performanceMode", false)
         rightToLeft = flag("rightToLeft", false)
@@ -68,7 +72,7 @@ final class ViewingSettings {
     var options: ViewingOptions {
         ViewingOptions(
             displayMode: displayMode, landscapeScroll: landscapeScroll, twoUp: twoUp, pageAdvance: pageAdvance,
-            halfPageTurns: halfPageTurns, performanceMode: performanceMode,
+            halfPageTurns: halfPageTurns, showTurnIndicators: showTurnIndicators, performanceMode: performanceMode,
             rightToLeft: rightToLeft, pageTransition: pageTransition,
             flipBetweenScores: flipBetweenScores)
     }
@@ -85,6 +89,8 @@ final class ViewingSettings {
         pageAdvance = fresh.pageAdvance
         twoUp = fresh.twoUp
         halfPageTurns = fresh.halfPageTurns
+        showTurnIndicators = fresh.showTurnIndicators
+        multiPagePartialTurns = fresh.multiPagePartialTurns
         sepia = fresh.sepia
         performanceMode = fresh.performanceMode
         rightToLeft = fresh.rightToLeft

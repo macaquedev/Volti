@@ -59,6 +59,11 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             guard let self, let canvas = self.canvas, let index = canvas.pages.firstIndex(of: page) else { return }
             canvas.flashArrival(on: index, x: x, y: y, frame: self.renderer.frame(of: page))
         }
+        model.onIndicatorChange = { [weak self] in
+            guard let self, let canvas = self.canvas, canvas.geometry.indicatorPoint != nil,
+                  let point = self.geometry(for: self.position).geometry.indicatorPoint else { return }
+            canvas.moveTurnIndicator(to: point)
+        }
         model.onCropsChange = { [weak self] in
             guard let self, self.laidOutSize != .zero else { return }
             self.preparedPrevious = nil
@@ -259,10 +264,8 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private var rules: PagingRules { layout(half: position.half).rules(pageCount: renderer.pageCount) }
 
     private func geometry(for position: ReadingPosition, anchor: ScrollAnchor = .top) -> (pages: [Int], geometry: SpreadGeometry) {
-        let layout = layout(half: position.half)
-        let pages = layout.rules(pageCount: renderer.pageCount).spreadPages(at: position)
-        let fraction = position.half ? model.halfTurnGuide(for: position.page) : nil
-        return (pages, layout.geometry(aspects: pages.map(renderer.aspect(of:)), anchor: anchor, dividerFraction: fraction))
+        layout(half: position.half).geometry(for: position, pageCount: renderer.pageCount, anchor: anchor,
+                                             aspect: renderer.aspect(of:), guide: model.halfTurnGuide(for:))
     }
 
     private func pixelSize(_ size: CGSize, zoom: CGFloat = 1) -> CGSize {

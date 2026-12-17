@@ -482,7 +482,8 @@ struct ReaderChecks {
                 (landscape, true, true, (count + 1) / 2),
                 (landscape, false, true, count)
             ] {
-                let options = ViewingOptions(twoUp: twoUp, halfPageTurns: half)
+                var options = ViewingOptions(twoUp: twoUp, halfPageTurns: half)
+                options.showTurnIndicators = true
                 let layout = SpreadLayout(container: size, options: options, isHalfStep: false)
                 let rules = layout.rules(pageCount: count)
                 precondition(rules.previous(before: start) == nil)
@@ -493,7 +494,10 @@ struct ReaderChecks {
                     let pages = rules.spreadPages(at: cursor)
                     seen.formUnion(pages)
                     let spread = SpreadLayout(container: size, options: options, isHalfStep: cursor.half)
-                    let geometry = spread.geometry(aspects: pages.map { _ in 0.7 })
+                    let geometry = spread.geometry(for: cursor, pageCount: count, aspect: { _ in 0.7 },
+                                                   guide: { _ in nil }).geometry
+                    let preview = size == portrait && half && !cursor.half && cursor.page + 1 < count
+                    precondition((geometry.indicatorPoint != nil) == preview)
                     precondition(geometry.frames.count == pages.count)
                     precondition((geometry.divider != nil) == cursor.half)
                     let next = rules.next(after: cursor)
@@ -536,6 +540,17 @@ struct ReaderChecks {
             precondition(sheets.divider == 672)
             precondition(sheets.frames == aspects.map { normal.geometry(aspects: [$0]).frames[0] })
             precondition(full.geometry(aspects: [aspects[0]]).frames == [sheets.frames[0]])
+            var enabled = splitting
+            enabled.showTurnIndicators = true
+            let preview = SpreadLayout(container: area, options: enabled, isHalfStep: false, viewport: portrait)
+            func outgoing(_ layout: SpreadLayout, fraction: CGFloat? = nil) -> SpreadGeometry {
+                layout.geometry(for: .init(page: 2), pageCount: 4, aspect: { _ in aspects[0] },
+                                guide: { _ in fraction }).geometry
+            }
+            let hinted = outgoing(preview)
+            precondition(outgoing(full).indicatorPoint == nil && hinted.divider == nil)
+            precondition(hinted.indicatorPoint == CGPoint(x: 1006, y: 672))
+            precondition(hinted.frames == outgoing(full).frames && hinted.offset == outgoing(full).offset)
             let reversed = layout.geometry(aspects: aspects.reversed())
             precondition(reversed.divider == 676)
             let guide = HalfTurnGuide(pageHeight: sheets.frames[0].height, visibleHeight: area.height)
@@ -543,6 +558,7 @@ struct ReaderChecks {
             precondition(guide.position(for: .infinity) == sheets.divider)
             let moved = layout.geometry(aspects: aspects, dividerFraction: guide.fraction(at: 748))
             precondition(moved.frames == sheets.frames && moved.divider == 748)
+            precondition(outgoing(preview, fraction: guide.fraction(at: 748)).indicatorPoint?.y == moved.divider)
             precondition(guide.position(for: guide.fraction(at: area.height + 120)) == area.height - 30)
             precondition(guide.position(for: guide.fraction(at: 0)) == sheets.divider)
             precondition(!moved.scrollsVertically && moved.offset == .zero)

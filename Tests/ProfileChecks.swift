@@ -87,6 +87,8 @@ enum ProfileChecks {
         prefs.set(["lasso", "stamp"], forKey: ignored)
         prefs.set(false, forKey: SearchCategory.items.storageKey)
         settings.halfPageTurns = true
+        settings.showTurnIndicators = true
+        settings.multiPagePartialTurns = true
         store.allowsTurnsWhileEditing = true
         store.removeAll(from: .search)
         precondition(store.add(find, to: .nextPage) == nil)
@@ -99,6 +101,7 @@ enum ProfileChecks {
             precondition(ReaderGesture.threeHold.selection == .shortcut(.partialTurns))
             precondition(prefs.string(forKey: SettingsKeys.gestureDoubleTap) == DoubleTapAction.toggleNavigationBar.rawValue)
             precondition(prefs.object(forKey: ignored) as? [String] == ["lasso", "stamp"])
+            precondition(settings.showTurnIndicators && settings.multiPagePartialTurns)
             precondition(!SearchCategory.items.isIncluded && settings.halfPageTurns && store.allowsTurnsWhileEditing)
             precondition(prefs.data(forKey: "shortcuts.bindings") == bindings && store.action(for: find) == .nextPage)
         }
@@ -112,6 +115,7 @@ enum ProfileChecks {
         SettingsProfiles.create(named: "Unconfigured", to: settings)
         precondition(ReaderGesture.allCases.map(\.selection) == [.off, .off, .shortcut(.annotate), .off, .off])
         precondition(prefs.object(forKey: SettingsKeys.gestureDoubleTap) == nil && prefs.object(forKey: ignored) == nil)
+        precondition(!settings.showTurnIndicators && !settings.multiPagePartialTurns)
         precondition(SearchCategory.items.isIncluded && !settings.halfPageTurns && !store.allowsTurnsWhileEditing)
         precondition(store.action(for: find) == .search)
         SettingsProfiles.create(named: "Rehearsal", duplicating: "Stage", to: settings)

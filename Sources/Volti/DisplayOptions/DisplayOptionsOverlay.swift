@@ -94,12 +94,36 @@ struct DisplayOptionsOverlay: View {
                 .allowsHitTesting(settings.twoUp)
                 sepiaPill(width: OverlayMetrics.modeWidth)
             } else {
-                OptionPill(label: "Half Page", identifier: "displayOptions.tile.half page", isSelected: settings.halfPageTurns, width: 154) { selected in
-                    HalfPageGlyph(ink: selected ? Theme.overlay.selectedTileInk : Theme.overlay.tileInk)
-                } action: { settings.halfPageTurns.toggle() }
+                halfPagePill
                 sepiaPill(width: 154)
             }
         }
+    }
+
+    private var halfPagePill: some View {
+        @Bindable var settings = settings
+        let selected = settings.halfPageTurns
+        return Menu {
+            Section("Single Page") {
+                Toggle("Partial Turns", isOn: $settings.halfPageTurns)
+                Toggle("Show Indicators", isOn: $settings.showTurnIndicators)
+            }
+            Section("Multi-Page Mode") {
+                Toggle("Partial Turns", isOn: $settings.multiPagePartialTurns)
+            }
+        } label: {
+            HalfPageGlyph(ink: selected ? Theme.overlay.selectedTileInk : Theme.overlay.tileInk)
+                .modifier(OptionTile(isSelected: selected, width: 154))
+        } primaryAction: {
+            settings.halfPageTurns.toggle()
+        }
+        .buttonStyle(.plain)
+        .menuOrder(.fixed)
+        .menuActionDismissBehavior(.disabled)
+        .environment(\.colorScheme, selected ? .light : .dark)
+        .accessibilityLabel("Half Page")
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .accessibilityIdentifier("displayOptions.tile.half page")
     }
 
     private func sepiaPill(width: CGFloat) -> some View {
@@ -111,13 +135,8 @@ struct DisplayOptionsOverlay: View {
     private var navigationRow: some View {
         let column = GridItem(.fixed(OverlayMetrics.circleDiameter), spacing: OverlayMetrics.spacing)
         return LazyVGrid(columns: Array(repeating: column, count: 4), alignment: .leading, spacing: OverlayMetrics.spacing) {
-            OptionCircle(label: "Performance", symbol: "arrow.up.left.and.arrow.down.right", isSelected: settings.performanceMode) {
-                settings.performanceMode.toggle()
-                if settings.performanceMode {
-                    shell.showsDisplayOptions = false
-                    shell.controlsVisible = false
-                }
-            }
+            OptionCircle(label: "Performance", symbol: "arrow.up.left.and.arrow.down.right",
+                         isSelected: settings.performanceMode, action: togglePerformance, onLongPress: togglePerformance)
             if !app.isSecondaryWindow {
                 OptionCircle(label: "Cue", symbol: "circle.dashed", isSelected: false) {
                     shell.showsDisplayOptions = false
@@ -143,6 +162,14 @@ struct DisplayOptionsOverlay: View {
         }
     }
 
+    private func togglePerformance() {
+        settings.performanceMode.toggle()
+        if settings.performanceMode {
+            shell.showsDisplayOptions = false
+            shell.controlsVisible = false
+        }
+    }
+
     private func showFaceSettings() {
         shell.showsDisplayOptions = false
         shell.panels.panel = .settings(.faceGestures)
@@ -160,6 +187,20 @@ private struct OptionBackground<Outline: Shape>: View {
     }
 }
 
+private struct OptionTile: ViewModifier {
+    let isSelected: Bool
+    let width: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(isSelected ? Theme.overlay.selectedTileInk : Theme.overlay.tileInk)
+            .frame(width: width, height: OverlayMetrics.pillHeight)
+            .background(OptionBackground(outline: Capsule(), selected: isSelected))
+            .shadow(color: Theme.shadow.opacity(0.12), radius: 4, y: 2)
+            .contentShape(Capsule())
+    }
+}
+
 private struct OptionPill<Glyph: View>: View {
     let label: String
     let identifier: String
@@ -170,12 +211,7 @@ private struct OptionPill<Glyph: View>: View {
 
     var body: some View {
         Button(action: action) {
-            glyph(isSelected)
-                .foregroundStyle(isSelected ? Theme.overlay.selectedTileInk : Theme.overlay.tileInk)
-                .frame(width: width, height: OverlayMetrics.pillHeight)
-                .background(OptionBackground(outline: Capsule(), selected: isSelected))
-                .shadow(color: Theme.shadow.opacity(0.12), radius: 4, y: 2)
-                .contentShape(Capsule())
+            glyph(isSelected).modifier(OptionTile(isSelected: isSelected, width: width))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)

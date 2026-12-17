@@ -62,6 +62,7 @@ struct ViewingOptions: Equatable, Sendable {
     var twoUp = false
     var pageAdvance: PageAdvance = .visiblePages
     var halfPageTurns = false
+    var showTurnIndicators = false
     var performanceMode = false
     var rightToLeft = false
     var pageTransition: PageTransition = .curl

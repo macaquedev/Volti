@@ -8,6 +8,7 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
     let renderToken = RenderToken()
     private(set) var geometry: SpreadGeometry
     var onDividerMoved: ((CGFloat?) -> Void)?
+    private var turnIndicator: CAShapeLayer?
     private var dividerView: HalfPageDivider?
     private var dragOrigin: CGFloat?
     private var markers: [(dot: PageMarker, index: Int)] = []
@@ -62,7 +63,17 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
             applyDivider(at: divider)
         } else if geometry.frames.count == 2 {
             host.addSubview(GutterShadow(frame: gutterFrame))
+        } else if let point = geometry.indicatorPoint {
+            let arrow = HalfPageDivider.indicator()
+            arrow.position = point
+            host.layer.addSublayer(arrow)
+            turnIndicator = arrow
         }
+    }
+
+    func moveTurnIndicator(to point: CGPoint) {
+        geometry.indicatorPoint = point
+        turnIndicator?.position = point
     }
 
     func isDividerTouch(_ view: UIView?) -> Bool {
@@ -172,6 +183,7 @@ final class PageCanvas: UIScrollView, UIScrollViewDelegate {
         didSet {
             panGestureRecognizer.minimumNumberOfTouches = isEditingAnnotations ? 2 : 1
             guard oldValue != isEditingAnnotations else { return }
+            turnIndicator?.isHidden = isEditingAnnotations
             if !isEditingAnnotations { markerTool = nil }
             refreshMarkers()
         }
@@ -590,6 +602,25 @@ private final class HalfPageDivider: UIView {
     private static let shadowHeight: CGFloat = 26
     private static let tabSize = CGSize(width: 31.5, height: HalfTurnGuide.tabHeight)
     private static let blue = UIColor(displayP3Red: 51 / 255, green: 118 / 255, blue: 161 / 255, alpha: 1)
+
+    static func indicator() -> CAShapeLayer {
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: 9, y: 2))
+        path.addLine(to: CGPoint(x: 2, y: 9))
+        path.addLine(to: CGPoint(x: 9, y: 16))
+        path.move(to: CGPoint(x: 2, y: 9))
+        path.addLine(to: CGPoint(x: 20, y: 9))
+        let arrow = CAShapeLayer()
+        arrow.bounds = CGRect(x: 0, y: 0, width: 22, height: 18)
+        arrow.path = path.cgPath
+        arrow.lineWidth = 3
+        arrow.lineCap = .round
+        arrow.lineJoin = .round
+        arrow.fillColor = nil
+        arrow.strokeColor = blue.withAlphaComponent(0.5).cgColor
+        arrow.actions = ["position": NSNull(), "hidden": NSNull()]
+        return arrow
+    }
 
     func move(to y: CGFloat) {
         frame.origin.y = y - Self.lineHeight / 2 - Self.shadowHeight

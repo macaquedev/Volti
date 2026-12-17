@@ -6,6 +6,7 @@ struct SpreadGeometry: Equatable {
     var offset: CGPoint
     var scrollsVertically: Bool
     var divider: CGFloat? = nil
+    var indicatorPoint: CGPoint? = nil
 
     /// Gesture locations are local to the unzoomed slot. Clip like the image
     /// mask, then normalize against the whole slot, including the hidden half.
@@ -106,6 +107,24 @@ struct SpreadLayout {
         return .page(target, anchor: scrolls && direction == .previous ? .bottom : .top)
     }
 
+    func geometry(for position: ReadingPosition, pageCount: Int, anchor: ScrollAnchor = .top,
+                  aspect: (Int) -> CGFloat, guide: (Int) -> CGFloat?) -> (pages: [Int], geometry: SpreadGeometry) {
+        let paging = rules(pageCount: pageCount)
+        let pages = paging.spreadPages(at: position)
+        var sheet = geometry(aspects: pages.map(aspect), anchor: anchor,
+                             dividerFraction: position.half ? guide(position.page) : nil)
+        // Preview only a real upcoming half turn. A divider would also clip the page.
+        if options.showTurnIndicators && paging.next(after: position)?.half == true {
+            let y = guidePosition(height: sheet.frames[0].height, fraction: guide(position.page))
+            sheet.indicatorPoint = CGPoint(x: sheet.offset.x + container.width - 18, y: y)
+        }
+        return (pages, sheet)
+    }
+
+    private func guidePosition(height: CGFloat, fraction: CGFloat?) -> CGFloat {
+        HalfTurnGuide(pageHeight: height, visibleHeight: container.height).position(for: fraction)
+    }
+
     func geometry(aspects: [CGFloat], anchor: ScrollAnchor = .top, dividerFraction: CGFloat? = nil) -> SpreadGeometry {
         if usesTwoUp { return twoUpGeometry(aspects) }
         if usesHalfPage && isHalfStep && aspects.count == 2 { return halfPageGeometry(aspects, dividerFraction) }
@@ -130,9 +149,8 @@ struct SpreadLayout {
         let content = CGSize(width: max(container.width, sizes[0].width, sizes[1].width),
                              height: max(container.height, sizes[0].height, sizes[1].height))
         let frames = sizes.map { CGRect(x: (content.width - $0.width) / 2, y: 0, width: $0.width, height: $0.height) }
-        let guide = HalfTurnGuide(pageHeight: sizes[0].height, visibleHeight: container.height)
         return SpreadGeometry(content: content, frames: frames, offset: centeringOffset(content),
-                              scrollsVertically: false, divider: guide.position(for: fraction))
+                              scrollsVertically: false, divider: guidePosition(height: sizes[0].height, fraction: fraction))
     }
 
     private func pageSize(in box: CGSize, aspect: CGFloat) -> CGSize {
