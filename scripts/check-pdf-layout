@@ -172,6 +172,8 @@ def check_annotations(before, after, transform, mode):
     exported = {item.info["id"]: item for item in after.annots()}
     name = f"volti:42:{i}:ink"
     text = exported.pop(f"volti:42:{i}:text")
+    if i in (0, 6):
+        long_note = exported.pop(f"long-note-{i}")
     assert set(exported) == set(existing) | {name}, (context, exported.keys())
     for key, source in existing.items():
         result = exported[key]
@@ -267,6 +269,9 @@ def check_annotations(before, after, transform, mode):
                   if any(span["text"].strip().startswith("Check") for span in line["spans"])]
     displayed = pdf.Point(direction) * after.rotation_matrix - pdf.Point() * after.rotation_matrix
     assert displayed == (pdf.Point(0, 1) if rotated else pdf.Point(1, 0)), (context, "text turned after editing", displayed)
+    if i in (0, 6):
+        long_note.set_info(content=long_note.info["content"].replace("Watch", "Check"))
+        long_note.update()
     if i == 0:
         # Check explicit Unicode line breaks and that the final line fits.
         text.set_info(content="東京\n音楽\n平和")
@@ -300,6 +305,12 @@ def main():
                 after.save(updated)
             with pdf.open(updated) as edited:
                 check_line_widths(edited, mode)
+                for i in (0, 6):
+                    page = edited[i]
+                    note = page.load_annot(f"long-note-{i}")
+                    lines = [line.strip() for line in note.get_text().splitlines()]
+                    expected = ["Check the", "conductor before", "the last repeat"] + ["Cue"] * 13
+                    assert lines == expected, (mode, i, lines)
             print("PASS", mode, "nine page layouts, crop, rotations, source annotations, new ink and edited text")
 
 

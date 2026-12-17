@@ -348,7 +348,8 @@ enum AnnotationAppearance {
                     ?? rasterDraft(mark, colour: colour) else { return nil }
             draft.bounds = draft.bounds.union(layout.box)
             draft.textBounds = PDFAnnotationDraft.editableTextBounds(
-                layout.box.inset(by: layout.insets), baselines: lines.map(\.baseline.y), fontSize: mark.size)
+                layout.box.inset(by: layout.insets), within: draft.bounds,
+                baselines: lines.map(\.baseline.y), fontSize: mark.size)
             draft.subtype = .freeText
             draft.name = name
             draft.layerID = layerID

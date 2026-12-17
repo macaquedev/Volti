@@ -29,13 +29,19 @@ struct PDFAnnotationDraft: Sendable {
     /// MuPDF regenerates FreeText at 0.8 em from the top and 1.2 em
     /// between baselines. Center that run on the actual TextKit baselines
     /// so a different line spacing moves both ends as little as possible.
-    static func editableTextBounds(_ area: CGRect, baselines: [CGFloat], fontSize: Double) -> CGRect {
+    static func editableTextBounds(
+        _ area: CGRect, within bounds: CGRect, baselines: [CGFloat], fontSize: Double
+    ) -> CGRect {
         guard let first = baselines.first, let last = baselines.last else { return area }
         let em = CGFloat(fontSize)
         let leading = 1.2 * em
         let span = CGFloat(baselines.count - 1) * leading
         let top = (first + last - span) / 2 - 0.8 * em
-        return CGRect(x: area.minX, y: top, width: area.width, height: max(area.height, span + leading))
+        // Long notes can outgrow the editor's vertical padding at 1.2 em.
+        // Keep the fitted area inside the artwork so /RD retains the wrap width.
+        let height = min(bounds.height, max(area.height, span + leading))
+        let y = max(bounds.minY, min(top, bounds.maxY - height))
+        return CGRect(x: area.minX, y: y, width: area.width, height: height)
     }
 
     /// ISO 32000-1 table 174 orders /RD as left, top, right, bottom.

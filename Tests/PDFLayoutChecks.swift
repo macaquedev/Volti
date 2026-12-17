@@ -14,10 +14,13 @@ struct PDFLayoutChecks {
             PDFLayerDraft(id: 42, name: "Layout ink", isVisible: true)
         ])
         let textArea = CGRect(x: 2, y: 7, width: 90, height: 45)
-        let lines = PDFAnnotationDraft.editableTextBounds(textArea, baselines: [17, 27, 37, 47], fontSize: 10)
+        let outer = textArea.insetBy(dx: -6, dy: -9)
+        let lines = PDFAnnotationDraft.editableTextBounds(textArea, within: outer, baselines: [17, 27, 37, 47], fontSize: 10)
         precondition(lines.minX == 2 && lines.width == 90 && lines.height == 48)
         precondition(lines.minY + 8 == 14 && lines.minY + 8 + 3 * 12 == 50)
-        let single = PDFAnnotationDraft.editableTextBounds(textArea, baselines: [19], fontSize: 10)
+        let tall = PDFAnnotationDraft.editableTextBounds(textArea, within: outer, baselines: [17, 27, 37, 47, 57, 67], fontSize: 10)
+        precondition(tall == CGRect(x: 2, y: outer.minY, width: 90, height: outer.height))
+        let single = PDFAnnotationDraft.editableTextBounds(textArea, within: outer, baselines: [19], fontSize: 10)
         precondition(single.minY == 11 && single.height == textArea.height)
         for page in pages.indices {
             let points = [CGPoint(x: 150, y: 250), CGPoint(x: 400, y: 250), CGPoint(x: 400, y: 370)]
@@ -28,13 +31,15 @@ struct PDFLayoutChecks {
                 appearance: PDFAppearanceDraft(content: Data(path.utf8)),
                 colour: [1, 0, 0], inkList: [points], lineWidth: 14))
             let fontSize = 20.833
+            let box = CGRect(x: 110, y: 125, width: 193, height: 93)
             var text = PDFAnnotationDraft(
                 subtype: .freeText, name: "volti:42:\(page):text", layerID: 42, page: page,
-                bounds: CGRect(x: 110, y: 125, width: 193, height: 93),
+                bounds: box,
                 appearance: PDFAppearanceDraft(content: Data("110 125 193 93 re S".utf8)),
                 contents: "Watch the conductor before the last repeat", fontSize: fontSize,
                 textBounds: PDFAnnotationDraft.editableTextBounds(
-                    CGRect(x: 116, y: 137, width: 181, height: 72), baselines: [156, 180, 204], fontSize: fontSize))
+                    CGRect(x: 116, y: 137, width: 181, height: 72), within: box,
+                    baselines: [156, 180, 204], fontSize: fontSize))
             if page == 3 || page == 6 {
                 // A mark rotated clockwise before the page transform.
                 text.clockwiseRotation = 90
@@ -46,6 +51,29 @@ struct PDFLayoutChecks {
             let geometry = pages[page].geometry
             let frame = text.textFrame(in: geometry)!
             precondition(frame.bounds.contains(text.bounds) && geometry.box.contains(geometry.user(frame.bounds)))
+            // Long notes need slightly more vertical space when regenerated at 1.2 em.
+            if page == 0 || page == 6 {
+                var long = text
+                long.name = "long-note-\(page)"
+                long.bounds = CGRect(x: 110, y: 125, width: 193, height: 405)
+                long.contents = text.contents! + String(repeating: "\nCue", count: 13)
+                let area = PDFAnnotationDraft.editableTextBounds(
+                    CGRect(x: 116, y: 137, width: 181, height: 384), within: long.bounds,
+                    baselines: (0..<16).map { 156 + 24 * CGFloat($0) }, fontSize: fontSize)
+                if page == 6 {
+                    long.bounds = CGRect(x: 110, y: 125, width: 405, height: 193)
+                    long.textBounds = CGRect(x: long.bounds.maxX - (area.maxY - box.minY), y: 131,
+                                             width: area.height, height: area.width)
+                } else {
+                    let dy = geometry.pageSpaceHeight - long.bounds.maxY
+                    long.bounds = long.bounds.offsetBy(dx: 0, dy: dy)
+                    long.textBounds = area.offsetBy(dx: 0, dy: dy)
+                    precondition(long.textFrame(in: geometry)?.bounds == long.bounds)
+                }
+                let rect = long.bounds
+                long.appearance.content = Data("\(rect.minX) \(rect.minY) \(rect.width) \(rect.height) re S".utf8)
+                export.annotations.append(long)
+            }
             // An overlay at the bottom of the page must remain on paper.
             if page == 0 {
                 var edge = text
@@ -55,7 +83,7 @@ struct PDFLayoutChecks {
                 precondition(edge.textFrame(in: geometry)?.bounds == edge.bounds)
             }
             for invalid in [nil, CGRect.zero, text.bounds, text.bounds.offsetBy(dx: 1, dy: 1),
-                            CGRect(x: 120, y: 140, width: 0.00001, height: 30)] {
+                            text.bounds.insetBy(dx: -1, dy: 6), CGRect(x: 120, y: 140, width: 0.00001, height: 30)] {
                 text.textBounds = invalid
                 precondition(text.textFrame(in: geometry) == nil)
             }
