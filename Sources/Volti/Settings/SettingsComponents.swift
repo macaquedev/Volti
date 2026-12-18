@@ -358,6 +358,7 @@ struct SettingsSliderRow: View {
 struct SettingsScroll<Content: View>: View {
     @Environment(\.settingsCardLayout) private var cardLayout
     var indicators: ScrollIndicatorVisibility = .hidden
+    var bottomPadding: CGFloat = 30
     @ViewBuilder let content: () -> Content
 
     var body: some View {
@@ -365,7 +366,7 @@ struct SettingsScroll<Content: View>: View {
             VStack(alignment: .leading, spacing: 26) { content() }
                 .padding(.horizontal, cardLayout ? 16 : 20)
                 .padding(.top, 4)
-                .padding(.bottom, 30)
+                .padding(.bottom, bottomPadding)
         }
         .scrollIndicators(indicators)
     }

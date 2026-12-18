@@ -162,7 +162,7 @@ private struct SettingsRootPage: View {
                 .background(Theme.panel.headerControl, in: Capsule())
                 .overlay(Capsule().strokeBorder(Theme.panel.controlOutline))
             }
-            SettingsScroll {
+            SettingsScroll(bottomPadding: 14) {
                 SettingsGroup(header: "General", tint: Theme.settingsTint.general) {
                     SettingsToggleRow(title: "Auto-lock", symbol: "lock", isOn: Binding(get: { !settings.keepAwake }, set: { settings.keepAwake = !$0 }))
                     SettingsLinkRow(title: "Search", symbol: "magnifyingglass", route: SettingsRoute.search)
