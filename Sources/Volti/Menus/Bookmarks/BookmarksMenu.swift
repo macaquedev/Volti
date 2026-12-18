@@ -118,7 +118,7 @@ struct BookmarksMenu: View {
             }
             .darkPanelList()
             .revealsFindOnPull($findRevealed)
-            .menuFind(isEditing ? nil : .bookmarks, reveal: $findRevealed)
+            .menuFind(.bookmarks, reveal: $findRevealed)
             .contentMargins(.bottom, app.isSecondaryWindow ? 0 : 18, for: .scrollContent)
 
             // The list can intercept taps at the edges of floating controls.
@@ -172,10 +172,10 @@ struct BookmarksMenu: View {
 
         return VStack(alignment: .leading, spacing: secondary ? 9 : 0) {
             // SidebarTitle overlays the library name. Reserve its space before Find
-            // or the segment bar, including while editing hides Find.
+            // or the segment bar.
             SidebarTitle(title: SegmentTextLayout.title(state.segment.title), subtitle: subtitle)
                 .padding(.bottom, secondary ? 0 : subtitle == nil ? 8 : 24)
-            if !isEditing && (secondary || findRevealed || !query.isEmpty) {
+            if secondary || findRevealed || !query.isEmpty {
                 FindField(text: $query, identifier: "menu.bookmarks.find", glass: secondary)
                     .padding(.bottom, secondary ? 0 : 10)
             }
