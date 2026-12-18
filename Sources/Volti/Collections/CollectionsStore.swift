@@ -607,8 +607,20 @@ struct CollectionsStore: Sendable {
             var bookmark = PageBookmark(id: original?.id, scoreID: scoreID, title: title,
                                         startPage: startPage, endPage: endPage, createdAt: original?.createdAt ?? Date())
             try Self.checkBookmarkRange(bookmark, pageCount: count)
-            if original == nil { try bookmark.insert(db) }
-            else { try bookmark.update(db) }
+            if original == nil {
+                try bookmark.insert(db)
+                // Manual Pages and Items keep the parent's categories, but
+                // start without its reference or score-specific values.
+                guard let id = bookmark.id else { throw BookmarkError.stale }
+                try db.execute(sql: """
+                    UPDATE score SET reference = NULL, rating = 0, difficulty = 0,
+                        durationSeconds = NULL, tempo = NULL, musicalKey = NULL
+                    WHERE bookmarkID = ? AND parentScoreID = ?
+                    """, arguments: [id, scoreID])
+                guard db.changesCount == 1 else { throw BookmarkError.stale }
+            } else {
+                try bookmark.update(db)
+            }
         }
     }
 

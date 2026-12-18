@@ -535,15 +535,11 @@ private func checkBookmarkWrites(in db: DatabaseQueue) async throws {
             preconditionFailure("Accepted invalid pages")
         } catch CollectionsStore.BookmarkError.invalidRange {}
     }
+    try await db.write(installBookmarkEntryFixture)
     try await store.saveBookmark(nil, for: document(2), title: "Page", startPage: 4, endPage: nil)
     try await store.saveBookmark(nil, for: document(2), title: "Item", startPage: 0, endPage: 1)
     let original = try await bookmarks()
     precondition(original.count == 2)
-    // Mirror the virtual rows without running the full score migration.
-    try await db.write { db in
-        try db.execute(sql: "INSERT INTO score(id, bookmarkID, pageCount) VALUES (5, ?, 1), (6, ?, 2)",
-                       arguments: [original[0].id, original[1].id])
-    }
     // The physical row resolves, then ReaderStorage rejects its empty document.
     try await db.write { try $0.execute(sql: "INSERT INTO score(id, pageCount) VALUES (7, 0)") }
     do {

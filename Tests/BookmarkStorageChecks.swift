@@ -343,7 +343,102 @@ private func checkFlagDeletionScope() async throws {
     print("PASS: atomic flag deletion, scope, row and document identity, dormant and live child access")
 }
 
+private func checkManualBookmarkDefaults(upgrading: Bool) async throws {
+    let queue = try DatabaseQueue()
+    let migrator = AppDatabase.migrator
+    if upgrading { try migrator.migrate(queue, upTo: "score-libraries") }
+    else { try migrator.migrate(queue) }
+
+    let date = Date(timeIntervalSince1970: 100)
+    let document = AnnotationDocument(scoreID: 1, sha256: "book", addedAt: date)
+    try await queue.write { db in
+        try db.execute(sql: """
+            INSERT INTO score(id, filename, title, pageCount, addedAt, sha256, fileSize, modifiedAt,
+                composer, genres, tags, labels, reference, rating, difficulty, durationSeconds, tempo, musicalKey)
+            VALUES(1, 'Manual.pdf', 'Manual', 4, ?, 'book', 100, CURRENT_TIMESTAMP,
+                'Composer', 'Genre', 'Tag', 'Label', 'Reference', 4, 3, 90, 101, 'C');
+            INSERT INTO scoreLibrary VALUES(1, 'Library', 0);
+            INSERT INTO library_score VALUES(1, 1);
+            """, arguments: [date])
+        if upgrading {
+            try db.execute(sql: """
+                INSERT INTO pageBookmark(scoreID, title, startPage, endPage, createdAt)
+                VALUES(1, 'Before upgrade', 1, 2, CURRENT_TIMESTAMP)
+                """)
+        }
+    }
+    if upgrading { try migrator.migrate(queue) }
+
+    let store = CollectionsStore(dbQueue: queue)
+    let originalParent = try await queue.read { try Score.fetchOne($0, key: 1)! }
+    try await store.saveBookmark(nil, for: document, title: "Page", startPage: 2, endPage: nil)
+    try await store.saveBookmark(nil, for: document, title: "Single", startPage: 3, endPage: 3)
+    try await store.saveBookmark(nil, for: document, title: "Range", startPage: 1, endPage: 3)
+
+    @Sendable func expectManualDefaults(_ score: Score, range: Range<Int>, isItem: Bool) {
+        precondition(score.isItemBookmark == isItem && score.documentRange == range)
+        precondition(score.composer == "Composer" && score.genres == "Genre")
+        precondition(score.tags == "Tag" && score.labels == "Label")
+        precondition(score.reference == nil && score.rating == 0 && score.difficulty == 0)
+        precondition(score.durationSeconds == nil && score.tempo == nil && score.musicalKey == nil)
+    }
+
+    let page = try await queue.read { db in
+        let entries = try Score.availableEntries.order(Column("id")).fetchAll(db)
+        let manual = Array(entries.suffix(3))
+        precondition(entries.count == (upgrading ? 5 : 4) && entries[0] == originalParent)
+        if upgrading {
+            let old = entries[1]
+            precondition(old.title == "Before upgrade" && old.reference == "Reference")
+            precondition(old.rating == 4 && old.difficulty == 3 && old.tempo == 101 && old.musicalKey == "C")
+        }
+        expectManualDefaults(manual[0], range: 2..<3, isItem: false)
+        expectManualDefaults(manual[1], range: 3..<4, isItem: true)
+        expectManualDefaults(manual[2], range: 1..<4, isItem: true)
+        for entry in manual {
+            let current = try entry.currentDocument(in: db)
+            precondition(current == entry && entry.parentScoreID == originalParent.id)
+            let libraries = try Int.fetchAll(db, sql: "SELECT libraryID FROM library_score WHERE itemID = ?",
+                                             arguments: [entry.id])
+            precondition(libraries == [1])
+        }
+        return try PageBookmark.fetchOne(db, key: manual[0].bookmarkID)!
+    }
+
+    try await store.saveBookmark(page, for: document, title: "Converted", startPage: 1, endPage: 2)
+    let convertedPage = try await queue.write { db in
+        let converted = try Score.availableEntries.filter(Column("bookmarkID") == page.id).fetchOne(db)!
+        expectManualDefaults(converted, range: 1..<3, isItem: true)
+        try db.execute(sql: """
+            UPDATE score SET reference = 'Explicit', rating = 2, difficulty = 1,
+                durationSeconds = 45, tempo = 99, musicalKey = 'A' WHERE bookmarkID = ?
+            """, arguments: [page.id])
+        return try PageBookmark.fetchOne(db, key: page.id)!
+    }
+    try await store.saveBookmark(convertedPage, for: document, title: "Page again", startPage: 2, endPage: nil)
+    try await queue.read { db in
+        let edited = try Score.availableEntries.filter(Column("bookmarkID") == page.id).fetchOne(db)!
+        precondition(!edited.isItemBookmark && edited.documentRange == 2..<3)
+        precondition(edited.reference == "Explicit" && edited.rating == 2 && edited.difficulty == 1)
+        precondition(edited.durationSeconds == 45 && edited.tempo == 99 && edited.musicalKey == "A")
+    }
+
+    let before = try await queue.write { db in
+        try db.execute(sql: "DROP TRIGGER bookmark_create")
+        return try PageBookmark.fetchCount(db)
+    }
+    do {
+        try await store.saveBookmark(nil, for: document, title: "Missing entry", startPage: 0, endPage: nil)
+        preconditionFailure("Saved a bookmark without its derived entry")
+    } catch CollectionsStore.BookmarkError.stale {}
+    let after = try await queue.read { try PageBookmark.fetchCount($0) }
+    precondition(after == before)
+}
+
 func checkBookmarkStorage() async throws {
+    try await checkManualBookmarkDefaults(upgrading: false)
+    try await checkManualBookmarkDefaults(upgrading: true)
+    print("PASS: manual bookmark defaults on fresh and upgraded databases, conversion and rollback")
     try await checkFlagDeletionScope()
     try await checkBookmarkClones()
     try await checkIndexMetadata()

@@ -212,7 +212,27 @@ private func bookmarkDatabase(for document: AnnotationDocument) async throws -> 
     var migrator = DatabaseMigrator()
     CollectionsMigrations.register(in: &migrator)
     try migrator.migrate(db)
+    try await db.write(installBookmarkEntryFixture)
     return db
+}
+
+// Stand in for the derived row in the focused collection database. The
+// full storage checks cover inheritance and synchronization by real triggers.
+func installBookmarkEntryFixture(_ db: Database) throws {
+    try db.execute(sql: """
+        ALTER TABLE score ADD COLUMN parentScoreID INTEGER;
+        ALTER TABLE score ADD COLUMN reference TEXT;
+        ALTER TABLE score ADD COLUMN rating INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE score ADD COLUMN difficulty INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE score ADD COLUMN durationSeconds INTEGER;
+        ALTER TABLE score ADD COLUMN tempo INTEGER;
+        ALTER TABLE score ADD COLUMN musicalKey TEXT;
+        CREATE TRIGGER bookmark_entry_fixture AFTER INSERT ON pageBookmark
+        BEGIN
+            INSERT INTO score(bookmarkID, parentScoreID, pageCount)
+            VALUES(NEW.id, NEW.scoreID, coalesce(NEW.endPage, NEW.startPage) - NEW.startPage + 1);
+        END;
+        """)
 }
 
 private func checkOutlineImport() async throws {
