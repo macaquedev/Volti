@@ -29,6 +29,8 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private var showsTabs = false
     private var bestFitControls = false
     private var resizeGhost: PageCanvas?
+    private static let slideKey = "pageSlide"
+    private weak var outgoingPage: UIView?
     private var curlTurn: (view: PageCurlView, settle: () -> Void)?
     private var draggedCurl: (direction: TurnDirection, returnTo: ReadingPosition)?
     private struct FingerDrag {
@@ -319,7 +321,8 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         newCanvas.isEditingAnnotations = annotations?.isEditing == true
         transition(to: newCanvas, direction: direction, draggedFrom: origin)
         #if VOLTI_REMOTE
-        TurnProfiler.shared.watchAnimation(for: Motion.pageTurnDuration)
+        let slides = options.pageTransition == .slide || options.pageTransition == .stack
+        TurnProfiler.shared.watchAnimation(for: slides ? Motion.pageSlideDuration : Motion.pageTurnDuration)
         #endif
         model.positionDidChange(target)
         prefetchNeighbours()
@@ -560,6 +563,8 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
         if resizeGhost != nil { settleResize() }
         draggedCurl = nil
         curlTurn?.settle()
+        outgoingPage?.removeFromSuperview()
+        canvas?.layer.removeAnimation(forKey: Self.slideKey)
         var old: UIView? = canvas
         var direction = direction
         if old == nil, let incoming = model.incomingTurn {
@@ -577,29 +582,26 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             old?.removeFromSuperview()
             return
         }
-        let distance = options.horizontalOffset(host.bounds.width)
         switch options.pageTransition {
-        case .stack:
-            let covering = direction == .next ? newCanvas : old
-            let revealed = direction == .next ? old : newCanvas
-            host.addSubview(newCanvas)
-            host.bringSubviewToFront(covering)
-            if direction == .next { newCanvas.transform = CGAffineTransform(translationX: distance, y: 0) }
-            UIView.animate(withDuration: Motion.pageTurnDuration, delay: 0, options: [Motion.pageTurnCurve]) {
-                covering.transform = direction == .next ? .identity : CGAffineTransform(translationX: distance, y: 0)
-            } completion: { _ in
-                old.removeFromSuperview()
-                revealed.transform = .identity
-                newCanvas.transform = .identity
+        case .stack, .slide:
+            let offsets = options.pageOffsets(for: direction, width: host.bounds.width)
+            if offsets.incoming == 0 {
+                host.insertSubview(newCanvas, belowSubview: old)
+            } else {
+                host.addSubview(newCanvas)
             }
-        case .slide:
-            let sign: CGFloat = direction == .next ? 1 : -1
-            newCanvas.transform = CGAffineTransform(translationX: sign * distance, y: 0)
-            host.addSubview(newCanvas)
-            UIView.animate(withDuration: Motion.pageTurnDuration, delay: 0, options: [Motion.pageTurnCurve]) {
-                newCanvas.transform = .identity
-                old.transform = CGAffineTransform(translationX: -sign * distance, y: 0)
-            } completion: { _ in old.removeFromSuperview() }
+            old.isUserInteractionEnabled = false
+            outgoingPage = old
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { [weak old] in old?.removeFromSuperview() }
+            if offsets.outgoing != 0 {
+                old.alpha = 0
+                old.layer.add(Motion.pageSlide(offset: offsets.outgoing, entering: false), forKey: Self.slideKey)
+            }
+            if offsets.incoming != 0 {
+                newCanvas.layer.add(Motion.pageSlide(offset: offsets.incoming, entering: true), forKey: Self.slideKey)
+            }
+            CATransaction.commit()
         case .curl:
             curl(from: old, to: newCanvas, direction: direction, draggedFrom: origin)
         case .none:

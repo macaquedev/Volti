@@ -651,6 +651,14 @@ struct ReaderChecks {
             precondition(options.horizontalTurn(.next) == (reversed ? .previous : .next))
             precondition(options.horizontalTurn(.previous) == (reversed ? .next : .previous))
             precondition(options.horizontalOffset(leading - trailing) < 0)
+
+            let earlier: CGFloat = reversed ? 1024 : -1024
+            options.pageTransition = .stack
+            precondition(options.pageOffsets(for: .next, width: 1024) == (earlier, 0))
+            precondition(options.pageOffsets(for: .previous, width: 1024) == (0, earlier))
+            options.pageTransition = .slide
+            precondition(options.pageOffsets(for: .next, width: 1024) == (earlier, -earlier))
+            precondition(options.pageOffsets(for: .previous, width: 1024) == (-earlier, earlier))
         }
         print("Horizontal tap, performance mode, swipe and drag directions passed")
     }

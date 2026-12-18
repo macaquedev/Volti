@@ -33,7 +33,24 @@ enum Motion {
 
     // Page turns
     static let pageTurnDuration: TimeInterval = 0.16
-    static let pageTurnCurve: UIView.AnimationOptions = .curveEaseOut
+    static let pageSlideDuration: TimeInterval = 0.215
+
+    /// The sheet is opaque once at least half its width is on screen.
+    static func pageSlide(offset: CGFloat, entering: Bool) -> CAAnimation {
+        let travel = CABasicAnimation(keyPath: "transform.translation.x")
+        travel.fromValue = entering ? offset : 0
+        travel.toValue = entering ? 0 : offset
+        let fade = CAKeyframeAnimation(keyPath: "opacity")
+        fade.values = entering ? [0, 1, 1] : [1, 1, 0]
+        let group = CAAnimationGroup()
+        group.duration = pageSlideDuration
+        travel.duration = group.duration
+        fade.duration = group.duration
+        group.animations = [travel, fade]
+        group.timingFunction = CAMediaTimingFunction(name: .default)
+        return group
+    }
+
     static let pageCurlEasing: UnitCurve = .easeOut
     static let pageCurlCommitProgress: CGFloat = 0.3
     static let pageCurlCommitVelocity: CGFloat = 600

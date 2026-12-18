@@ -105,6 +105,13 @@ struct ViewingOptions: Equatable, Sendable {
         return motion < 0 ? .next : .previous
     }
 
+    /// Stack lifts the earlier sheet. Slide carries both sheets across the same edge.
+    func pageOffsets(for turn: TurnDirection, width: CGFloat) -> (outgoing: CGFloat, incoming: CGFloat) {
+        let earlier = horizontalOffset(-width)
+        let later: CGFloat = pageTransition == .slide ? -earlier : 0
+        return turn == .next ? (earlier, later) : (later, earlier)
+    }
+
     func horizontalOffset(_ x: CGFloat) -> CGFloat {
         rightToLeft ? -x : x
     }
