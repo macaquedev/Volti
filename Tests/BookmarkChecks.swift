@@ -195,6 +195,33 @@ func checkBookmarkSaves() async throws {
     try await submit(plus, another: false, failing: false)
     let result = try await saved()
     precondition(result.count == 3 && Array(result.prefix(2)) == renamed && result[2].title == "Another page")
+
+    // The chapter ends at 4. Switching to Page and typing 3 leaves To hidden.
+    let sequence = BookmarkDraft(score: score, pageCount: 5, page: 0)
+    sequence.selectItem(true)
+    sequence.endField = "4"
+    sequence.selectItem(false)
+    sequence.fromText = "3"
+    sequence.title = "Across"
+    try await submit(sequence, another: true, failing: false)
+    let page = try await saved().last!
+    precondition(page.startPage == 2 && !page.isItem)
+    precondition(sequence.fromText == "5" && sequence.previewPage == 4 && !sequence.isItem)
+
+    let change = BookmarkDraft(score: score, pageCount: 5, bookmark: page)
+    change.selectItem(true)
+    change.endField = "3"
+    try await submit(change, another: true, failing: false)
+    precondition(change.fromText == "4" && change.toText == "4" && change.previewPage == 3)
+    precondition(BookmarkDraft(score: score, pageCount: 5, page: 0).isItem)
+    change.title = "Last"
+    change.endField = "5"
+    try await submit(change, another: true, failing: false)
+    precondition(change.fromText == "6" && change.toText == "6" && change.previewPage == 4)
+    change.title = "After the end"
+    precondition(!change.isValid && change.issue?.from == true && change.issue?.to == false)
+    precondition(change.save(in: store, addAnother: true) { preconditionFailure() } == nil)
+    print("PASS: bookmark + uses the retained end and blocks out-of-range suggestions")
     print("PASS: bookmark field validation, preview bounds and persisted Page to Item conversion")
     print("PASS: bookmark Save, + and Edit retain failed drafts, reject duplicate taps and retry once")
 }

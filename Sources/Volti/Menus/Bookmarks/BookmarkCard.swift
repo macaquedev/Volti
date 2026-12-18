@@ -79,7 +79,13 @@ final class BookmarkDraft: Identifiable {
     /// Picking a text occurrence starts a one-page range, even if To is hidden.
     func selectPage(_ page: Int) {
         guard (0..<pageCount).contains(page) else { return }
-        previewPage = page
+        setFields(at: page)
+    }
+
+    private func setFields(at page: Int) {
+        // After + the suggested range can start just beyond the last page.
+        // Only the preview must stay on an existing sheet.
+        previewPage = min(page, pageCount - 1)
         fromText = String(page + 1)
         itemEnd = fromText
     }
@@ -108,7 +114,7 @@ final class BookmarkDraft: Identifiable {
         }
         if from > pageCount || to > pageCount {
             return Issue(message: "Page numbers cannot be greater than the file’s page count.",
-                         from: from > pageCount, to: to > pageCount)
+                         from: from > pageCount, to: from <= pageCount)
         }
         if isItem && to < from {
             return Issue(message: "The last page is less than the first page.", from: true, to: true)
@@ -131,6 +137,9 @@ final class BookmarkDraft: Identifiable {
         let document = AnnotationDocument(scoreID: scoreID, sha256: score.sha256, addedAt: score.addedAt)
         let name = trimmedTitle
         let end = endPage
+        // + advances from To, including the retained To on a new Page draft.
+        // An edited Page has no To and starts the next draft on page one.
+        let next = existing != nil && !isItem ? 0 : (pageIndex(itemEnd).map { $0 + 1 } ?? 0)
         isSaving = true
         saveError = nil
         return Task {
@@ -141,11 +150,11 @@ final class BookmarkDraft: Identifiable {
                 saveError = error.localizedDescription
                 return
             }
+            if existing?.isItem == false && isItem { BookmarkKindMemory.lastKindIsPage = false }
             if addAnother {
-                let next = existing == nil ? min((end ?? start) + 1, pageCount - 1) : 0
                 existing = nil
                 title = ""
-                selectPage(next)
+                setFields(at: min(next, Int.max - 1))
             }
             onSuccess()
         }
