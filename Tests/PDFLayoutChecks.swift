@@ -1,7 +1,9 @@
 import Foundation
 
 /// Export both measured layouts with one native editable stroke per source page.
+#if !PDF_HOST_BATCH
 @main
+#endif
 struct PDFLayoutChecks {
     static func main() throws {
         let input = URL(fileURLWithPath: CommandLine.arguments[1])

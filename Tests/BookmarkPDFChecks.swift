@@ -57,7 +57,9 @@ actor AnnotationStore {
     }
 }
 
+#if !PDF_HOST_BATCH
 @main
+#endif
 struct BookmarkPDFChecks {
     static func main() async throws {
         let paths = CommandLine.arguments.dropFirst().map { URL(fileURLWithPath: $0) }

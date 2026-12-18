@@ -7,9 +7,9 @@ import tempfile
 
 import pymupdf as pdf
 
+from pdf_host import build
 
-ROOT = Path(__file__).resolve().parents[1]
-SWIFT = ROOT / "Sources/Volti"
+
 SPLIT_ID = "volti:7:3:split"
 PIECES = ("piece-0", "piece-1", "tap")
 SHORT_ID = "volti:7:1:short"
@@ -18,14 +18,6 @@ PRESSURE_HOLE_ID = "volti:7:1:pressure-hole"
 EDGE_ID = "volti:7:1:edge"
 SHAPES = {"Square": 400, "Circle": 640}
 BLEND_IDS = ("volti:7:2:multiply", "volti:7:2:normal")
-
-
-def build(binary, test="PDFExportChecks.swift", extra=()):
-    files = [SWIFT / f"PDF/PDF{name}.swift" for name in
-             ("AnnotationWriter", "InkEdge", "ExportLayout", "File", "Lexer", "Object", "PageAssembly", "Security", "Update")]
-    files += [SWIFT / name for name in ("Reader/PageNumbering.swift", "Reader/Annotation/AnnotationSpace.swift",
-                                        "Import/Inflate.swift")]
-    subprocess.run([ROOT / "scripts/swiftc-zlib", *files, *extra, ROOT / "Tests" / test, "-o", binary], check=True)
 
 
 def fixture(path):
@@ -547,13 +539,12 @@ def edit_like_okular(path):
         assert page.load_annot(blue).border["width"] == 5
 
 
-def main():
+def main(driver=None):
     if not __debug__:
         raise RuntimeError("Run without Python optimization so assertions remain enabled")
     with tempfile.TemporaryDirectory(prefix="volti-export-") as tmp:
         root = Path(tmp)
-        binary = root / "pdf-checks"
-        build(binary)
+        binary = build(root, "pdf-export", driver)
         fixture(root / "source.pdf")
         # An encrypted increment still needs a readable, unencrypted xref stream.
         protected = root / "protected.pdf"

@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Test the incremental writer against measured forScore display geometry."""
 from pathlib import Path
-import runpy
 import subprocess
 import tempfile
 
 import pymupdf as pdf
 
+from pdf_host import build
 
-build = runpy.run_path(str(Path(__file__).with_name("check-pdf-export")))["build"]
 
 # width, height, /Rotate of the synthetic source, in physical PDF points.
 PAGES = [(612, 792, 0), (595, 842, 0), (620, 620, 0), (792, 612, 0), (400, 950, 0),
@@ -280,13 +279,12 @@ def check_annotations(before, after, transform, mode):
         assert text.get_text().splitlines() == ["東京", "音楽", "平和"]
 
 
-def main():
+def main(driver=None):
     if not __debug__:
         raise RuntimeError("Run without Python optimization so assertions remain enabled")
     with tempfile.TemporaryDirectory(prefix="volti-layout-") as tmp:
         root = Path(tmp)
-        binary = root / "pdf-layout"
-        build(binary, test="PDFLayoutChecks.swift")
+        binary = build(root, "pdf-layout", driver)
         source = root / "input.pdf"
         fixture(source)
         original = source.read_bytes()

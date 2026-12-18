@@ -7,6 +7,8 @@ import tempfile
 
 import pymupdf as pdf
 
+from pdf_host import build
+
 
 def check_author_marks(root, binary):
     # Reply targets are indirect references. A copied note can pull an excluded
@@ -67,15 +69,13 @@ def check_author_marks(root, binary):
     assert source.read_bytes() == original
 
 
-def main():
+def main(driver=None):
     checks = runpy.run_path(str(Path(__file__).with_name("check-pdf-export")))
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        binary, source, output, edited = [root / name for name in
-                                          ("check", "source.pdf", "output.pdf", "edited.pdf")]
+        source, output, edited = [root / name for name in ("source.pdf", "output.pdf", "edited.pdf")]
         scoped = root / "scoped.pdf"
-        checks["build"](binary, "BookmarkPDFChecks.swift", [checks["SWIFT"] / "PDF" / name for name in
-                                                           ("PDFExportSnapshots.swift", "PDFSource.swift")])
+        binary = build(root, "bookmark-pdf", driver)
         with pdf.open() as doc:
             for index in range(5):
                 page = doc.new_page(width=612, height=800)

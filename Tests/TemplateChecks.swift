@@ -1,6 +1,8 @@
 import Foundation
 
+#if !PDF_HOST_BATCH
 @main
+#endif
 struct TemplateChecks {
     static func main() throws {
         let urls = CommandLine.arguments.dropFirst().map { URL(fileURLWithPath: $0) }

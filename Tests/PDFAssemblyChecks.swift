@@ -1,6 +1,8 @@
 import Foundation
 
+#if !PDF_HOST_BATCH
 @main
+#endif
 struct PDFAssemblyChecks {
     /// The initial table reserves 4. A subsequent hybrid revision supplies
     /// its value in object stream 5 and switches to the new catalog.

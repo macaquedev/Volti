@@ -2,11 +2,15 @@
 """Run Volti host checks. With no targets, run every group."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
+
+from pdf_host import PDF_CHECKS, build_driver
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -68,22 +72,25 @@ def parse():
     return args.jobs, {name: extra.get(name, []) for name in names if name in selected}
 
 
-def run(item):
+def run(item, pdf_driver=None):
     name, args = item
     start = time.monotonic()
     print(f"Running {name}", flush=True)
     if name in GROUPS["storage"] and not (ROOT / ".build/checkouts/GRDB.swift/Package.swift").is_file():
         return name, False, "Missing local GRDB.swift checkout. Prepare it first or use --skip-storage.\n"
     try:
+        command = [ROOT / "scripts" / f"check-{name}", *args]
+        if pdf_driver is not None and name in PDF_CHECKS:
+            command = [sys.executable, ROOT / "scripts/pdf_host.py", name, pdf_driver.result()]
         # Several Python fixtures use assert, including those launched by shell checks.
-        result = subprocess.run([ROOT / "scripts" / f"check-{name}", *args], cwd=ROOT,
+        result = subprocess.run(command, cwd=ROOT,
                                 env={**os.environ, "PYTHONOPTIMIZE": "0"},
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
         output = result.stdout
         if result.returncode:
             output += f"\n{name} exited with status {result.returncode}\n"
         return name, result.returncode == 0, output + f"{name} took {time.monotonic() - start:.1f}s\n"
-    except OSError as error:
+    except (OSError, subprocess.CalledProcessError) as error:
         return name, False, f"{error}\n"
 
 
@@ -96,9 +103,14 @@ def main():
         batch = [item for item in checks.items() if (item[0] in GROUPS["storage"]) == storage]
         if not batch:
             continue
-        with ThreadPoolExecutor(max_workers=1 if storage else jobs) as pool:
+        with ExitStack() as stack:
+            directory = None
+            if not storage and PDF_CHECKS.keys() <= checks.keys():
+                directory = stack.enter_context(tempfile.TemporaryDirectory(prefix="volti-pdf-host-"))
+            pool = stack.enter_context(ThreadPoolExecutor(max_workers=1 if storage else jobs))
+            pdf_driver = pool.submit(build_driver, Path(directory)) if directory is not None else None
             try:
-                for name, passed, log in pool.map(run, batch):
+                for name, passed, log in pool.map(lambda item: run(item, pdf_driver), batch):
                     print(f"--- {name} ---\n{log}", end="", flush=True)
                     if not passed:
                         failures.append(name)

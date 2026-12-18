@@ -2,7 +2,9 @@ import Foundation
 
 /// Use the production incremental writer with hand-authored appearances
 /// because the app's PencilKit renderer is unavailable on Linux.
+#if !PDF_HOST_BATCH
 @main
+#endif
 struct PDFExportChecks {
     static func ink(page: Int, y: Int, rgb: [Double]) -> PDFAnnotationDraft {
         let points = [100, 200, 300].map { CGPoint(x: $0, y: y) }
