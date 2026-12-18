@@ -237,7 +237,7 @@ extension ScoreStore {
                 guard !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                       titles.insert(Data(draft.title.utf8)).inserted,
                       let start = draft.bookmarkStart, let end = draft.bookmarkEnd,
-                      start >= 0, start <= end, end < parent.pageCount
+                      PageBookmark.isValidRange(start: start, end: end, pageCount: parent.pageCount)
                 else { throw CollectionsStore.BookmarkError.invalidRange }
             }
         }
@@ -356,8 +356,8 @@ extension ScoreStore {
                     // An empty end converts an Item to a single Page at its start.
                     guard original.isItemBookmark, let start = edited.bookmarkStart,
                           let parentID = original.parentScoreID, let parent = try Score.fetchOne(db, key: parentID),
-                          start >= 0, start <= (edited.bookmarkEnd ?? start),
-                          (edited.bookmarkEnd ?? start) < parent.pageCount else { throw ReaderStorage.Conflict.score }
+                          PageBookmark.isValidRange(start: start, end: edited.bookmarkEnd, pageCount: parent.pageCount)
+                    else { throw ReaderStorage.Conflict.score }
                 }
             }
             var removals: [Int64] = []

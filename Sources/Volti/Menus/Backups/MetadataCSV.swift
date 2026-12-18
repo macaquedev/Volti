@@ -46,7 +46,7 @@ enum MetadataCSV {
 
     private static func bounds(_ item: Score, in parent: Score) -> ClosedRange<Int>? {
         guard let start = item.bookmarkStart, let end = item.bookmarkEnd,
-              start >= 0, end >= start, end < parent.pageCount else { return nil }
+              PageBookmark.isValidRange(start: start, end: end, pageCount: parent.pageCount) else { return nil }
         return (start + 1)...(end + 1)
     }
 

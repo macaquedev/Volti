@@ -65,6 +65,12 @@ struct PageBookmark: Codable, Identifiable, Hashable, FetchableRecord, MutablePe
 
     var isItem: Bool { endPage != nil }
 
+    /// Validate zero-based inclusive bounds. A Page has no explicit end.
+    static func isValidRange(start: Int, end: Int?, pageCount: Int) -> Bool {
+        let last = end ?? start
+        return start >= 0 && last >= start && last < pageCount
+    }
+
     var pageDescription: String {
         guard let endPage, endPage != startPage else { return "Page \(startPage + 1)" }
         return "Pages \(startPage + 1)-\(endPage + 1)"

@@ -496,8 +496,7 @@ struct CollectionsStore: Sendable {
     }
 
     private static func checkBookmarkRange(_ bookmark: PageBookmark, pageCount count: Int) throws {
-        let last = bookmark.endPage ?? bookmark.startPage
-        guard bookmark.startPage >= 0, last >= bookmark.startPage, last < count else {
+        guard PageBookmark.isValidRange(start: bookmark.startPage, end: bookmark.endPage, pageCount: count) else {
             throw BookmarkError.invalidRange
         }
     }
