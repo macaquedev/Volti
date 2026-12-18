@@ -13,6 +13,53 @@ struct PDFPageAssembly {
 
     private typealias ReplyTarget = (page: PDFReference, annotation: PDFReference)
 
+    /// Only plain image pages can share their image streams between copies.
+    /// Keep the ordinary graph for annotations, forms, colour overrides and masks.
+    private static func simplePageImages(_ pages: [PDFPageEntry], in file: PDFFile) throws -> Set<PDFReference> {
+        guard file.security == nil else { return [] }
+        let pageKeys: Set<String> = ["Type", "Parent", "Resources", "Contents", "Annots", "Rotate", "UserUnit",
+                                     "MediaBox", "CropBox", "TrimBox", "BleedBox", "ArtBox"]
+        let imageKeys: Set<String> = ["Type", "Subtype", "ColorSpace", "Filter", "Width", "Height",
+                                      "BitsPerComponent", "Interpolate", "Length"]
+        var images = Set<PDFReference>()
+        var seenResources = Set<PDFReference>()
+        var seenObjectTables = Set<PDFReference>()
+        for page in pages {
+            try Task.checkCancellation()
+            let leaf = page.dictionary
+            guard leaf.keys.allSatisfy(pageKeys.contains),
+                  leaf["Annots"] == nil || leaf["Annots"] == .null || file.resolve(leaf["Annots"]).array?.isEmpty == true
+            else { return [] }
+            guard let entry = leaf["Resources"], entry != .null else { continue }
+            if let ref = entry.reference, !seenResources.insert(ref).inserted { continue }
+            guard let resources = file.resolve(entry).dictionary,
+                  resources.keys.allSatisfy({ $0 == "ProcSet" || $0 == "XObject" })
+            else { return [] }
+            if let procSet = resources["ProcSet"] {
+                guard let names = file.resolve(procSet).array, names.allSatisfy({ $0.name != nil }) else { return [] }
+            }
+            guard let entry = resources["XObject"] else { continue }
+            if let ref = entry.reference, !seenObjectTables.insert(ref).inserted { continue }
+            guard let objects = file.resolve(entry).dictionary else { return [] }
+            for (_, object) in objects.entries {
+                guard let ref = object.reference else { return [] }
+                if !images.insert(ref).inserted { continue }
+                let image = file.object(ref).dictionary
+                guard let image, image.keys.allSatisfy(imageKeys.contains),
+                      image["Type"] == .name("XObject"), image["Subtype"] == .name("Image"),
+                      case .integer(let width) = image["Width"], width > 0,
+                      case .integer(let height) = image["Height"], height > 0,
+                      case .integer(let bits) = image["BitsPerComponent"], [1, 2, 4, 8, 16].contains(bits),
+                      case .integer(let length) = image["Length"], length >= 0,
+                      let space = image["ColorSpace"]?.name, ["DeviceGray", "DeviceRGB", "DeviceCMYK"].contains(space),
+                      [nil, .name("FlateDecode"), .name("DCTDecode")].contains(image["Filter"]),
+                      [nil, .bool(false), .bool(true)].contains(image["Interpolate"])
+                else { return [] }
+            }
+        }
+        return images
+    }
+
     init() {
         root = output.reserve()
     }
@@ -164,10 +211,19 @@ struct PDFPageAssembly {
             excluded.formUnion(excludedMarks.subtracting(selectedMarks))
         }
         var firstReplies: [PDFReference: ReplyTarget] = [:]
+        var imageCandidates = occurrences.count > 1
+            ? try Self.simplePageImages(occurrences[0].map { $0.0 }, in: file) : []
         for (index, group) in occurrences.enumerated() {
             try Task.checkCancellation()
-            let copied = try appendGroup(group, source: source, first: first, excluded: excluded, firstReplies: firstReplies)
+            let copied = try appendGroup(group, source: source, first: first, excluded: excluded, firstReplies: firstReplies,
+                                         imageCandidates: &imageCandidates)
             if index == 0 {
+                // Group zero visits every selected page once. Later groups can
+                // reuse its scan data through the same lookup as page links.
+                for image in imageCandidates {
+                    if let target = copied[image] { first[image] = target }
+                }
+                imageCandidates.removeAll()
                 for (ref, page) in annotationPages where !sharedAnnotations.contains(ref) {
                     if let annotation = copied[ref] { firstReplies[ref] = (page, annotation) }
                 }
@@ -177,7 +233,8 @@ struct PDFPageAssembly {
 
     private mutating func appendGroup(_ group: [(PDFPageEntry, PDFReference, Int)], source: Source,
                                       first: [PDFReference: PDFReference], excluded: Set<PDFReference>,
-                                      firstReplies: [PDFReference: ReplyTarget]) throws -> [PDFReference: PDFReference] {
+                                      firstReplies: [PDFReference: ReplyTarget],
+                                      imageCandidates: inout Set<PDFReference>) throws -> [PDFReference: PDFReference] {
         let file = source.file
         var references: [PDFReference: PDFReference] = [:]
         for (page, target, _) in group { references[page.reference] = target }
@@ -214,6 +271,7 @@ struct PDFPageAssembly {
                 var result = PDFDictionary()
                 let detached = dictionary["IRT"]?.reference.map(excluded.contains) == true
                 for (key, entry) in dictionary.entries {
+                    if key == "AP", !imageCandidates.isEmpty { imageCandidates.removeAll() }
                     if detached && (key == "IRT" || key == "RT") { continue }
                     // When an occurrence lacks the reply's parent page, reference its
                     // first listed annotation instead of creating an unlisted copy.
@@ -267,7 +325,11 @@ struct PDFPageAssembly {
                 dictionary["Length"] = nil
                 let mapped = copy(.dictionary(dictionary)).dictionary ?? PDFDictionary()
                 output.writeStream(item.target, dictionary: mapped, data: stream.data)
+                if imageCandidates.contains(item.source), stream.dictionary["Length"] != .integer(stream.data.count) {
+                    imageCandidates.remove(item.source)
+                }
             } else {
+                if !imageCandidates.isEmpty { imageCandidates.remove(item.source) }
                 let type = file.resolve(value.dictionary?["Type"]).name
                 if type == "OCG" {
                     groups.append(.reference(item.target))

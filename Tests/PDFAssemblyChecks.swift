@@ -54,6 +54,7 @@ struct PDFAssemblyChecks {
         try checkHybridReferences(streamPrev: true, tableFree: true)
         try checkNamedLinks()
         try checkRepeatedReplies()
+        try checkRepeatedPageImages()
         let urls = CommandLine.arguments.dropFirst().map { URL(fileURLWithPath: $0) }
         let first = try PDFFile(url: urls[0])
         let second = try PDFFile(url: urls[1])
@@ -278,6 +279,81 @@ struct PDFAssemblyChecks {
             subset.object(PDFReference(number: $0, generation: 0)).dictionary?["Contents"] == .text("Parent")
         })
         precondition(input.file.bytes == Array(bytes))
+    }
+
+    private static func checkRepeatedPageImages() throws {
+        for (pageCount, aliasCount, hasAppearance) in [(1, 2, false), (1, 2, true), (32, 302, false)] {
+            var writer = PDFUpdate()
+            let root = writer.reserve()
+            let pages = (0..<pageCount).map { _ in writer.reserve() }
+            let bitmap = Data([11, 107, 233])
+            let image = writer.addStream(PDFDictionary([
+                "Type": .name("XObject"), "Subtype": .name("Image"), "Width": .integer(1), "Height": .integer(1),
+                "BitsPerComponent": .integer(8), "ColorSpace": .name("DeviceRGB"),
+            ]), data: bitmap)
+            let bounds = PDFValue.rect(CGRect(x: 0, y: 0, width: 100, height: 100))
+            var xObjects = PDFDictionary()
+            for index in 0..<aliasCount { xObjects["Image\(index)"] = .reference(image) }
+            let objectTable = writer.add(.dictionary(xObjects))
+            let resources = writer.add(.dictionary(PDFDictionary(["XObject": .reference(objectTable)])))
+            for (index, page) in pages.enumerated() {
+                var leaf = PDFDictionary(["Type": .name("Page"), "Parent": .reference(root)])
+                if hasAppearance && index == 0 {
+                    let form = writer.addStream(PDFDictionary([
+                        "Type": .name("XObject"), "Subtype": .name("Form"), "BBox": bounds,
+                        "Resources": .dictionary(PDFDictionary(["XObject": .reference(objectTable)])),
+                    ]), data: Data("/Image0 Do".utf8))
+                    let annotation = writer.add(.dictionary(PDFDictionary([
+                        "Subtype": .name("Stamp"), "Rect": bounds,
+                        "AP": .dictionary(PDFDictionary(["N": .reference(form)])),
+                    ])))
+                    leaf["Annots"] = .array([.reference(annotation)])
+                }
+                writer.replace(page, with: .dictionary(leaf))
+            }
+            writer.replace(root, with: .dictionary(PDFDictionary([
+                "Type": .name("Pages"), "Kids": .array(pages.map(PDFValue.reference)), "Count": .integer(pageCount),
+                "MediaBox": bounds, "Resources": .reference(resources),
+            ])))
+            let catalog = writer.add(.dictionary(PDFDictionary(["Type": .name("Catalog"), "Pages": .reference(root)])))
+            let bytes = writer.serialized(trailer: PDFDictionary(["Root": .reference(catalog)]))
+            let input = try PDFPageAssembly.Source(PDFFile(bytes: Array(bytes)))
+            var repeated = PDFPageAssembly()
+            try repeated.append(input, selecting: pages.indices.map { ($0, 0) } + [(0, 0), (0, 180)])
+            let assembled = try PDFFile(bytes: Array(repeated.document()))
+            let copies = try assembled.pages()
+            let resourceRefs = copies.compactMap { $0.dictionary["Resources"]?.reference }
+            precondition(resourceRefs.count == copies.count && Set(resourceRefs.prefix(pageCount)).count == 1)
+            precondition(Set(resourceRefs).count == 3, "Each occurrence group keeps a shared indirect resource dictionary")
+            let copiedImages = Set(copies.compactMap { page in
+                let resources = assembled.resolve(page.dictionary["Resources"]).dictionary
+                let names = assembled.resolve(resources?["XObject"]).dictionary
+                precondition(names?.keys.count == aliasCount)
+                return names?["Image0"]?.reference
+            })
+            precondition(copiedImages.count == (hasAppearance ? 3 : 1), "Share only the plain page image")
+            for ref in copiedImages {
+                let stream = try assembled.fetch(ref, includingStream: true).stream
+                precondition(stream?.data == bitmap)
+            }
+            if hasAppearance {
+                let forms = copies.compactMap { page -> PDFReference? in
+                    let annotation = assembled.resolve(page.dictionary["Annots"]).array!.first
+                    return assembled.resolve(annotation).dictionary?["AP"]?.dictionary?["N"]?.reference
+                }
+                precondition(Set(forms).count == 3)
+                for (index, form) in forms.enumerated() {
+                    let formResources = assembled.object(form).dictionary?["Resources"]?.dictionary
+                    let pageResources = assembled.resolve(copies[index].dictionary["Resources"]).dictionary
+                    precondition(formResources?["XObject"] == pageResources?["XObject"])
+                }
+            }
+            let imageCount = assembled.entries.keys.filter {
+                assembled.object(PDFReference(number: $0, generation: 0)).dictionary?["Subtype"] == .name("Image")
+            }.count
+            precondition(imageCount == copiedImages.count, "Do not add a separate image for the appearance")
+            precondition(input.file.bytes == Array(bytes))
+        }
     }
 
     private static func checkPlaceholders(score: PDFFile, label: Data, standalone: URL, mixed: URL) throws {
