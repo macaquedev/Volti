@@ -255,18 +255,18 @@ extension LibraryModel {
         precondition(bookmarks == input && bookmarks(for: 1) == [opening, second, first])
         precondition(bookmarks(for: nil).isEmpty && bookmarks(for: 3).isEmpty)
         precondition(bookmarks(for: 2) == [other])
-        precondition(bookmarks(for: 1).label(at: 2) == "Second · First")
-        precondition(bookmarks(for: 1).label(at: 3) == "First")
-        precondition(bookmarks(for: 1).label(at: 4) == "Opening")
+        precondition(bookmarks(for: 1).label(at: 2) == "First, page 1")
+        precondition(bookmarks(for: 1).label(at: 3) == "First, page 2")
+        precondition(bookmarks(for: 1).label(at: 4) == "Opening, page 5")
         var notified = false
         withObservationTracking {
             _ = bookmarks(for: 1) // A cached read must still observe the source.
         } onChange: {
             MainActor.assumeIsolated { notified = true }
         }
-        bookmarks = [first, opening, row(1, "Revised", 2)]
+        bookmarks = [opening, row(1, "Revised", 2, 2)]
         precondition(notified)
-        precondition(bookmarks(for: 1).label(at: 2) == "First · Revised" && bookmarks(for: 2).isEmpty)
+        precondition(bookmarks(for: 1).label(at: 2) == "Revised" && bookmarks(for: 2).isEmpty)
         bookmarks = []
         precondition(bookmarks(for: 1).isEmpty)
         print("Passed per-score bookmark lookup, stable seek labels, snapshot replacement and removal")

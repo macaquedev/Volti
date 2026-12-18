@@ -29,7 +29,11 @@ struct SeekBarLayout {
         inset + length * CGFloat(offset(index, count: count)) / CGFloat(count - 1)
     }
 
-    func isMinor(_ index: Int) -> Bool { !index.isMultiple(of: subdivisions) }
+    func isMinor(_ index: Int, itemPages: Range<Int>? = nil) -> Bool {
+        guard index.isMultiple(of: subdivisions) else { return true }
+        guard let itemPages else { return false }
+        return !itemPages.contains(page(at: markerX(index)))
+    }
     func markerX(_ index: Int) -> CGFloat { x(index, count: markers) }
     func thumbX(_ page: Int) -> CGFloat { x(page, count: pages) }
     func clamped(_ x: CGFloat) -> CGFloat { min(inset + length, max(inset, x)) }

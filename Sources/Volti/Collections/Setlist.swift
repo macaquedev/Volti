@@ -96,10 +96,20 @@ extension Array where Element == Setlist {
 }
 
 extension Array where Element == PageBookmark {
-    /// Prefer exact starts. Within overlapping ranges show the most specific recent start.
-    func label(at page: Int) -> String? {
-        let matches = filter { $0.startPage <= page && page <= ($0.endPage ?? $0.startPage) && !$0.title.isEmpty }
-        guard let start = matches.map(\.startPage).max() else { return nil }
-        return matches.filter { $0.startPage == start }.map(\.title).joined(separator: " · ")
+    /// A Page is only a destination. Seek previews describe one matching Item.
+    func label(at page: Int, activeBookmarkID: Int64? = nil) -> String? {
+        var match: PageBookmark?
+        for item in self {
+            guard let end = item.endPage, item.startPage <= page, page <= end,
+                  !item.title.isEmpty else { continue }
+            if let activeBookmarkID, item.id == activeBookmarkID {
+                match = item
+                break
+            }
+            if match == nil || item.startPage > (match?.startPage ?? 0) { match = item }
+        }
+        guard let match else { return nil }
+        if match.startPage == match.endPage { return match.title }
+        return "\(match.title), page \(page - match.startPage + 1)"
     }
 }

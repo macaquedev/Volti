@@ -695,6 +695,9 @@ struct ReaderChecks {
             precondition(layout.markers == markers && layout.markerX(0) * 2 == CGFloat(firstX))
             precondition(layout.markerX(markers - 1) * 2 == CGFloat(2048 - firstX))
         }
+        let parent = SeekBarLayout(width: 1024, pages: 4)
+        precondition((0..<4).map { parent.isMinor($0, itemPages: 1..<3) } == [true, false, false, true])
+        precondition((0..<4).map { parent.isMinor($0, itemPages: 3..<4) } == [true, true, true, false])
         let full = SeekBarLayout(width: 1024, pages: 4, fullWidth: true)
         precondition(full.markers == 22 && full.inset == 20.5)
         for index in 0..<full.markers {
@@ -703,6 +706,7 @@ struct ReaderChecks {
         }
         let reversed = SeekBarLayout(width: 1024, pages: 4, rightToLeft: true)
         for (page, centre) in [1169, 1073, 975].enumerated() {
+            precondition(reversed.isMinor(page, itemPages: 1..<3) == (page == 0))
             precondition(abs(reversed.thumbX(page) * 2 - CGFloat(centre)) < 1)
             precondition(reversed.page(at: CGFloat(centre) / 2) == page)
         }

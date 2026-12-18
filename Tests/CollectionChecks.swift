@@ -146,12 +146,20 @@ func bookmark(_ title: String, _ start: Int, _ end: Int? = nil) -> PageBookmark 
 }
 let entries = [bookmark("Movement", 1, 6), bookmark("Solo", 3, 4), bookmark("Coda", 6), bookmark("Ending", 6)]
 precondition(entries.label(at: 0) == nil)
-precondition(entries.label(at: 1) == "Movement")
-precondition(entries.label(at: 4) == "Solo")
-precondition(entries.label(at: 5) == "Movement")
-precondition(entries.label(at: 6) == "Coda · Ending")
+precondition(entries.label(at: 1) == "Movement, page 1")
+precondition(entries.label(at: 4) == "Solo, page 2")
+precondition(entries.label(at: 5) == "Movement, page 5")
+precondition(entries.label(at: 6) == "Movement, page 6")
 precondition(entries.label(at: 7) == nil)
-print("PASS: seek labels include range ends, overlapping sections and matching starts")
+precondition([bookmark("Page only", 3)].label(at: 3) == nil)
+var active = bookmark("A76I", 1, 2)
+active.id = 75
+let sameStart = [bookmark("Earlier", 1, 2), active, bookmark("A76P", 3)]
+precondition(sameStart.label(at: 1) == "Earlier, page 1")
+precondition(sameStart.label(at: 2, activeBookmarkID: 75) == "A76I, page 2")
+precondition(sameStart.label(at: 3, activeBookmarkID: 75) == nil)
+precondition([bookmark("A75I", 3, 3)].label(at: 3) == "A75I")
+print("PASS: seek labels describe the active Item, relative pages and overlapping ranges")
 
 try checkPDFMigrations()
 

@@ -6,43 +6,98 @@ struct SeekBar: View {
 
     @AppStorage("setting.fullWidthSeekBar") private var fullWidth = false
     let model: ReaderModel
+    @Environment(AppModel.self) private var app
     @Environment(ViewingSettings.self) private var settings
     @Environment(LibraryModel.self) private var library
     @Environment(ShellModel.self) private var shell
     @AppStorage(ThemeTints.seekKey) private var seekTint = ThemeTints.defaultSeek
     @GestureState private var contact: (x: CGFloat, moved: Bool)?
 
+    /// Items in the library use the parent’s seek bar. A library may grant
+    /// access to just one Item, and setlist entries have their own boundaries.
+    private var seekParent: Score? {
+        let item = model.score
+        guard item.isItemBookmark, model.queue.currentSetlistItemID == nil, model.queue.setlistOrder == nil,
+              let renderer = model.renderer, renderer.documentRange == item.documentRange,
+              model.documentHash == item.sha256, model.pageCount == item.pageCount,
+              let current = app.tabs.currentEntry(item), current.documentRange == item.documentRange,
+              current.legacyPDFLength == item.legacyPDFLength,
+              let parent = library.document(for: current), let id = parent.id,
+              parent.legacyPDFLength == item.legacyPDFLength, parent.pageCount == renderer.physicalCount
+        else { return nil }
+        if let active = library.membership.activeID, library.membership.scores[active]?.contains(id) != true {
+            return nil
+        }
+        return parent
+    }
+
+    private struct Track {
+        let parent: Score?
+        let current: Int
+        let numbering: PageNumbering
+        let itemPages: Range<Int>?
+        let libraryID: Int64?
+    }
+
+    private var track: Track {
+        let parent = seekParent
+        let numbering = parent.map { PageNumbering(first: $0.firstPageNumber, count: $0.pageCount) }
+        return Track(parent: parent, current: parent == nil ? model.currentPage : model.physicalPage,
+                     numbering: numbering ?? model.numbering,
+                     itemPages: parent == nil ? nil : model.score.documentRange,
+                     libraryID: library.membership.activeID)
+    }
+
     var body: some View {
+        let track = track
         VStack(spacing: 6) {
-            if model.pageCount > 1 {
-                GeometryReader { proxy in track(width: proxy.size.width) }
+            if track.numbering.count > 1 {
+                GeometryReader { proxy in slider(track, width: proxy.size.width) }
                     .frame(height: Self.barHeight)
                     .accessibilityElement()
                     .accessibilityLabel("Page")
-                    .accessibilityValue("\(model.numbering.label(model.currentPage)) of \(model.numbering.lastLabel)")
+                    .accessibilityValue("\(track.numbering.label(track.current)) of \(track.numbering.lastLabel)")
                     .accessibilityAdjustableAction { direction in
                         switch direction {
-                        case .increment: model.jump(model.currentPage + 1)
-                        case .decrement: model.jump(model.currentPage - 1)
+                        case .increment: seek(track.current + 1, on: track)
+                        case .decrement: seek(track.current - 1, on: track)
                         @unknown default: break
                         }
                     }
                     .accessibilityIdentifier("seekbar.slider")
+                    .id(track.itemPages)
             }
         }
         .padding(.bottom, 2)
     }
 
-    private func track(width: CGFloat) -> some View {
-        let layout = SeekBarLayout(width: width, pages: model.pageCount, rightToLeft: settings.rightToLeft, fullWidth: fullWidth)
+    private func seek(_ index: Int, on track: Track) {
+        guard (0..<track.numbering.count).contains(index), app.tabs.active === model,
+              app.isActive, !app.restoringLibrary, track.libraryID == library.membership.activeID else { return }
+        if let itemPages = track.itemPages {
+            guard let parent = seekParent, parent.id == track.parent?.id,
+                  model.score.documentRange == itemPages, parent.pageCount == track.numbering.count else { return }
+            if !itemPages.contains(index) {
+                app.open(parent, startPage: index)
+                return
+            }
+            model.show(physicalPage: index)
+        } else {
+            model.jump(index)
+        }
+        shell.hideControlsAfterNavigation()
+    }
+
+    private func slider(_ track: Track, width: CGFloat) -> some View {
+        let layout = SeekBarLayout(width: width, pages: track.numbering.count, rightToLeft: settings.rightToLeft, fullWidth: fullWidth)
         let diameter: CGFloat = layout.markers >= layout.pages ? 4 : 3
-        let thumb = contact.map { layout.clamped($0.x) } ?? layout.thumbX(model.currentPage)
+        let thumb = contact.map { layout.clamped($0.x) } ?? layout.thumbX(track.current)
         return ZStack {
             ForEach(0..<layout.markers, id: \.self) { index in
                 Circle()
                     .fill(Theme.chrome.seekDot)
                     .frame(width: diameter, height: diameter)
-                    .opacity(layout.isMinor(index) ? 0.3 : 1)
+                    .opacity(layout.isMinor(index, itemPages: track.itemPages) ? 0.3 : 1)
                     .position(x: layout.markerX(index), y: Self.barHeight / 2 + 0.5)
             }
             Circle()
@@ -55,9 +110,10 @@ struct SeekBar: View {
         .overlay(alignment: .bottom) {
             if let contact, contact.moved {
                 let scrubPage = layout.page(at: contact.x)
-                let physical = model.renderer?.physical(of: scrubPage) ?? scrubPage
-                let label = library.bookmarks(for: model.score.documentID).label(at: physical)
-                SeekPreview(score: model.score, page: model.numbering.label(scrubPage), physical: physical, bookmark: label)
+                let physical = track.parent == nil ? (model.renderer?.physical(of: scrubPage) ?? scrubPage) : scrubPage
+                let label = library.bookmarks(for: model.score.documentID)
+                    .label(at: physical, activeBookmarkID: model.score.bookmarkID)
+                SeekPreview(score: track.parent ?? model.score, page: track.numbering.label(scrubPage), physical: physical, bookmark: label)
                     .frame(width: min(width, 207))
                     .fixedSize(horizontal: false, vertical: true)
                     .offset(y: -Self.barHeight / 2 - 71)
@@ -71,8 +127,7 @@ struct SeekBar: View {
                     state = (value.location.x, state?.moved == true || abs(value.translation.width) > 1)
                 }
                 .onEnded { value in
-                    model.jump(layout.page(at: value.location.x))
-                    shell.hideControlsAfterNavigation()
+                    seek(layout.page(at: value.location.x), on: track)
                 })
     }
 }
@@ -87,10 +142,9 @@ private struct SeekPreview: View {
         VStack(spacing: 6) {
             PageThumbnail(score: score, page: physical - score.documentOffset, size: CGSize(width: 190, height: 248), revealOnPaper: true)
                 .clipShape(RoundedRectangle(cornerRadius: 5))
-            if let bookmark {
-                Text(bookmark).lineLimit(2).multilineTextAlignment(.center)
-            }
-            Text("Page \(page)").offset(y: 1)
+            Text(bookmark.map { "Page \(page) (\($0))" } ?? "Page \(page)")
+                .lineLimit(1)
+                .offset(y: 1)
         }
         .font(.system(size: 14, weight: .semibold))
         .foregroundStyle(.white)
