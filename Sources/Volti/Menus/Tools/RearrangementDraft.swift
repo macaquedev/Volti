@@ -19,6 +19,56 @@ struct RearrangementDraft<Source> {
         var cards: [Card]
     }
 
+    /// A temporary stack of page occurrences. Its first card represents the
+    /// whole stack until placement is committed.
+    struct Pickup {
+        private(set) var ids: [UUID] = []
+        private var anchor: (section: UUID, offset: Int)?
+
+        init() {}
+
+        mutating func add(_ newIDs: [UUID], in draft: RearrangementDraft) {
+            guard let first = newIDs.first else { return }
+            let currentIDs = Set(draft.sections.flatMap { $0.cards.map(\.id) })
+            guard newIDs.allSatisfy(currentIDs.contains) else { return }
+            if ids.isEmpty, let (section, index) = draft.location(of: first) {
+                anchor = (draft.sections[section].id, index)
+            }
+            var seen = Set(ids)
+            ids.append(contentsOf: newIDs.filter { seen.insert($0).inserted })
+        }
+
+        func preview(in draft: RearrangementDraft) -> [Section] {
+            layout(in: draft, compressed: true) ?? draft.sections
+        }
+
+        /// The offset is measured after removing the stack from the section.
+        mutating func place(in sectionID: UUID, at offset: Int) {
+            guard !ids.isEmpty else { return }
+            anchor = (sectionID, offset)
+        }
+
+        mutating func commit(to draft: inout RearrangementDraft) {
+            defer { self = .init() }
+            guard let result = layout(in: draft, compressed: false) else { return }
+            let unchanged = result.count == draft.sections.count && zip(result, draft.sections).allSatisfy {
+                $0.id == $1.id && $0.cards.map(\.id) == $1.cards.map(\.id)
+            }
+            if !unchanged { draft.sections = result }
+        }
+
+        private func layout(in draft: RearrangementDraft, compressed: Bool) -> [Section]? {
+            guard let anchor,
+                  let section = draft.sections.firstIndex(where: { $0.id == anchor.section }),
+                  let (unpicked, picked) = draft.separating(ids) else { return nil }
+            var remaining = unpicked
+            let offset = min(max(0, anchor.offset), remaining[section].cards.count)
+            let cards = compressed ? picked.prefix(1) : picked[...]
+            remaining[section].cards.insert(contentsOf: cards, at: offset)
+            return remaining.filter { !$0.cards.isEmpty }
+        }
+    }
+
     // The single arrow restores an immediately deleted page. Any other
     // successful edit clears that opportunity. Reset always uses the opening layout.
     private let original: [Section]
@@ -92,23 +142,33 @@ struct RearrangementDraft<Source> {
     /// and reject stale or foreign IDs instead of applying a partial move.
     @discardableResult
     mutating func move(_ ids: [UUID], onto target: UUID) -> Bool {
-        let moving = Set(ids)
-        guard let first = ids.first, moving.count == ids.count, !moving.contains(target),
-              let from = location(of: first), let to = location(of: target) else { return false }
-        var cards: [UUID: Card] = [:]
-        for section in sections {
-            for card in section.cards where moving.contains(card.id) { cards[card.id] = card }
-        }
-        guard cards.count == ids.count else { return false }
-        let after = from < to
-        for section in sections.indices {
-            sections[section].cards.removeAll { moving.contains($0.id) }
-        }
+        guard let first = ids.first, !ids.contains(target),
+              let from = location(of: first), let to = location(of: target),
+              let (unpicked, picked) = separating(ids) else { return false }
+        var remaining = unpicked
         // The target wasn't picked up, so it is still in this section.
-        let offset = sections[to.0].cards.prefix { $0.id != target }.count + (after ? 1 : 0)
-        sections[to.0].cards.insert(contentsOf: ids.compactMap { cards[$0] }, at: offset)
-        sections.removeAll { $0.cards.isEmpty }
+        let offset = remaining[to.0].cards.prefix { $0.id != target }.count + (from < to ? 1 : 0)
+        remaining[to.0].cards.insert(contentsOf: picked, at: offset)
+        sections = remaining.filter { !$0.cards.isEmpty }
         return true
+    }
+
+    /// Keep empty section slots until the caller has inserted the picked cards.
+    private func separating(_ ids: [UUID]) -> ([Section], [Card])? {
+        let moving = Set(ids)
+        guard moving.count == ids.count else { return nil }
+        var picked: [UUID: Card] = [:]
+        let remaining = sections.map { section in
+            var section = section
+            section.cards.removeAll { card in
+                guard moving.contains(card.id) else { return false }
+                picked[card.id] = card
+                return true
+            }
+            return section
+        }
+        guard picked.count == ids.count else { return nil }
+        return (remaining, ids.compactMap { picked[$0] })
     }
 
     mutating func undoDeletion() {
@@ -131,8 +191,27 @@ struct RearrangementGrid {
     static let card = CGSize(width: 190, height: 248)
     static let toolbarHeight: CGFloat = 44
     static let preview = CGSize(width: card.width * 2.5, height: card.height * 2.5)
+    static let rowGap: CGFloat = 30
+    static let dividerHeight: CGFloat = 60
     let count: Int
     let gap: CGFloat
+
+    /// Use the fixed slots for hit testing while the views animate into place.
+    func frames<Source>(for sections: [RearrangementDraft<Source>.Section]) -> [UUID: CGRect] {
+        var frames: [UUID: CGRect] = [:]
+        let stride = Self.card.height + Self.rowGap
+        var top = Self.rowGap
+        for section in sections {
+            for (index, card) in section.cards.enumerated() {
+                let x = 4 + gap / 2 + CGFloat(index % count) * (Self.card.width + gap)
+                let y = top + CGFloat(index / count) * stride
+                frames[card.id] = CGRect(origin: CGPoint(x: x, y: y), size: Self.card)
+            }
+            let rows = (section.cards.count + count - 1) / count
+            top += CGFloat(rows) * stride - Self.rowGap + Self.dividerHeight
+        }
+        return frames
+    }
 
     init(width: CGFloat) {
         let available = max(0, width - 8)

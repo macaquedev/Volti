@@ -1,7 +1,7 @@
 @preconcurrency import PDFKit
 import SwiftUI
 
-private typealias LayoutDraft = RearrangementDraft<RearrangementPage.Source>
+typealias RearrangementLayout = RearrangementDraft<RearrangementPage.Source>
 
 /// Keep the source snapshot for the lifetime of this editor, including trips to
 /// the insertion picker. Saving publishes new scores without rewriting the PDF.
@@ -11,8 +11,8 @@ struct RearrangeScreen: View {
     @Environment(ShellModel.self) private var shell
     @State private var original: Score?
     @State private var activeLibraryID: Int64?
-    @State private var draft = LayoutDraft([])
-    @State private var preview: LayoutDraft.Card?
+    @State private var draft = RearrangementLayout([])
+    @State private var preview: RearrangementLayout.Card?
     @State private var inserting = false
     @State private var pendingInsert: RearrangeInsertion?
     @State private var busy = false
@@ -21,11 +21,24 @@ struct RearrangeScreen: View {
     @State private var namingCopy = false
     @State private var copyName = ""
 
+    @Environment(\.scenePhase) private var phase
+    @State private var pickup = RearrangementLayout.Pickup()
+
+    private var pointerActive: Bool {
+        phase == .active && preview == nil && !busy && !inserting && original != nil
+            && !confirmingSave && !namingCopy && failure == nil
+    }
+
+    private var stacked: Bool { pickup.ids.count > 1 }
+
     var body: some View {
         VStack(spacing: 0) {
-            header
-            grid
+            if stacked { stackHeader }
+            else { header }
+            RearrangementBoard(draft: $draft, pickup: $pickup, preview: $preview, active: pointerActive)
             footer
+                .disabled(!pickup.ids.isEmpty)
+                .opacity(stacked ? 0.4 : 1)
         }
         .background(Theme.panel.editorBackground.ignoresSafeArea())
         .disabled(busy || original == nil)
@@ -43,7 +56,7 @@ struct RearrangeScreen: View {
                 activeLibraryID = app.library.membership.activeID
                 let pages = try await pages(in: [score])
                 guard !Task.isCancelled else { return }
-                draft = LayoutDraft(pages)
+                draft = RearrangementLayout(pages)
                 original = score
             } catch {
                 guard !Task.isCancelled else { return }
@@ -58,6 +71,21 @@ struct RearrangeScreen: View {
         .alert("Rearrange", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) {}
         } message: { Text(failure ?? "") }
+    }
+
+    private var stackHeader: some View {
+        HStack {
+            Text("Rearrange").font(.system(size: 17, weight: .semibold)).padding(.leading, 8)
+            Spacer()
+            Button("Cancel") { withAnimation(Motion.reorder) { pickup = .init() } }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .frame(height: 44)
+                .background(Theme.status.destructive, in: Capsule())
+                .accessibilityIdentifier("menu.tool.rearrange.cancelStack")
+        }
+        .padding(.horizontal, 10)
+        .padding(.bottom, 10)
     }
 
     private var header: some View {
@@ -137,114 +165,7 @@ struct RearrangeScreen: View {
             .glassCircle()
     }
 
-    private var grid: some View {
-        GeometryReader { proxy in
-            let layout = RearrangementGrid(width: proxy.size.width)
-            let column = GridItem(.fixed(RearrangementGrid.card.width), spacing: layout.gap)
-            let columns = Array(repeating: column, count: layout.count)
-            ScrollView {
-                VStack(spacing: 0) {
-                    ForEach(draft.sections) { section in
-                        if section.id != draft.sections.first?.id { divider(section.id) }
-                        LazyVGrid(columns: columns, spacing: 30) {
-                            ForEach(section.cards) { card in
-                                cell(card, first: card.id == section.cards.first?.id)
-                            }
-                        }
-                    }
-                }
-                .padding(.vertical, 30)
-                .frame(maxWidth: .infinity)
-            }
-        }
-    }
-
-    private func divider(_ sectionID: UUID) -> some View {
-        HStack(spacing: 0) {
-            Rectangle().fill(Theme.panel.separator).frame(height: 1)
-            Button {
-                withAnimation(Motion.reorder) { draft.join(sectionID) }
-            } label: {
-                Image(systemName: "xmark.circle")
-                    .font(.system(size: 23))
-                    .frame(width: 44, height: 44)
-                    .foregroundStyle(Theme.panel.primaryText)
-            }
-            .accessibilityLabel("Join sections")
-        }
-        .padding(.leading, 14).padding(.trailing, 4)
-        .frame(height: 60)
-    }
-
-    private func cell(_ card: LayoutDraft.Card, first: Bool) -> some View {
-        let size = RearrangementGrid.card
-        return VStack(spacing: 0) {
-            RearrangementThumbnail(card: card, size: size, enlarged: false)
-                .frame(width: size.width, height: size.height - RearrangementGrid.toolbarHeight, alignment: .top)
-                .clipped()
-                .overlay {
-                    if case .score(let score, let page) = card.source {
-                        VStack(spacing: 0) {
-                            if card.inserted {
-                                Text(score.title).font(.system(size: 11, weight: .semibold))
-                                    .lineLimit(1).foregroundStyle(.black)
-                                    .frame(maxWidth: .infinity)
-                            }
-                            Spacer()
-                            Text("\(page + 1)").font(.system(size: 48, weight: .regular))
-                                .foregroundStyle(Theme.panel.annotationAccent.opacity(0.8))
-                                .frame(maxWidth: .infinity, alignment: .trailing)
-                        }
-                        .padding(.horizontal, 10).padding(.bottom, 4)
-                    }
-                }
-                .contentShape(Rectangle())
-                .onTapGesture { preview = card }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(pageLabel(card))
-                .accessibilityAddTraits(.isButton)
-                .draggable(card.id.uuidString)
-            HStack(spacing: 0) {
-                tool("xmark.circle", "Remove") { draft.remove(card.id) }
-                tool("arrow.clockwise.circle", "Rotate") { draft.rotate(card.id) }
-                tool("slash.circle", "Start new section", enabled: !first) { draft.split(before: card.id) }
-                tool("plus.circle", "Duplicate") { draft.duplicate(card.id) }
-            }
-            .frame(width: size.width, height: RearrangementGrid.toolbarHeight)
-            .background(Theme.page.paper.overlay(Theme.shadow.opacity(0.025)))
-            .overlay(alignment: .top) { Theme.shadow.opacity(0.15).frame(height: 0.5) }
-        }
-        .background(Theme.page.paper)
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .dropDestination(for: String.self) { values, _ in
-            let ids = values.compactMap(UUID.init(uuidString:))
-            guard ids.count == values.count else { return false }
-            return withAnimation(Motion.reorder) { draft.move(ids, onto: card.id) }
-        }
-    }
-
-    private func pageLabel(_ card: LayoutDraft.Card) -> String {
-        switch card.source {
-        case .score(let score, let page): "\(score.title), page \(page + 1)"
-        case .template: "Template page"
-        }
-    }
-
-    private func tool(_ symbol: String, _ label: String, enabled: Bool = true, action: @escaping () -> Void) -> some View {
-        Button { withAnimation(Motion.reorder) { action() } } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 24, weight: .medium))
-                .symbolRenderingMode(.hierarchical)
-                .foregroundStyle(Theme.panel.annotationAccent)
-                .frame(width: 44, height: 44)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-        .accessibilityLabel(label)
-    }
-
-    private func enlarged(_ card: LayoutDraft.Card) -> some View {
+    private func enlarged(_ card: RearrangementLayout.Card) -> some View {
         GeometryReader { proxy in
             let limit = RearrangementGrid.preview
             let area = CGSize(width: min(proxy.size.width - 32, limit.width), height: min(proxy.size.height - 32, limit.height))
@@ -314,8 +235,8 @@ struct RearrangeScreen: View {
     }
 }
 
-private struct RearrangementThumbnail: View {
-    let card: LayoutDraft.Card
+struct RearrangementThumbnail: View {
+    let card: RearrangementLayout.Card
     let size: CGSize
     let enlarged: Bool
     @Environment(\.displayScale) private var displayScale
