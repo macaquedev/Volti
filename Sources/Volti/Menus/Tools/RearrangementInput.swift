@@ -38,11 +38,18 @@ struct RearrangementInput: UIViewRepresentable {
         private var usesShift = false
         private var waiting: UUID?
         private var hold: Task<Void, Never>?
+        private weak var scrollView: UIScrollView?
 
         override var canBecomeFirstResponder: Bool { active }
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
+            // Waiting for the scroll view's tap delay loses the first part of
+            // a quick sideways drag. Keep vertical panning native.
+            var ancestor = superview
+            while let view = ancestor, !(view is UIScrollView) { ancestor = view.superview }
+            scrollView = ancestor as? UIScrollView
+            scrollView?.delaysContentTouches = false
             updateFocus()
         }
 
@@ -115,7 +122,14 @@ struct RearrangementInput: UIViewRepresentable {
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
             guard let pointer, touches.contains(pointer) else { return }
             let point = pointer.location(in: self)
-            if waiting != nil, hypot(point.x - start.x, point.y - start.y) < 3 { return }
+            if waiting != nil {
+                let dx = abs(point.x - start.x), dy = abs(point.y - start.y)
+                guard hypot(dx, dy) >= RearrangementGrid.Drag.threshold else { return }
+                if dy > dx, let scrollView, scrollView.contentSize.height > scrollView.bounds.height {
+                    reset()
+                    return
+                }
+            }
             lift()
             handle(.move(point))
         }

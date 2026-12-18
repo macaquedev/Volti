@@ -193,13 +193,14 @@ struct RearrangementGrid {
     /// The stack stays in its slot until the pan starts. Consume the movement
     /// that started the pan, including when the first event was a large jump.
     struct Drag {
+        static let threshold: CGFloat = 10
         let start: CGPoint
         let center: CGPoint?
         private(set) var panStart: CGPoint?
 
         mutating func movedCenter(at point: CGPoint) -> CGPoint? {
             guard let center else { return nil }
-            if panStart == nil, hypot(point.x - start.x, point.y - start.y) >= 10 {
+            if panStart == nil, hypot(point.x - start.x, point.y - start.y) >= Self.threshold {
                 panStart = point
             }
             guard let panStart else { return nil }
