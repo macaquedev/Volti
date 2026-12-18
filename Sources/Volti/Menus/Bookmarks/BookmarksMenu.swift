@@ -6,6 +6,7 @@ struct BookmarksMenu: View {
     @Environment(TabsModel.self) private var tabs
     @Environment(\.menuPresentation) private var presentation
     @Environment(LibraryModel.self) private var library
+    @Environment(ViewingSettings.self) private var settings
     @Environment(\.supportsMultipleWindows) private var supportsMultipleWindows
     @State private var query = ""
     @State private var findRevealed = false
@@ -161,8 +162,12 @@ struct BookmarksMenu: View {
         }
     }
 
+    private var showsLetters: Bool {
+        state.sort == .title && settings.sectionHeaders != .hidden
+    }
+
     private var sectioned: Bool {
-        state.segment == .flags || (state.segment == .bookmarks && state.sort == .title)
+        state.segment == .flags || (state.segment == .bookmarks && showsLetters)
     }
 
     private var menuHeader: some View {
@@ -192,16 +197,17 @@ struct BookmarksMenu: View {
 
     @ViewBuilder
     private var bookmarkRows: some View {
-        if state.sort == .title {
+        if showsLetters {
             // Localized order can interleave initials (Air, Ändante, Apple).
             // Use the first row of each run so repeated headers have distinct IDs.
             ForEach(bookmarkSections, id: \.rows.first?.id) { section in
                 Section {
                     bookmarkItems(section.rows)
                 } header: {
-                    PanelSectionHeader(title: section.letter, size: 17)
-                        .padding(.top, -7)
-                        .padding(.bottom, 7)
+                    let prominent = settings.sectionHeaders == .prominent
+                    ScoreSectionHeader(title: section.letter, usesDots: false, prominent: prominent)
+                        .padding(.vertical, prominent ? 2 : 0)
+                        .offset(y: -7)
                         .panelSectionHeader(leading: 20, background: presentation.background)
                 }
             }

@@ -260,9 +260,15 @@ struct ScoreSectionHeader: View {
     let title: String
     let usesDots: Bool
     var size: CGFloat = 17
+    var prominent = false
 
     var body: some View {
-        if usesDots, title != "×" {
+        if prominent {
+            Text(title)
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(Theme.panel.primaryText)
+                .textCase(nil)
+        } else if usesDots, title != "×" {
             PanelSectionHeader(title: title, size: title.first == "★" ? 13 : 11)
                 .frame(height: size + 3)
         } else {

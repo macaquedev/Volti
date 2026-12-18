@@ -223,13 +223,8 @@ struct ScoreListView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-        } else if letterHeaders == .prominent {
-            Text(name)
-                .font(.system(size: 20, weight: .bold))
-                .foregroundStyle(Theme.panel.primaryText)
-                .textCase(nil)
         } else {
-            ScoreSectionHeader(title: name, usesDots: state.sort.usesDots)
+            ScoreSectionHeader(title: name, usesDots: state.sort.usesDots, prominent: letterHeaders == .prominent)
         }
     }
 
