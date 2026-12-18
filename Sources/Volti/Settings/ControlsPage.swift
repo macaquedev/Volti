@@ -13,7 +13,7 @@ struct ControlsPage: View {
             SettingsGroup(header: "Title Bar", tint: Theme.settingsTint.appearance) {
                 toggle("Automatically hide controls", .hide, $autoHide)
                 SettingsPickerRow(title: "Page adjustment", symbol: "rectangle.inset.filled",
-                                  options: [(true, "Best Fit"), (false, "Scroll")], selection: $bestFit)
+                                  options: [(true, "Best Fit"), (false, "Scroll")], selection: $bestFit, menuAtValue: true)
             }
             SettingsGroup(header: "Visibility", tint: Theme.settingsTint.appearance) {
                 toggle("Always show tab bar", .tabs, $showSingleTab)

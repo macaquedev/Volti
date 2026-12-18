@@ -175,14 +175,15 @@ private struct SettingsRootPage: View {
                     SettingsLinkRow(title: "Page turners & shortcuts", symbol: "command", route: SettingsRoute.shortcuts)
                     SettingsPickerRow(
                         title: "Page transitions", symbol: "rectangle.on.rectangle",
-                        options: PageTransition.allCases.map { ($0, $0.title) }, selection: $settings.pageTransition)
+                        options: PageTransition.allCases.map { ($0, $0.title) }, selection: $settings.pageTransition, menuAtValue: true)
                     SettingsPickerRow(
                         title: "Flip between scores", symbol: "text.line.first.and.arrowtriangle.forward",
                         options: FlipScope.allCases.map { ($0, $0.title) },
-                        selection: Binding(get: { flipScope }, set: { flipScope = $0; settings.flipBetweenScores = $0 != .off }))
+                        selection: Binding(get: { flipScope }, set: { flipScope = $0; settings.flipBetweenScores = $0 != .off }),
+                        menuAtValue: true)
                     SettingsPickerRow(
                         title: "Page advance", symbol: "rectangle.split.2x1",
-                        options: PageAdvance.allCases.map { ($0, $0.title) }, selection: $settings.pageAdvance)
+                        options: PageAdvance.allCases.map { ($0, $0.title) }, selection: $settings.pageAdvance, menuAtValue: true)
                 }
                 SettingsGroup(header: "Appearance", tint: Theme.settingsTint.appearance) {
                     SettingsToggleRow(title: "Show status bar", symbol: "macwindow", isOn: $settings.showStatusBar)
@@ -207,7 +208,7 @@ private struct SettingsRootPage: View {
                     SettingsLinkRow(title: "Annotation tools", symbol: "pencil.and.ruler", route: SettingsRoute.annotationTools)
                     SettingsPickerRow(
                         title: "Variable width", symbol: "scribble.variable",
-                        options: VariableWidth.allCases.map { ($0, $0.title) }, selection: $variableWidth)
+                        options: VariableWidth.allCases.map { ($0, $0.title) }, selection: $variableWidth, menuAtValue: true)
                 }
                 SettingsGroup(header: "More", tint: Theme.settingsTint.more) {
                     SettingsLinkRow(title: "Accessibility", symbol: "person", route: SettingsRoute.accessibility)

@@ -1,7 +1,7 @@
 import Foundation
 
 enum PageAdvance: String, CaseIterable, Sendable {
-    case visiblePages, singlePage
+    case singlePage, visiblePages
 
     var title: String { self == .visiblePages ? "Visible pages" : "Single page" }
 }

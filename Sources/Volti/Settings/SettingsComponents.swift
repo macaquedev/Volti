@@ -281,28 +281,106 @@ struct SettingsPickerRow<Value: Hashable>: View {
     var gestureIcon: GestureIcon?
     let options: [(value: Value, label: String)]
     @Binding var selection: Value
+    var menuAtValue = false
+
+    private var valueLabel: String {
+        options.first { $0.value == selection }?.label ?? ""
+    }
 
     var body: some View {
-        Menu {
-            Picker(title, selection: $selection) {
-                ForEach(options, id: \.value) { option in Text(option.label).tag(option.value) }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            HStack {
-                SettingsLabel(title: title, symbol: symbol, gestureIcon: gestureIcon)
-                Spacer()
-                Text(options.first { $0.value == selection }?.label ?? "")
-                    .font(.system(size: 17))
-                    .foregroundStyle(Theme.panel.secondaryText)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(Theme.panel.menuIndicator)
-            }
-            .modifier(SettingsRowFrame(hasIcon: symbol != nil || gestureIcon != nil))
+        if menuAtValue {
+            label.accessibilityHidden(true)
+                .overlay { MenuButton(row: self) }
+        } else {
+            Menu {
+                Picker(title, selection: $selection) {
+                    ForEach(options, id: \.value) { option in Text(option.label).tag(option.value) }
+                }
+                .pickerStyle(.inline)
+            } label: { label }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("settings.\(title)")
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("settings.\(title)")
+    }
+
+    private var label: some View {
+        HStack {
+            SettingsLabel(title: title, symbol: symbol, gestureIcon: gestureIcon)
+            Spacer()
+            Text(valueLabel)
+                .font(.system(size: 17))
+                .foregroundStyle(Theme.panel.secondaryText)
+            Image(systemName: "chevron.up.chevron.down")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Theme.panel.menuIndicator)
+        }
+        .modifier(SettingsRowFrame(hasIcon: symbol != nil || gestureIcon != nil))
+    }
+
+    /// Keep the full row tappable while attaching the choices to the trailing value.
+    private struct MenuButton: UIViewRepresentable {
+        let row: SettingsPickerRow
+
+        func makeUIView(context: Context) -> SettingsChoiceRow { SettingsChoiceRow() }
+
+        func updateUIView(_ view: SettingsChoiceRow, context: Context) {
+            let button = view.button
+            button.isEnabled = context.environment.isEnabled
+            button.accessibilityIdentifier = "settings.\(row.title)"
+            button.accessibilityLabel = row.title
+            button.accessibilityValue = row.valueLabel
+            button.menu = UIMenu(children: row.options.map { option in
+                UIAction(title: option.label, state: option.value == row.selection ? .on : .off) { _ in
+                    row.selection = option.value
+                }
+            })
+        }
+    }
+}
+
+/// UIKit expands a pull-down menu over its source. Keep that source at the edge
+/// of the value while allowing the full row to track taps and scroll gestures.
+private final class SettingsChoiceRow: UIView {
+    let button = SettingsChoiceButton(type: .custom)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        button.showsMenuAsPrimaryAction = true
+        button.preferredMenuElementOrder = .fixed
+        button.accessibilityFrameBlock = { [weak self] in self?.accessibilityFrame ?? .zero }
+        addSubview(button)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        placeButton()
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        // Scrolling can move a row across the midpoint without laying it out again.
+        if bounds.contains(point) { placeButton() }
+        return super.hitTest(point, with: event)
+    }
+
+    private func placeButton() {
+        guard let window else { return }
+        let below = convert(bounds, to: window).midY < window.bounds.midY
+        let edge: CGRectEdge = below ? .maxYEdge : .minYEdge
+        button.frame = bounds.divided(atDistance: 4, from: edge).slice
+    }
+}
+
+private final class SettingsChoiceButton: UIButton {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        guard let row = superview else { return false }
+        return row.bounds.contains(convert(point, to: row))
+    }
+
+    override func menuAttachmentPoint(for configuration: UIContextMenuConfiguration) -> CGPoint {
+        let trailing = effectiveUserInterfaceLayoutDirection == .rightToLeft ? bounds.minX : bounds.maxX
+        return CGPoint(x: trailing, y: frame.minY == 0 ? bounds.minY : bounds.maxY)
     }
 }
 

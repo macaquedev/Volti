@@ -12,7 +12,7 @@ struct MenusPage: View {
                 SettingsPickerRow(
                     title: "Section headers",
                     options: MenuSectionHeaders.allCases.map { ($0, $0.title) },
-                    selection: $settings.sectionHeaders)
+                    selection: $settings.sectionHeaders, menuAtValue: true)
             }
             .padding(.top, 8)
 

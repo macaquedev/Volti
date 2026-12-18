@@ -60,9 +60,9 @@ struct MetadataCSVMenu: View {
             }
             SettingsGroup {
                 SettingsPickerRow(title: "Encoding", options: MetadataCSV.Encoding.allCases.map { ($0, $0.rawValue) },
-                                  selection: $encoding)
+                                  selection: $encoding, menuAtValue: true)
                 SettingsPickerRow(title: "Separator", options: MetadataCSV.Separator.allCases.map { ($0, $0.rawValue) },
-                                  selection: $separator)
+                                  selection: $separator, menuAtValue: true)
             }
             .menuOrder(.fixed)
             .padding(.horizontal, 16)

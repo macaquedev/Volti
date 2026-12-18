@@ -18,7 +18,7 @@ struct ThemePage: View {
             }
             SettingsGroup(header: "Interface", tint: Theme.settingsTint.appearance) {
                 SettingsPickerRow(title: "Interface style", options: InterfaceStyle.allCases.map { ($0, $0.title) },
-                                  selection: $settings.interfaceStyle)
+                                  selection: $settings.interfaceStyle, menuAtValue: true)
                 SettingsLinkRow(title: "Icon weight", value: iconWeight.title, route: SettingsRoute.iconWeight)
             }
             SettingsGroup(header: "Dark Mode", tint: Theme.settingsTint.appearance) {
