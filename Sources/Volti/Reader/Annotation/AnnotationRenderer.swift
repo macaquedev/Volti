@@ -26,6 +26,46 @@ extension AnnotationStore {
     }
 }
 
+/// Bounded to one reader. Each entry is a finished transparent sheet, never a
+/// PDF page, editor snapshot or source for export.
+@MainActor
+final class ReaderOverlayCache {
+    struct Key: Equatable {
+        let frame: PageFrame
+        let size: CGSize
+        let scale: CGFloat
+        let revision: Int
+    }
+
+    private var entries: [(key: Key, image: UIImage, cost: Int)] = []
+
+    func removeAll() {
+        entries.removeAll()
+    }
+
+    func image(for key: Key) -> UIImage? {
+        guard let index = entries.firstIndex(where: { $0.key == key }) else { return nil }
+        let hit = entries.remove(at: index)
+        entries.append(hit)
+        return hit.image
+    }
+
+    func insert(_ image: UIImage, for key: Key) {
+        guard let pixels = image.cgImage else { return }
+        let cost = pixels.bytesPerRow * pixels.height
+        // Two of these sheets normally also belong to the visible canvas and
+        // Curl's prepared previous page. Keep one more without reducing the
+        // native 64-bit colour range of translucent ink.
+        let limit = 144 * 1024 * 1024
+        guard cost <= limit else { return }
+        entries.removeAll { $0.key.revision != key.revision }
+        while entries.count >= 4 || entries.reduce(cost, { $0 + $1.cost }) > limit {
+            entries.removeFirst()
+        }
+        entries.append((key, image, cost))
+    }
+}
+
 @MainActor
 enum AnnotationRenderer {
     static func pageToView(_ size: CGSize) -> CGAffineTransform {

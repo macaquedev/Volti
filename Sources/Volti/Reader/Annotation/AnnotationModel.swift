@@ -212,14 +212,35 @@ final class AnnotationModel {
     }
 
     func overlayImage(
-        frame: PageFrame, size: CGSize, scale: CGFloat, editorShown: Bool, liftedStampIDs: Set<Int64> = []
+        frame: PageFrame, size: CGSize, scale: CGFloat, editorShown: Bool, liftedStampIDs: Set<Int64> = [],
+        cache: ReaderOverlayCache? = nil
     ) -> UIImage? {
         let page = frame.physical
-        let contents = orderedLayers(on: page).filter(\.isVisible).map { layer in
+        let cache = isEditing || !liftedStampIDs.isEmpty ? nil : cache
+        let key = ReaderOverlayCache.Key(frame: frame, size: size, scale: scale, revision: contentRevision)
+        if let image = cache?.image(for: key) {
+            #if VOLTI_REMOTE
+            TurnProfiler.shared.lap("overlay hit")
+            #endif
+            return image
+        }
+        let visible = orderedLayers(on: page).filter(\.isVisible)
+        let contents = visible.map { layer in
             let isLive = editorShown && isEditing && page == editingPage && layer.id == activeLayerID
             return content(of: layer, page: page, includingLive: !isLive, liftedStampIDs: liftedStampIDs)
         }
-        return AnnotationRenderer.image(of: contents, size: size, scale: scale, crop: frame.region, angle: frame.angle)
+        let image = AnnotationRenderer.image(of: contents, size: size, scale: scale, crop: frame.region,
+                                             angle: frame.angle)
+        // Raster decoding can still be pending and custom artwork is read from disk.
+        // Only retain complete drawings whose dependencies travel with the revision.
+        if let cache, let image, !visible.contains(where: { layer in
+            layer.id.map { hasImage(layerID: $0, page: page) } ?? false
+        }), !contents.contains(where: { layer in
+            layer.marks.contains { $0.kind == .stamp && $0.content.hasPrefix("img.") }
+        }) {
+            cache.insert(image, for: key)
+        }
+        return image
     }
 
     func hasAnnotations(on page: Int) -> Bool {

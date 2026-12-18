@@ -79,7 +79,9 @@ struct AnnotationLayer {
 }
 struct AnnotationMark: Equatable {
     enum Kind { case text, stamp }
-    var id: Int64, layerID: Int64, page: Int, kind: Kind
+    var id: Int64?
+    var layerID: Int64, page: Int, kind: Kind
+    var content = "stock"
     var x = 0.0, y = 0.0, colour = "black"
 }
 struct PKDrawing: Equatable { var strokes: [Int] = [] }
@@ -107,7 +109,7 @@ final class AnnotationModel {
     var drawings: [DrawingKey: PKDrawing] = [:], unsavedDrawings: Set<DrawingKey> = []
     var imageData: [DrawingKey: Data] = [:], decodedImages: [DrawingKey: CGImage] = [:]
     var imageGenerations: [DrawingKey: Int] = [:], decodeOrder: [DrawingKey] = []
-    var unsavedImages: Set<DrawingKey> = []
+    var decoding: Set<DrawingKey> = [], unsavedImages: Set<DrawingKey> = []
     static let decodedImageLimit = 1
     var contentRevision = 0, reloads = 0, errors = 0
     var nextDraftID: Int64 = -1
@@ -148,6 +150,7 @@ enum AnnotationClearChecks {
 
     @MainActor static func main() {
         checkStamps()
+        ReaderOverlayChecks.run()
         let blank = AnnotationModel()
         blank.marks = []
         blank.clearActiveLayer()

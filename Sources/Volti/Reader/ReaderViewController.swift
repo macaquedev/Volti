@@ -9,12 +9,13 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
     private static let zoomedTapDelay: Duration = .milliseconds(280)
     private static let maximumPixelEdge: CGFloat = 4096
     private var flapPreparation: DispatchWorkItem?
-    private var preparedPrevious: (position: ReadingPosition, canvas: PageCanvas)?
+    private var preparedPrevious: (position: ReadingPosition, canvas: PageCanvas, scale: CGFloat, revision: Int?)?
     private static let curlCornerWidth: CGFloat = 140
     private static let curlCornerFraction: CGFloat = 0.3
 
     private let model: ReaderModel
     private let renderer: PageRenderer
+    private let overlayCache = ReaderOverlayCache()
     private var options: ViewingOptions
     private var preserveSplitOnGesture = false
     private var turnedWhileAnnotating = false
@@ -356,6 +357,9 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             }
         }
         showLinks(on: target)
+        #if VOLTI_REMOTE
+        TurnProfiler.shared.lap("markers")
+        #endif
         refreshAnnotations(on: target, zoom: zoom)
         #if VOLTI_REMOTE
         TurnProfiler.shared.lap("annotations")
@@ -433,6 +437,22 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     private var screenScale: CGFloat { view.window?.screen.scale ?? traitCollection.displayScale }
 
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        dropPreparedPages()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        dropPreparedPages()
+    }
+
+    private func dropPreparedPages() {
+        flapPreparation?.cancel()
+        overlayCache.removeAll()
+        preparedPrevious = nil
+    }
+
     private func refreshAnnotations() {
         preparedPrevious = nil
         guard let canvas else { return }
@@ -446,7 +466,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             let overlay = target.annotationSlots[index]
             overlay.image = annotations.overlayImage(
                 frame: renderer.frame(of: page), size: overlay.bounds.size, scale: scale, editorShown: page == position.page,
-                liftedStampIDs: editor?.liftedStampIDs ?? [])
+                liftedStampIDs: editor?.liftedStampIDs ?? [], cache: zoom == 1 ? overlayCache : nil)
         }
         if let editor {
             let hidden = annotations.activeLayer?.isVisible == false
@@ -461,6 +481,7 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
 
     private func syncAnnotationSession() {
         let isEditing = annotations?.isEditing == true
+        dropPreparedPages()
         let leavingAfterTurn = !isEditing && turnedWhileAnnotating
         if !isEditing { turnedWhileAnnotating = false }
         let normal = ReadingPosition(page: position.page)
@@ -706,12 +727,13 @@ final class ReaderViewController: UIViewController, UIGestureRecognizerDelegate 
             return
         }
         let offscreen = makeCanvas(pages: spread.pages, geometry: spread.geometry)
-        preparedPrevious = (previous, offscreen)
+        preparedPrevious = (previous, offscreen, screenScale, annotations?.contentRevision)
         populate(offscreen, zoom: 1)
     }
 
     private func matchingPrevious(_ target: ReadingPosition, geometry: SpreadGeometry) -> PageCanvas? {
-        guard let ready = preparedPrevious, ready.position == target, ready.canvas.geometry == geometry,
+        guard let ready = preparedPrevious, ready.scale == screenScale, ready.revision == annotations?.contentRevision,
+              ready.position == target, ready.canvas.geometry == geometry,
               ready.canvas.bounds.size == host.bounds.size else { return nil }
         return ready.canvas
     }

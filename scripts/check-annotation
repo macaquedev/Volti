@@ -13,21 +13,24 @@ swiftc -whole-module-optimization -swift-version 6 Sources/Volti/Settings/Pencil
 # Test the production model without a PencilKit runtime.
 annotations=Sources/Volti/Reader/Annotation
 {
-    cat Tests/AnnotationClearChecks.swift
+    cat Tests/{AnnotationClear,ReaderOverlay}Checks.swift
     echo 'extension AnnotationLayer {'
     sed -n '/^    var isScoreLayer:/,/^    static func renderOrder(/p' "$annotations/AnnotationRecords.swift"
     echo '}'
     sed -n '/^struct DrawingKey:/,/^}/p' "$annotations/AnnotationRecords.swift"
+    sed -n '/^struct PageFrame:/,/^}/p' Sources/Volti/Reader/CropGeometry.swift
     sed -n '/^struct LayerContent:/,/^}/p' "$annotations/AnnotationRenderer.swift"
+    echo '@MainActor'
+    sed -n '/^final class ReaderOverlayCache {/,/^}/p' "$annotations/AnnotationRenderer.swift"
     echo 'extension AnnotationModel {'
     sed -nE '
-        /^    (private )?func (orderedLayers|hasContent|marks|draftID|placeStamps|deleteMark|restoreMark|registerUndo|marksChanged|touch|cache|invalidateImage|storeImage|currentContents)\(/,/^    }/p
+        /^    (private )?func (orderedLayers|hasContent|marks|content|overlayImage|image|startDecoding|draftID|placeStamps|deleteMark|restoreMark|registerUndo|marksChanged|touch|cache|invalidateImage|storeImage|currentContents)\(/,/^    }/p
         /^    private func replaceMark\(/,/^    }/ { /private func replaceMark/i\
     @discardableResult
             p
         }
         /^    private func decodedImage\(/,/^    }/p
-        /^    private func hasImage\(|^    var activeLayer:/p
+        /^    (private )?func hasImage\(|^    var activeLayer:/p
         /^    var hasMultipleClearLayers:/,/^    func duplicate\(_ layer:/ { /func duplicate/d; p; }
     ' "$annotations/AnnotationModel.swift"
     echo '}'
