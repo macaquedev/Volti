@@ -11,7 +11,7 @@ struct RearrangementInput: UIViewRepresentable {
     }
 
     let active: Bool
-    let frames: [UUID: CGRect]
+    let cards: [UUID: RearrangementGrid.Slot]
     let handle: (Event) -> Void
 
     func makeUIView(context: Context) -> Surface {
@@ -22,13 +22,13 @@ struct RearrangementInput: UIViewRepresentable {
 
     func updateUIView(_ view: Surface, context: Context) {
         view.handle = handle
-        view.frames = frames
+        view.cards = cards
         view.active = active
     }
 
     final class Surface: UIView {
         var handle: (Event) -> Void = { _ in }
-        var frames: [UUID: CGRect] = [:]
+        var cards: [UUID: RearrangementGrid.Slot] = [:]
         var active = false {
             didSet { if active != oldValue { updateFocus() } }
         }
@@ -64,8 +64,8 @@ struct RearrangementInput: UIViewRepresentable {
         }
 
         private func thumbnail(at point: CGPoint) -> UUID? {
-            frames.first {
-                $0.value.contains(point) && point.y < $0.value.maxY - RearrangementGrid.toolbarHeight
+            cards.first {
+                $0.value.frame.contains(point) && point.y < $0.value.frame.maxY - RearrangementGrid.toolbarHeight
             }?.key
         }
 

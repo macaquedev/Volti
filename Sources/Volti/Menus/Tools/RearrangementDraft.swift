@@ -65,7 +65,9 @@ struct RearrangementDraft<Source> {
             let offset = min(max(0, anchor.offset), remaining[section].cards.count)
             let cards = compressed ? picked.prefix(1) : picked[...]
             remaining[section].cards.insert(contentsOf: cards, at: offset)
-            return remaining.filter { !$0.cards.isEmpty }
+            // Keep the empty source section as a drop target until release.
+            // Collapsing it during the drag moves other cards under the finger.
+            return compressed ? remaining : remaining.filter { !$0.cards.isEmpty }
         }
     }
 
@@ -213,21 +215,44 @@ struct RearrangementGrid {
     let count: Int
     let gap: CGFloat
 
-    /// Use the fixed slots for hit testing while the views animate into place.
-    func frames<Source>(for sections: [RearrangementDraft<Source>.Section]) -> [UUID: CGRect] {
-        var frames: [UUID: CGRect] = [:]
+    /// Hit testing follows the fixed slots while the views animate into place.
+    struct Slot {
+        let frame: CGRect
+        let section: UUID
+        let index: Int
+    }
+
+    struct Slots {
+        var cards: [UUID: Slot] = [:]
+        var ends: [Slot] = []
+
+        func destination(at point: CGPoint) -> Slot? {
+            if let card = cards.values.first(where: { $0.frame.contains(point) }) { return card }
+            for end in ends where point.y >= end.frame.minY {
+                if point.y < end.frame.maxY, point.x >= end.frame.maxX { return end }
+            }
+            if let last = ends.last, point.y >= last.frame.maxY { return last }
+            return nil
+        }
+    }
+
+    func slots<Source>(for sections: [RearrangementDraft<Source>.Section]) -> Slots {
+        var result = Slots()
         let stride = Self.card.height + Self.rowGap
         var top = Self.rowGap
         for section in sections {
+            // Empty sections still occupy one row. The entire row accepts a drop.
+            var last = CGRect(x: 0, y: top, width: 0, height: Self.card.height)
             for (index, card) in section.cards.enumerated() {
                 let x = 4 + gap / 2 + CGFloat(index % count) * (Self.card.width + gap)
                 let y = top + CGFloat(index / count) * stride
-                frames[card.id] = CGRect(origin: CGPoint(x: x, y: y), size: Self.card)
+                last = CGRect(origin: CGPoint(x: x, y: y), size: Self.card)
+                result.cards[card.id] = Slot(frame: last, section: section.id, index: index)
             }
-            let rows = (section.cards.count + count - 1) / count
-            top += CGFloat(rows) * stride - Self.rowGap + Self.dividerHeight
+            result.ends.append(Slot(frame: last, section: section.id, index: section.cards.count))
+            top = last.maxY + Self.dividerHeight
         }
-        return frames
+        return result
     }
 
     init(width: CGFloat) {

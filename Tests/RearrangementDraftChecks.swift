@@ -10,10 +10,10 @@ enum RearrangementDraftChecks {
         precondition(RearrangementGrid(width: 300).count == 1)
         var draft = RearrangementDraft([1, 2, 3, 4])
         let ids = draft.sections[0].cards.map(\.id)
-        let frames = portrait.frames(for: draft.sections)
-        precondition(frames[ids[0]] == CGRect(x: 36, y: 30, width: 190, height: 248))
-        precondition(frames[ids[3]]?.midX == 893)
-        precondition(RearrangementGrid(width: 768).frames(for: draft.sections)[ids[3]]?.minY == 308)
+        let frames = portrait.slots(for: draft.sections).cards
+        precondition(frames[ids[0]]?.frame == CGRect(x: 36, y: 30, width: 190, height: 248))
+        precondition(frames[ids[3]]?.frame.midX == 893)
+        precondition(RearrangementGrid(width: 768).slots(for: draft.sections).cards[ids[3]]?.frame.minY == 308)
         func contents() -> [[Int]] { draft.output { source, _ in source } }
         func angles() -> [[Int]] { draft.output { _, angle in angle } }
 
@@ -34,7 +34,7 @@ enum RearrangementDraftChecks {
         let second = draft.sections[1].id
         draft.split(before: ids[1])
         precondition(contents() == [[1], [2, 3, 3, 4]])
-        precondition(portrait.frames(for: draft.sections)[ids[1]]?.minY == 338)
+        precondition(portrait.slots(for: draft.sections).cards[ids[1]]?.frame.minY == 338)
         draft.join(second)
         precondition(contents() == [[1, 2, 3, 3, 4]])
         draft.split(before: ids[1])
@@ -74,6 +74,7 @@ enum RearrangementDraftChecks {
         checkDrag()
         checkPickupOrder()
         checkPickupSections()
+        checkSectionTargets()
         checkStalePickup()
     }
 
@@ -168,13 +169,43 @@ enum RearrangementDraftChecks {
         precondition(pickup.preview(in: draft).map { $0.cards.map(\.id) } == [[ids[0]], [ids[3]]])
         pickup.place(in: sections[1], at: 1)
         let preview = pickup.preview(in: draft)
-        precondition(preview.map(\.id) == [sections[1]])
-        precondition(preview.map { $0.cards.map(\.id) } == [[ids[3], ids[0]]])
+        precondition(preview.map(\.id) == sections)
+        precondition(preview.map { $0.cards.map(\.id) } == [[], [ids[3], ids[0]]])
         pickup.commit(to: &draft)
         precondition(draft.sections.map(\.id) == [sections[1]])
         precondition(draft.sections[0].cards.map(\.id) == [ids[3], ids[0], ids[2], ids[1]])
         precondition(draft.output { _, angle in angle } == [[0, 0, 180, 90]])
         print("PASS: cross-section placement retains occurrence identity and rotation")
+    }
+
+    static func checkSectionTargets() {
+        for count in [4, 6] {
+            let grid = RearrangementGrid(width: 1024)
+            var draft = RearrangementDraft(Array(1...count))
+            let ids = draft.sections[0].cards.map(\.id)
+            draft.split(before: ids[1])
+            let sectionIDs = draft.sections.map(\.id)
+            let slots = grid.slots(for: draft.sections)
+            let end = slots.destination(at: CGPoint(x: 770, y: 154))
+            precondition(end?.section == sectionIDs[0] && end?.index == 1)
+            var pickup = RearrangementDraft<Int>.Pickup()
+            pickup.add([ids[0]], in: draft)
+
+            // Moving and releasing at the same coordinates must keep the same destination.
+            let point = CGPoint(x: 131, y: 462)
+            for _ in 0..<2 {
+                let current = grid.slots(for: pickup.preview(in: draft))
+                let target = current.destination(at: point)!
+                precondition(target.section == sectionIDs[1] && target.index == 0)
+                pickup.place(in: target.section, at: target.index)
+            }
+            let current = grid.slots(for: pickup.preview(in: draft))
+            let back = current.destination(at: CGPoint(x: 770, y: 154))
+            precondition(back?.section == sectionIDs[0] && back?.index == 0)
+            pickup.commit(to: &draft)
+            precondition(draft.sections.count == 1 && draft.sections[0].cards.map(\.id) == ids)
+        }
+        print("PASS: cross-section release stays in place and the empty row accepts a return")
     }
 
     static func checkStalePickup() {

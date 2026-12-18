@@ -20,6 +20,9 @@ struct RearrangementBoard: View {
                 VStack(spacing: 0) {
                     ForEach(sections) { section in
                         if section.id != sections.first?.id { divider(section.id) }
+                        if section.cards.isEmpty {
+                            Color.clear.frame(height: RearrangementGrid.card.height)
+                        }
                         LazyVGrid(columns: columns, spacing: RearrangementGrid.rowGap) {
                             ForEach(section.cards) { card in
                                 Group {
@@ -37,7 +40,7 @@ struct RearrangementBoard: View {
                 .frame(maxWidth: .infinity, minHeight: proxy.size.height, alignment: .top)
                 .allowsHitTesting(pickup.ids.isEmpty)
                 .overlay {
-                    selectionOverlay(sections: sections, frames: layout.frames(for: sections))
+                    selectionOverlay(sections: sections, slots: layout.slots(for: sections))
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -48,7 +51,7 @@ struct RearrangementBoard: View {
     }
 
     @ViewBuilder
-    private func selectionOverlay(sections: [RearrangementLayout.Section], frames: [UUID: CGRect]) -> some View {
+    private func selectionOverlay(sections: [RearrangementLayout.Section], slots: RearrangementGrid.Slots) -> some View {
         if let band {
             RoundedRectangle(cornerRadius: 8)
                 .fill(.white.opacity(0.22))
@@ -60,12 +63,12 @@ struct RearrangementBoard: View {
            let card = sections.lazy.compactMap({ $0.cards.first { $0.id == first } }).first {
             stack(card).position(floating).allowsHitTesting(false)
         }
-        RearrangementInput(active: active, frames: frames) { event in
+        RearrangementInput(active: active, cards: slots.cards) { event in
             switch event {
             case .preview(let id):
                 preview = sections.lazy.compactMap { $0.cards.first { $0.id == id } }.first
             case .lift(let id, let point):
-                guard let frame = frames[id] else { return }
+                guard let frame = slots.cards[id]?.frame else { return }
                 drag = .init(start: point, center: CGPoint(x: frame.midX, y: frame.midY))
                 withAnimation(Motion.reorder) { pickup.add([id], in: draft) }
             case .add(let id):
@@ -73,29 +76,33 @@ struct RearrangementBoard: View {
                 withAnimation(Motion.reorder) { pickup.add([id], in: draft) }
             case .down(let point):
                 var grabbedCenter: CGPoint?
-                if let first = pickup.ids.first, let frame = frames[first] {
+                if let first = pickup.ids.first, let frame = slots.cards[first]?.frame {
                     let center = floating ?? CGPoint(x: frame.midX, y: frame.midY)
                     if abs(center.x - point.x) <= frame.width / 2, abs(center.y - point.y) <= frame.height / 2 {
                         grabbedCenter = center
                     }
                 }
                 drag = .init(start: point, center: grabbedCenter)
-            case .move(let point): track(point, frames: frames, sections: sections, ended: false)
-            case .up(let point): track(point, frames: frames, sections: sections, ended: true)
+            case .move(let point): track(point, slots: slots, sections: sections, ended: false)
+            case .up(let point): track(point, slots: slots, sections: sections, ended: true)
             case .release: endPickup(cancel: false)
             case .cancel: endPickup(cancel: true)
             }
         }
     }
 
-    private func track(_ point: CGPoint, frames: [UUID: CGRect], sections: [RearrangementLayout.Section], ended: Bool) {
+    private func track(_ point: CGPoint, slots: RearrangementGrid.Slots, sections: [RearrangementLayout.Section], ended: Bool) {
         guard var drag else { return }
         defer { if ended { band = nil; self.drag = nil } }
         if drag.center != nil {
             guard let center = drag.movedCenter(at: point) else { return }
             if self.drag?.panStart == nil { self.drag = drag }
             floating = center
-            place(at: point, frames: frames, sections: sections)
+            if let target = slots.destination(at: center),
+               let first = pickup.ids.first, let current = slots.cards[first],
+               target.section != current.section || target.index != current.index {
+                withAnimation(Motion.reorder) { pickup.place(in: target.section, at: target.index) }
+            }
             return
         }
 
@@ -105,27 +112,11 @@ struct RearrangementBoard: View {
         guard ended else { band = moved ? rect : nil; return }
         let selected = sections.flatMap { section in
             section.cards.compactMap { card -> UUID? in
-                guard let frame = frames[card.id] else { return nil }
+                guard let frame = slots.cards[card.id]?.frame else { return nil }
                 return (moved ? rect.intersects(frame) : frame.contains(point)) ? card.id : nil
             }
         }
         withAnimation(Motion.reorder) { pickup.add(selected, in: draft) }
-    }
-
-    private func place(at point: CGPoint, frames: [UUID: CGRect], sections: [RearrangementLayout.Section]) {
-        if let target = frames.first(where: { $0.value.contains(point) })?.key {
-            guard target != pickup.ids.first else { return }
-            for section in sections {
-                if let index = section.cards.firstIndex(where: { $0.id == target }) {
-                    withAnimation(Motion.reorder) { pickup.place(in: section.id, at: index) }
-                    return
-                }
-            }
-        } else if let last = sections.last, let id = last.cards.last?.id, id != pickup.ids.first,
-                  let frame = frames[id],
-                  point.y > frame.maxY || (point.y >= frame.minY && point.x > frame.maxX) {
-            withAnimation(Motion.reorder) { pickup.place(in: last.id, at: last.cards.count) }
-        }
     }
 
     private func resetDrag() {
