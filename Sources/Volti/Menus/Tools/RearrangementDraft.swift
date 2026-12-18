@@ -188,6 +188,23 @@ struct RearrangementDraft<Source> {
 /// Keep the card and the preview at the same aspect, with equal gutters
 /// between columns and a half gutter on each side.
 struct RearrangementGrid {
+    /// The stack stays in its slot until the pan starts. Consume the movement
+    /// that started the pan, including when the first event was a large jump.
+    struct Drag {
+        let start: CGPoint
+        let center: CGPoint?
+        private(set) var panStart: CGPoint?
+
+        mutating func movedCenter(at point: CGPoint) -> CGPoint? {
+            guard let center else { return nil }
+            if panStart == nil, hypot(point.x - start.x, point.y - start.y) >= 10 {
+                panStart = point
+            }
+            guard let panStart else { return nil }
+            return CGPoint(x: center.x + point.x - panStart.x, y: center.y + point.y - panStart.y)
+        }
+    }
+
     static let card = CGSize(width: 190, height: 248)
     static let toolbarHeight: CGFloat = 44
     static let preview = CGSize(width: card.width * 2.5, height: card.height * 2.5)

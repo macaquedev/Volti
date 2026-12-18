@@ -7,13 +7,8 @@ struct RearrangementBoard: View {
     let active: Bool
 
     @State private var band: CGRect?
-    @State private var drag: Drag?
+    @State private var drag: RearrangementGrid.Drag?
     @State private var floating: CGPoint?
-
-    private struct Drag {
-        let start: CGPoint
-        let grip: CGSize?
-    }
 
     var body: some View {
         GeometryReader { proxy in
@@ -71,20 +66,20 @@ struct RearrangementBoard: View {
                 preview = sections.lazy.compactMap { $0.cards.first { $0.id == id } }.first
             case .lift(let id, let point):
                 guard let frame = frames[id] else { return }
-                let offset = CGSize(width: frame.midX - point.x, height: frame.midY - point.y)
-                drag = Drag(start: point, grip: offset)
+                drag = .init(start: point, center: CGPoint(x: frame.midX, y: frame.midY))
                 withAnimation(Motion.reorder) { pickup.add([id], in: draft) }
             case .add(let id):
                 guard drag != nil else { return }
                 withAnimation(Motion.reorder) { pickup.add([id], in: draft) }
             case .down(let point):
-                var grip: CGSize?
+                var grabbedCenter: CGPoint?
                 if let first = pickup.ids.first, let frame = frames[first] {
                     let center = floating ?? CGPoint(x: frame.midX, y: frame.midY)
-                    let delta = CGSize(width: center.x - point.x, height: center.y - point.y)
-                    if abs(delta.width) <= frame.width / 2, abs(delta.height) <= frame.height / 2 { grip = delta }
+                    if abs(center.x - point.x) <= frame.width / 2, abs(center.y - point.y) <= frame.height / 2 {
+                        grabbedCenter = center
+                    }
                 }
-                drag = Drag(start: point, grip: grip)
+                drag = .init(start: point, center: grabbedCenter)
             case .move(let point): track(point, frames: frames, sections: sections, ended: false)
             case .up(let point): track(point, frames: frames, sections: sections, ended: true)
             case .release: endPickup(cancel: false)
@@ -94,17 +89,18 @@ struct RearrangementBoard: View {
     }
 
     private func track(_ point: CGPoint, frames: [UUID: CGRect], sections: [RearrangementLayout.Section], ended: Bool) {
-        guard let drag else { return }
+        guard var drag else { return }
         defer { if ended { band = nil; self.drag = nil } }
-        let delta = CGSize(width: point.x - drag.start.x, height: point.y - drag.start.y)
-        let moved = hypot(delta.width, delta.height) >= 3
-        if let grip = drag.grip {
-            guard moved else { return }
-            floating = CGPoint(x: point.x + grip.width, y: point.y + grip.height)
+        if drag.center != nil {
+            guard let center = drag.movedCenter(at: point) else { return }
+            if self.drag?.panStart == nil { self.drag = drag }
+            floating = center
             place(at: point, frames: frames, sections: sections)
             return
         }
 
+        let delta = CGSize(width: point.x - drag.start.x, height: point.y - drag.start.y)
+        let moved = hypot(delta.width, delta.height) >= 3
         let rect = CGRect(origin: drag.start, size: delta).standardized
         guard ended else { band = moved ? rect : nil; return }
         let selected = sections.flatMap { section in
@@ -164,7 +160,7 @@ struct RearrangementBoard: View {
                     Text("\(pickup.ids.count)").font(.system(size: 16))
                         .foregroundStyle(.white).frame(minWidth: 24, minHeight: 24)
                         .background(Theme.panel.annotationAccent, in: Circle())
-                        .offset(x: -24, y: -16)
+                        .offset(x: -26.5, y: -15.5)
                 }
             }
             .frame(width: size.width, height: size.height)
@@ -206,7 +202,7 @@ struct RearrangementBoard: View {
                             .foregroundStyle(Theme.panel.annotationAccent.opacity(0.8))
                             .frame(maxWidth: .infinity, alignment: .trailing)
                     }
-                    .padding(.horizontal, 10).padding(.bottom, lifted ? buttons + 4 : 4)
+                    .padding(.horizontal, 10).padding(.bottom, (lifted ? buttons : 0) + 3)
                 }
             }
     }
@@ -216,8 +212,8 @@ struct RearrangementBoard: View {
         return VStack(spacing: 0) {
             numberedPage(card, lifted: false)
                 .contentShape(Rectangle())
-                .accessibilityAction { preview = card }
                 .accessibilityElement(children: .ignore)
+                .accessibilityAction { preview = card }
                 .accessibilityLabel(pageLabel(card))
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAdjustableAction { direction in

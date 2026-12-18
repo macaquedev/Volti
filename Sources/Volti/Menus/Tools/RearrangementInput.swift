@@ -115,7 +115,7 @@ struct RearrangementInput: UIViewRepresentable {
         override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
             guard let pointer, touches.contains(pointer) else { return }
             let point = pointer.location(in: self)
-            guard hypot(point.x - start.x, point.y - start.y) >= 3 else { return }
+            if waiting != nil, hypot(point.x - start.x, point.y - start.y) < 3 { return }
             lift()
             handle(.move(point))
         }

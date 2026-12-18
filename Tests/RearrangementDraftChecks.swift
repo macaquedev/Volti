@@ -71,6 +71,7 @@ enum RearrangementDraftChecks {
         precondition(contents() == [[1, 2, 3, 4]] && angles() == [[0, 0, 0, 0]])
         print("PASS: rotations, independent copies, section boundaries, inserts, ordered drops, stale IDs and undo")
         checkSelectionMove()
+        checkDrag()
         checkPickupOrder()
         checkPickupSections()
         checkStalePickup()
@@ -106,6 +107,20 @@ enum RearrangementDraftChecks {
         precondition(draft.output { source, _ in source } == [[1, 2, 2, 2], [3, 4]])
         precondition(draft.output { _, rotation in rotation } == [[0, 180, 0, 90], [0, 0]])
         print("PASS: occurrence pickup order and deletion undo after refused multi-card moves")
+    }
+
+    static func checkDrag() {
+        let center = CGPoint(x: 131, y: 154)
+        let start = CGPoint(x: 130, y: 100)
+        var drag = RearrangementGrid.Drag(start: start, center: center)
+        precondition(drag.movedCenter(at: CGPoint(x: 138, y: 100)) == nil)
+        precondition(drag.movedCenter(at: CGPoint(x: 140, y: 100)) == center)
+        precondition(drag.movedCenter(at: CGPoint(x: 144, y: 100)) == CGPoint(x: 135, y: 154))
+        precondition(drag.movedCenter(at: CGPoint(x: 188, y: 62)) == CGPoint(x: 179, y: 116))
+        precondition(drag.movedCenter(at: start) == CGPoint(x: 121, y: 154))
+        var diagonal = RearrangementGrid.Drag(start: start, center: center)
+        precondition(diagonal.movedCenter(at: CGPoint(x: 154, y: 118)) == center)
+        precondition(diagonal.movedCenter(at: CGPoint(x: 156, y: 120)) == CGPoint(x: 133, y: 156))
     }
 
     static func checkPickupOrder() {
