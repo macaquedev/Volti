@@ -27,7 +27,7 @@ let package = Package(
         .target(
             name: "Volti",
             dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
-            resources: [.copy("Resources/Fonts")],
+            resources: [.copy("Resources/Fonts"), .copy("Resources/GRDB-LICENSE.txt")],
             swiftSettings: [
                 .define("VOLTI_REMOTE", .when(configuration: .debug)),
             ] + (fastDebug ? [] : [.unsafeFlags(["-O"], .when(configuration: .debug))])

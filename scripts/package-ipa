@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Package an unsigned xtool release on Linux for personal signing."""
+from hashlib import sha256
+from pathlib import Path
+import plistlib
+import re
+import subprocess
+import tempfile
+from zipfile import ZIP_DEFLATED, ZipFile
+
+
+APP = "Payload/Volti.app/"
+BINARY = APP + "Volti"
+SOURCE = Path("xtool/Volti.ipa")
+OUTPUT = Path("Volti.ipa")
+
+
+def run(*args):
+    return subprocess.check_output(args, text=True)
+
+
+def prepare(executable):
+    commands = run("llvm-otool", "-l", executable)
+    if "LC_CODE_SIGNATURE" in commands:
+        raise SystemExit("Expected an unsigned release build.")
+    # Linux Swift toolchains may add their host-only search path to the binary.
+    for path in re.findall(r"^\s*path (.+?) \(offset \d+\)$", commands, re.M):
+        if path.startswith(("/home/", "/Users/", "/root/")) and path.endswith("/iphoneos"):
+            run("llvm-install-name-tool", "-delete_rpath", path, executable)
+    run("llvm-strip", "-S", "-x", executable)
+    data = executable.read_bytes()
+    if any(path in data for path in (b"/home/", b"/Users/", b"/var/tmp/", b"volti.remote")):
+        raise SystemExit("Found a build-machine path or debug server in the executable.")
+    return data
+
+
+def main():
+    with tempfile.TemporaryDirectory(dir=".") as folder, ZipFile(SOURCE) as source:
+        info = plistlib.loads(source.read(APP + "Info.plist"))
+        if info["CFBundleExecutable"] != "Volti" or "DropboxAppKey" in info:
+            raise SystemExit("Expected the public Volti configuration.")
+        if any(name.endswith(".mobileprovision") or "_CodeSignature/" in name for name in source.namelist()):
+            raise SystemExit("Remove signing material by building without --sign.")
+        binary = Path(folder) / "Volti"
+        binary.write_bytes(source.read(BINARY))
+        binary.chmod(0o755)
+        payload = prepare(binary)
+        package = Path(folder) / OUTPUT.name
+        with ZipFile(package, "w") as target:
+            for item in source.infolist():
+                data = payload if item.filename == BINARY else source.read(item)
+                target.writestr(item, data, compress_type=ZIP_DEFLATED, compresslevel=9)
+        with ZipFile(package) as archive:
+            if archive.testzip() is not None:
+                raise SystemExit("Package verification failed.")
+        package.replace(OUTPUT)
+    digest = sha256(OUTPUT.read_bytes()).hexdigest()
+    Path(f"{OUTPUT}.sha256").write_text(f"{digest}  {OUTPUT}\n", encoding="ascii")
+    print(f"{OUTPUT}   SHA-256 {digest}")
+
+
+if __name__ == "__main__":
+    main()

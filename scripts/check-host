@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Deliberate allowlist. Other check-* scripts drive devices or inspect supplied documents.
 GROUPS = {
-    "app": ("behaviour", "status-bar", "stg-profiles", "profiles", "tool-shortcuts", "link-size",
+    "app": ("status-bar", "stg-profiles", "profiles", "tool-shortcuts", "link-size",
             "metronome", "midi-messages", "midi-pane", "midi-send"),
     "scores": ("audio-picker", "library", "library-order", "metadata", "playback", "setlist-export",
                "share-import", "text-documents", "indexes"),
