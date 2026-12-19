@@ -42,7 +42,9 @@ class HostChecks(unittest.TestCase):
             scripts = Path(folder) / "scripts"
             scripts.mkdir()
             runner = scripts / "check-host"
-            shutil.copyfile(Path(__file__).resolve().parents[1] / "scripts" / runner.name, runner)
+            helpers = Path(__file__).resolve().parents[1] / "scripts"
+            shutil.copyfile(helpers / runner.name, runner)
+            shutil.copyfile(helpers / "pdf_host.py", scripts / "pdf_host.py")
             check = scripts / "check-pdf-layout"
             check.write_text('#!/usr/bin/env python3\nassert False, "fixture mismatch"\n')
             check.chmod(0o700)
