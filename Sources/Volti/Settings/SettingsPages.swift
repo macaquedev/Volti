@@ -54,7 +54,7 @@ enum FlipScope: String, CaseIterable {
         switch self {
         case .off: "Off"
         case .setlists: "Setlists"
-        case .always: "Always"
+        case .always: "All"
         }
     }
 
@@ -62,7 +62,7 @@ enum FlipScope: String, CaseIterable {
         UserDefaults.standard.string(forKey: SettingsKeys.flipScope).flatMap(FlipScope.init) ?? .setlists
     }
 
-    /// Scores opened outside a setlist flip through `scores` only when flipping is set to Always.
+    /// Scores opened outside a setlist flip through `scores` only when Flip between scores is set to All.
     static func browsingQueue(_ scores: [Score]) -> [Score] {
         current == .always ? scores : []
     }
