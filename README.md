@@ -2,15 +2,15 @@
 
 Read PDF sheet music, mark it up with Apple Pencil, and put scores in performance order with setlists. Volti also includes bookmarks, a metronome, a tuner and editable PDF export.
 
-**There is no packaged download yet.** [Build the IPA from source](#build-from-source), then follow the installation steps below.
+**[Download Volti.ipa](https://github.com/macaquedev/Volti/releases/download/v1.0.0-beta.2/Volti.ipa)** · [Release notes and checksum](https://github.com/macaquedev/Volti/releases/tag/v1.0.0-beta.2)
 
-This beta requires **iPadOS 17 or later** and a **Mac or Windows PC** for installation. Scores stay on your device. Dropbox sign-in is disabled unless you add your own `DropboxAppKey` to `Info.plist`. Keep a separate copy of your music, especially before trying the beta or reinstalling it.
+This beta requires **iPadOS 17 or later** and a **Mac or Windows PC** for installation. Scores stay on your device. Dropbox sign-in is disabled in this build. Keep a separate copy of your music, especially before trying the beta or reinstalling it.
 
 ## Install on iPad
 
 The IPA is the app package. A computer signs it for your iPad using your own Apple Account. Opening the file in Safari alone won’t install it.
 
-1. [Build `Volti.ipa`](#build-from-source) and copy it to your computer.
+1. On your computer, download **[Volti.ipa](https://github.com/macaquedev/Volti/releases/download/v1.0.0-beta.2/Volti.ipa)**. Leave it as an `.ipa` file. GitHub’s “Source code” downloads are for developers.
 2. Install **[Sideloadly](https://sideloadly.io/)**, a third-party signing app. On Windows, follow its instructions for the web versions of iTunes and iCloud.
 3. Connect the unlocked iPad over USB. Tap **Trust** on the iPad if prompted. Select the iPad in Sideloadly.
 4. Drag `Volti.ipa` into Sideloadly. Use your own Apple Account, start the installation and follow the sign-in prompts. You never need to send your password or verification codes to anyone.
@@ -32,7 +32,7 @@ xtool dev build -c release --ipa
 ./scripts/stamp-sdk xtool/Volti.ipa
 ```
 
-The last command records the installed SDK version in the unsigned Linux-built executable. It expects xtool’s default Swift SDK location. To make a smaller package, run `./scripts/package-ipa` with LLVM’s `llvm-otool`, `llvm-install-name-tool` and `llvm-strip` on your PATH. It removes local symbols and host search paths, then writes `Volti.ipa` and its SHA-256 checksum. Both packages need signing before installation. Release builds exclude the local debugging server.
+The last command records the installed SDK version in the unsigned Linux-built executable. It expects xtool’s default Swift SDK location. To make a smaller package, run `./scripts/package-ipa` with LLVM’s `llvm-otool`, `llvm-install-name-tool` and `llvm-strip` on your PATH. It removes local symbols and host search paths, then writes `Volti.ipa` and its SHA-256 checksum. Both packages need signing before installation. Release builds exclude the local debugging server. To enable Dropbox sign-in, add your own `DropboxAppKey` to `Info.plist`.
 
 ## Run the tests
 
@@ -45,6 +45,10 @@ python3 Tests/test_check_host.py
 ```
 
 The checks exercise score storage, imports, setlists, reader logic, PDF export and other app code with local fixtures. They do not install an app or test iPad gestures and hardware.
+
+## Licence
+
+Volti is copyright © 2026 Alex Pylypenko and licensed under the [GNU General Public License, version 3](LICENSE).
 
 ## Third-party notices
 
